@@ -1,0 +1,6 @@
+def first(o: Option<Int>): Int {
+    val Some(v) = o else { println("none"); };
+    return v;
+}
+
+def main(): Int = first(None)

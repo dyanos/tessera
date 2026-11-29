@@ -8,6 +8,7 @@
 #include "symbol.h"
 #include "type_utils.h"
 
+#include <set>
 #include <iostream>
 #include <sstream>
 #include <llvm/IR/Function.h>
@@ -384,9 +385,17 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         "this",
         std::make_unique<Symbol>("this", std::make_unique<ClassType>(name), thisValue, false, SymbolType::VARIABLE));
 
+    std::set<std::string> parameterNames;
+    for (auto& param : method->parameters) {
+        if (auto* paramNode = dynamic_cast<ParameterNode*>(param.get())) parameterNames.insert(paramNode->name);
+    }
     int fieldIndex = 0;
     auto bindField = [&](const std::string& fieldName, const std::unique_ptr<Type>& fieldType, bool isMutable) {
         if (!fieldType) {
+            return;
+        }
+        if (parameterNames.count(fieldName)) {
+            fieldIndex += 1;
             return;
         }
         llvm::Value* fieldPtr = cg.builder.CreateStructGEP(

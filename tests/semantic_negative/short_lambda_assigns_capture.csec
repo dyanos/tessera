@@ -1,0 +1,6 @@
+def main(): Int {
+    var count: Int = 0;
+    val bump = () -> { count = count + 1; };
+    bump();
+    return count;
+}

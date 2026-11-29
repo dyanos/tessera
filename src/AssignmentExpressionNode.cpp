@@ -186,6 +186,19 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         else if (op == "/=") rightValue = CodeGenerator::getInstance().builder.CreateSDiv(oldValue, rightValue, "assign.next");
         else rightValue = CodeGenerator::getInstance().builder.CreateSRem(oldValue, rightValue, "assign.next");
     }
+    if (op == "<<=" || op == ">>=" || op == "&=" || op == "|=" || op == "^=") {
+        auto& builder = CodeGenerator::getInstance().builder;
+        if (!targetType->isIntegerTy()) {
+            CodeGenerator::getInstance().error("operator '" + op + "' needs an integer target");
+            return nullptr;
+        }
+        llvm::Value* oldValue = builder.CreateLoad(targetType, targetPtr, "assign.old");
+        if (op == "<<=") rightValue = builder.CreateShl(oldValue, rightValue, "assign.next");
+        else if (op == ">>=") rightValue = builder.CreateAShr(oldValue, rightValue, "assign.next");
+        else if (op == "&=") rightValue = builder.CreateAnd(oldValue, rightValue, "assign.next");
+        else if (op == "|=") rightValue = builder.CreateOr(oldValue, rightValue, "assign.next");
+        else rightValue = builder.CreateXor(oldValue, rightValue, "assign.next");
+    }
     if ((op == "=" || op == "<-") && targetType->isPointerTy()) {
         auto& cg = CodeGenerator::getInstance();
         bool fieldTarget = dynamic_cast<AccessFieldNode*>(left.get()) != nullptr;

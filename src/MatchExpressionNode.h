@@ -39,6 +39,10 @@ public:
     std::vector<std::unique_ptr<ASTNode>> guards;
     std::vector<std::vector<std::unique_ptr<ASTNode>>> alternatives;
     bool patternsResolved = false;  // set once the type checker turned the patterns into PatternNode
+    bool lenientArms = false;
+    bool isTest = false;
+    bool letElse = false;
+    bool coalesce = false;
 
     // Keeps `guards` and `alternatives` the same length as `cases`.
     void normalizeCaseData() {
@@ -77,6 +81,10 @@ private:
         type = other.type ? other.type->clone() : nullptr;
         expression = other.expression ? other.expression->clone() : nullptr;
         patternsResolved = other.patternsResolved;
+        lenientArms = other.lenientArms;
+        isTest = other.isTest;
+        letElse = other.letElse;
+        coalesce = other.coalesce;
         for (const auto& casePair : other.cases) {
             cases.push_back({ casePair.first ? casePair.first->clone() : nullptr, casePair.second ? casePair.second->clone() : nullptr });
         }

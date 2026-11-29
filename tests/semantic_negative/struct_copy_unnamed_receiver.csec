@@ -1,0 +1,5 @@
+struct Point(x: Int, y: Int) {}
+
+def origin(): Point = new Point(0, 0)
+
+def main(): Int = origin().copy(x = 1).x

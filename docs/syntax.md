@@ -1137,6 +1137,60 @@ over `t` (`x` when the lower limit names no variable), and `\lim_{x=a}` evaluate
 numerically on both sides of `a`. The body of each is the product term that follows it. Other large
 operators (`\oint`, `\bigcup`, `\liminf`, ...) are rejected for now.
 
+## Syntax Sugar
+
+These forms are shorthand for code you could write with the constructs above. The direct compiler
+(`tess`) accepts them; the self-hosted compiler does not.
+
+Comparison chains. `a < b <= c` means `a < b and b <= c`, and `b` is evaluated once. A chain uses
+only `<`/`<=` or only `>`/`>=`. `<`, `<=`, `>`, `>=` are not defined for `Bool`, so `0 <= i < n`
+cannot be read as `(0 <= i) < n`.
+
+```ts
+requires 0 <= i < n
+```
+
+Pattern tests. `e is P` is `true` when `e` matches the pattern `P`. In an `if` condition the names
+the pattern binds can be used in the conditions joined to its right with `and` and in the `then`
+block:
+
+```ts
+if (shape is Rect(w, h) and w == h) { return "square"; }
+val n = if (opt is Some(x)) { x } else { 0 };
+```
+
+Binding or leaving. `val P = e else { ... }` binds the names in `P` for the rest of the block when
+`e` matches; otherwise the `else` block runs and must end with `return`, `break` or `continue`:
+
+```ts
+val Some(config) = load(path) else { return Err("no config"); };
+```
+
+Fallback. `e ?? d` is the payload of a `Some`/`Ok` value `e`, or `d` for `None`/`Err`. `d` is
+evaluated only when it is needed, and `??` groups to the right: `a ?? b ?? 0`.
+
+Short lambdas. `(x: Int) -> x + 1` and `(a, b) -> { ... }` are lambdas that capture by value, like
+`[=]`. Assigning a captured variable in one is an error, because only the copy would change; write
+`[&](...) -> { ... }` for that.
+
+Compound assignment. Besides `+= -= *= /= %=` there are `**=`, `<<=`, `>>=`, `&=`, `|=` and `^=`.
+
+String interpolation. `"${expr}"` embeds any expression, and `"${expr:spec}"` formats it. The spec is
+`[[fill]align][sign][width][.precision][type]`: align `<`, `>` or `^`; sign `+` or a space; a width
+starting with `0` pads numbers with zeros; type `d x X o b` for integers, `f F e E g G %` for
+floating point and `s` for strings, where a precision truncates. `"\${"` is a literal `${`.
+
+```ts
+"${pi:.3f}"        // 3.142
+"[${42:05d}]"      // [00042]
+"${255:x}"         // ff
+"[${"ab":*^8}]"    // [***ab***]
+"${ratio:.1%}"     // 25.6%
+```
+
+Struct copies. `p.copy(y = 5)` returns a copy of the struct value `p` with the named fields replaced.
+Every struct gets `copy` unless it declares its own. The receiver must be a named value.
+
 ## Notes
 
 - Statements generally end with `;`.

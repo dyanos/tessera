@@ -1,5 +1,6 @@
 ﻿// lexer.cpp
 #include "lexer.h"
+#include <algorithm>
 #include <cctype>
 
 namespace {
@@ -44,6 +45,89 @@ bool consumeUtf8CodePoint(const std::string& text, size_t pos, int* outLen) {
     }
     *outLen = len;
     return true;
+}
+
+bool isBlank(const std::string& text) {
+    for (char ch : text) {
+        if (!std::isspace(static_cast<unsigned char>(ch))) return false;
+    }
+    return true;
+}
+
+size_t interpolationEnd(const std::string& text, size_t open);
+
+size_t quotedEnd(const std::string& text, size_t quote) {
+    size_t k = quote + 1;
+    while (k < text.size() && text[k] != '"') {
+        if (text[k] == '\n') return std::string::npos;
+        if (text[k] == '\\') {
+            k += 2;
+            continue;
+        }
+        if (text[k] == '$' && k + 1 < text.size() && text[k + 1] == '{') {
+            const size_t close = interpolationEnd(text, k + 1);
+            if (close != std::string::npos) {
+                k = close + 1;
+                continue;
+            }
+        }
+        ++k;
+    }
+    return k < text.size() ? k : std::string::npos;
+}
+
+size_t interpolationEnd(const std::string& text, size_t open) {
+    int depth = 0;
+    for (size_t k = open; k < text.size(); ++k) {
+        const char ch = text[k];
+        if (ch == '\n') return std::string::npos;
+        if (ch == '"') {
+            k = quotedEnd(text, k);
+            if (k == std::string::npos) return std::string::npos;
+            continue;
+        }
+        if (ch == '{') ++depth;
+        else if (ch == '}' && --depth == 0) return k;
+    }
+    return std::string::npos;
+}
+
+bool isFormatSpec(const std::string& spec) {
+    if (spec.empty()) return false;
+    auto isAlign = [](char ch) { return ch == '<' || ch == '>' || ch == '^'; };
+    auto isDigit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    size_t i = 0;
+    if (spec.size() >= 2 && isAlign(spec[1])) i = 2;
+    else if (isAlign(spec[0])) i = 1;
+    if (i < spec.size() && (spec[i] == '+' || spec[i] == ' ')) ++i;
+    while (i < spec.size() && isDigit(spec[i])) ++i;
+    if (i < spec.size() && spec[i] == '.') {
+        const size_t digits = ++i;
+        while (i < spec.size() && isDigit(spec[i])) ++i;
+        if (i == digits) return false;
+    }
+    if (i < spec.size() && std::string("dxXobfFeEgGs%").find(spec[i]) != std::string::npos) ++i;
+    return i == spec.size();
+}
+
+void splitFormatSpec(const std::string& text, std::string& expression, std::string& spec) {
+    int depth = 0;
+    for (size_t k = 0; k < text.size(); ++k) {
+        const char ch = text[k];
+        if (ch == '"') {
+            const size_t end = quotedEnd(text, k);
+            if (end == std::string::npos) return;
+            k = end;
+            continue;
+        }
+        if (ch == '(' || ch == '[' || ch == '{') ++depth;
+        else if (ch == ')' || ch == ']' || ch == '}') --depth;
+        else if (ch == ':' && depth == 0 && isFormatSpec(text.substr(k + 1))) {
+            expression = text.substr(0, k);
+            spec = text.substr(k + 1);
+            return;
+        }
+    }
 }
 
 std::string decodeStringEscapes(const std::string& text) {
@@ -108,7 +192,8 @@ void Lexer::initializeOperators() {
     std::string ops[] = {
 		"=", "==", "!=", "+", "-", "*", "/", "%", "$", "$$", "\\", "<", ">", "<=", ">=", "<<", ">>", "<<|", ">>|",
 		"!", "&", "|", "^", "~", ":", ".", ",", ";", "(", ")", "{", "}", "[", "]", "[@", "[%", "%]", "<-", "->",
-		"++", "--", "+=", "-=", "*=", "/=", "%=", "**", "_", "=>", "<:", "<%", ">:", "#", "@", "'", "?"
+		"++", "--", "+=", "-=", "*=", "/=", "%=", "**", "_", "=>", "<:", "<%", ">:", "#", "@", "'", "?",
+		"**=", "<<=", ">>=", "&=", "|=", "^=", "??"
     };
     operators.insert(ops, ops + sizeof(ops) / sizeof(ops[0]));
 }
@@ -212,48 +297,77 @@ bool Lexer::matchNewline(std::vector<Token>& tokens) {
 }
 
 bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
-    if (peek() == '"') {
-        size_t start = position;
-        advance();
-        while (peek() != '"' && peek() != '\0') {
-            if (peek() == '\\') {
-                advance(2);  // ?좎떛?숈삕?좎룞?쇿뜝?숈삕?좎룞???좎룞?쇿뜝?숈삕 ?좎룞?숉궢
+    if (peek() != '"') return false;
+    const int startLine = line;
+    const int startColumn = column;
+    struct Part { bool expression; std::string text; };
+    std::vector<Part> parts;
+    size_t i = position + 1;
+    size_t segmentStart = i;
+    while (i < source.size() && source[i] != '"') {
+        if (source[i] == '\\') {
+            i += 2;
+            continue;
+        }
+        if (source[i] == '$' && i + 1 < source.size() && source[i + 1] == '{') {
+            const size_t close = interpolationEnd(source, i + 1);
+            if (close != std::string::npos && !isBlank(source.substr(i + 2, close - i - 2))) {
+                parts.push_back({ false, source.substr(segmentStart, i - segmentStart) });
+                parts.push_back({ true, source.substr(i + 2, close - i - 2) });
+                i = close + 1;
+                segmentStart = i;
+                continue;
             }
-            else {
-                advance();
-            }
         }
-        advance();  // ?좎뙠?먯삕 ?좎룞?쇿뜝?숈삕???좎룞?숉궢
-        std::string strLiteral = decodeStringEscapes(source.substr(start + 1, position - start - 2));
-        // `${name}` is deliberately lowered in the lexer into ordinary string addition.  This keeps
-        // interpolation usable anywhere a string expression is accepted and lets the existing
-        // concat-chain codegen coalesce all fragments into one allocation.
-        size_t fragmentStart = 0;
-        bool emittedInterpolation = false;
-        for (size_t i = 0; i + 3 <= strLiteral.size(); ++i) {
-            if (strLiteral[i] != '$' || strLiteral[i + 1] != '{') continue;
-            size_t nameStart = i + 2;
-            if (nameStart >= strLiteral.size() || !isAsciiIdentifierStart(static_cast<unsigned char>(strLiteral[nameStart]))) continue;
-            size_t nameEnd = nameStart + 1;
-            while (nameEnd < strLiteral.size() && isAsciiIdentifierContinue(static_cast<unsigned char>(strLiteral[nameEnd]))) ++nameEnd;
-            if (nameEnd >= strLiteral.size() || strLiteral[nameEnd] != '}') continue;
-            if (i > fragmentStart) tokens.push_back(Token{ TokenType::STRING_LITERAL, strLiteral.substr(fragmentStart, i - fragmentStart), line, column });
-            if (i > fragmentStart) tokens.push_back(Token{ TokenType::OPERATOR, "+", line, column });
-            tokens.push_back(Token{ TokenType::IDENTIFIER, strLiteral.substr(nameStart, nameEnd - nameStart), line, column });
-            tokens.push_back(Token{ TokenType::OPERATOR, "+", line, column });
-            fragmentStart = nameEnd + 1;
-            i = nameEnd;
-            emittedInterpolation = true;
-        }
-        if (emittedInterpolation) {
-            tokens.push_back(Token{ TokenType::STRING_LITERAL, strLiteral.substr(fragmentStart), line, column });
-        }
-        else {
-            tokens.push_back(Token{ TokenType::STRING_LITERAL, strLiteral, line, column });
-        }
+        ++i;
+    }
+    const size_t literalEnd = std::min(i, source.size());
+    parts.push_back({ false, source.substr(segmentStart, literalEnd - segmentStart) });
+    advance(static_cast<int>(literalEnd + 1 - position));
+
+    auto push = [&](TokenType type, const std::string& value) {
+        tokens.push_back(Token{ type, value, startLine, startColumn });
+    };
+    if (parts.size() == 1) {
+        push(TokenType::STRING_LITERAL, decodeStringEscapes(parts[0].text));
         return true;
     }
-    return false;
+    push(TokenType::OPERATOR, "(");
+    push(TokenType::STRING_LITERAL, decodeStringEscapes(parts[0].text));
+    for (size_t k = 1; k < parts.size(); ++k) {
+        const Part& part = parts[k];
+        if (!part.expression) {
+            if (part.text.empty()) continue;
+            push(TokenType::OPERATOR, "+");
+            push(TokenType::STRING_LITERAL, decodeStringEscapes(part.text));
+            continue;
+        }
+        std::string expressionText = part.text;
+        std::string spec;
+        splitFormatSpec(part.text, expressionText, spec);
+        Lexer inner(expressionText);
+        std::vector<Token> innerTokens = inner.tokenize();
+        if (!innerTokens.empty() && innerTokens.back().type == TokenType::END_OF_FILE) innerTokens.pop_back();
+        push(TokenType::OPERATOR, "+");
+        if (!spec.empty()) {
+            push(TokenType::IDENTIFIER, "__fmt");
+            push(TokenType::OPERATOR, "(");
+        }
+        push(TokenType::OPERATOR, "(");
+        for (Token token : innerTokens) {
+            token.line = startLine;
+            token.column = startColumn;
+            tokens.push_back(token);
+        }
+        push(TokenType::OPERATOR, ")");
+        if (!spec.empty()) {
+            push(TokenType::OPERATOR, ",");
+            push(TokenType::STRING_LITERAL, spec);
+            push(TokenType::OPERATOR, ")");
+        }
+    }
+    push(TokenType::OPERATOR, ")");
+    return true;
 }
 
 bool Lexer::matchPrefixedStringLiteral(std::vector<Token>& tokens) {

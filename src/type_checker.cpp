@@ -1334,6 +1334,17 @@ void TypeChecker::visitBinaryExpression(BinaryExpressionNode& node) {
     if (node.left && node.right) {
         auto leftType = node.left->getType();
         auto rightType = node.right->getType();
+        if (node.op == "<" || node.op == "<=" || node.op == ">" || node.op == ">=") {
+            auto isBool = [](const Type* type) {
+                return type && (type->getName() == "Bool" || type->getName() == "Boolean");
+            };
+            if (isBool(leftType.get()) || isBool(rightType.get())) {
+                reportError("Type error: operator '" + node.op + "' cannot order '" + typeDisplayName(leftType.get()) +
+                            "' and '" + typeDisplayName(rightType.get()) +
+                            "'; to bound a value write 'a < x < b' (a comparison chain)");
+                return;
+            }
+        }
         if (!checkClassOperatorOperand(node.op, leftType.get(), rightType.get())) {
             return;
         }
@@ -2330,6 +2341,24 @@ void TypeChecker::visit(MatchExpressionNode& node) {
     }
     std::unique_ptr<Type> matchType = node.expression ? stripBorrow(node.expression->getType()) : std::make_unique<UnknownType>();
     const EnumInfo* info = enumOfType(matchType.get());
+    if (node.letElse && (node.cases.empty() || !node.cases[0].second)) {
+        reportError("Type error: 'val Pattern = value else { ... }' is allowed only inside a block");
+        return;
+    }
+    if (node.coalesce && !node.patternsResolved && !node.cases.empty() && !node.cases[0].first) {
+        if (!info || (info->name != "Option" && info->name != "Result")) {
+            reportError("Type error: '??' needs an Option or Result value on its left, got '" +
+                        typeDisplayName(matchType.get()) + "'");
+            return;
+        }
+        static int coalesceCounter = 0;
+        const std::string bound = "__coalesce_" + std::to_string(coalesceCounter++);
+        auto pattern = std::make_unique<FunctionCallNode>();
+        pattern->functionName = info->name == "Option" ? "Some" : "Ok";
+        pattern->arguments.push_back(std::make_unique<IdentifierNode>(bound));
+        node.cases[0].first = std::move(pattern);
+        node.cases[0].second = std::make_unique<IdentifierNode>(bound);
+    }
     std::unique_ptr<Type> resultType;
     std::vector<PatternRow> rows;  // the unguarded patterns, for the exhaustiveness check
     auto& cg = CodeGenerator::getInstance();
@@ -2382,8 +2411,13 @@ void TypeChecker::visit(MatchExpressionNode& node) {
                      !caseResultType->equals(resultType) &&
                      !caseResultType->isSubtypeOf(resultType) &&
                      !resultType->isSubtypeOf(caseResultType)) {
-                std::cerr << "Type error: match case result type mismatch" << std::endl;
-                errorCount++;
+                if (node.lenientArms) {
+                    resultType = std::make_unique<BasicType>("Unit");
+                }
+                else {
+                    std::cerr << "Type error: match case result type mismatch" << std::endl;
+                    errorCount++;
+                }
             }
         }
         exitOwnershipScope();

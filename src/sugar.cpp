@@ -1,0 +1,451 @@
+#include "sugar.h"
+
+#include "parser.h"
+#include "lexer.h"
+#include "all_ast.h"
+#include "enum_nodes.h"
+#include "ast_walk.h"
+
+#include <iostream>
+#include <set>
+#include <string>
+
+namespace {
+
+int sugarCounter = 0;
+
+std::string freshName(const std::string& prefix) {
+    return "__" + prefix + "_" + std::to_string(sugarCounter++);
+}
+
+bool isOrdering(const std::string& op) {
+    return op == "<" || op == "<=" || op == ">" || op == ">=";
+}
+
+bool isPure(ASTNode* node) {
+    if (dynamic_cast<IdentifierNode*>(node) || dynamic_cast<ValueNode*>(node)) return true;
+    if (auto* access = dynamic_cast<AccessFieldNode*>(node)) return isPure(access->base.get());
+    if (auto* unary = dynamic_cast<UnaryExpressionNode*>(node)) return unary->op == "-" && isPure(unary->expression.get());
+    return false;
+}
+
+bool isPatternTest(ASTNode* node) {
+    auto* test = dynamic_cast<MatchExpressionNode*>(node);
+    return test && test->isTest;
+}
+
+bool isConjunction(ASTNode* node) {
+    auto* binary = dynamic_cast<BinaryExpressionNode*>(node);
+    return binary && (binary->op == "and" || binary->op == "&&");
+}
+
+void collectConjuncts(std::unique_ptr<ASTNode> node, std::vector<std::unique_ptr<ASTNode>>& out) {
+    if (isConjunction(node.get())) {
+        auto* binary = static_cast<BinaryExpressionNode*>(node.get());
+        collectConjuncts(std::move(binary->left), out);
+        collectConjuncts(std::move(binary->right), out);
+        return;
+    }
+    out.push_back(std::move(node));
+}
+
+std::unique_ptr<ASTNode> conjunction(std::vector<std::unique_ptr<ASTNode>>& items, size_t from, size_t to) {
+    std::unique_ptr<ASTNode> result;
+    for (size_t i = from; i < to; ++i) {
+        if (!result) result = std::move(items[i]);
+        else result = std::make_unique<BinaryExpressionNode>(std::move(result), "and", std::move(items[i]));
+    }
+    return result;
+}
+
+std::unique_ptr<BlockNode> blockOf(std::unique_ptr<ASTNode> node) {
+    if (auto* block = dynamic_cast<BlockNode*>(node.get())) {
+        node.release();
+        return std::unique_ptr<BlockNode>(block);
+    }
+    auto block = std::make_unique<BlockNode>();
+    block->statements.push_back(std::move(node));
+    return block;
+}
+
+std::unique_ptr<BlockNode> cloneBlock(const std::unique_ptr<BlockNode>& block) {
+    return block ? std::make_unique<BlockNode>(*block) : std::make_unique<BlockNode>();
+}
+
+std::unique_ptr<ASTNode> lowerConjuncts(std::vector<std::unique_ptr<ASTNode>>& items, size_t from,
+                                        std::unique_ptr<BlockNode> thenBlock,
+                                        const std::unique_ptr<BlockNode>& elseBlock, int line) {
+    size_t k = from;
+    while (k < items.size() && !isPatternTest(items[k].get())) ++k;
+    if (k == items.size()) {
+        if (from == items.size()) return thenBlock;
+        auto plain = std::make_unique<IfStatementNode>(conjunction(items, from, k), std::move(thenBlock),
+                                                       elseBlock ? cloneBlock(elseBlock) : nullptr);
+        plain->line = line;
+        return plain;
+    }
+    if (k > from) {
+        auto inner = lowerConjuncts(items, k, std::move(thenBlock), elseBlock, line);
+        auto guarded = std::make_unique<IfStatementNode>(conjunction(items, from, k), blockOf(std::move(inner)),
+                                                         elseBlock ? cloneBlock(elseBlock) : nullptr);
+        guarded->line = line;
+        return guarded;
+    }
+    std::unique_ptr<MatchExpressionNode> test(static_cast<MatchExpressionNode*>(items[k].release()));
+    bool morePatterns = false;
+    for (size_t i = k + 1; i < items.size(); ++i) morePatterns = morePatterns || isPatternTest(items[i].get());
+
+    auto lowered = std::make_unique<MatchExpressionNode>();
+    lowered->line = line;
+    lowered->lenientArms = true;
+    lowered->expression = std::move(test->expression);
+    std::unique_ptr<ASTNode> guard;
+    std::unique_ptr<ASTNode> arm;
+    if (morePatterns) {
+        arm = blockOf(lowerConjuncts(items, k + 1, std::move(thenBlock), elseBlock, line));
+    }
+    else {
+        guard = conjunction(items, k + 1, items.size());
+        arm = std::move(thenBlock);
+    }
+    lowered->cases.emplace_back(std::move(test->cases[0].first), std::move(arm));
+    lowered->cases.emplace_back(std::make_unique<UnitNode>(), cloneBlock(elseBlock));
+    lowered->normalizeCaseData();
+    lowered->guards[0] = std::move(guard);
+    if (!test->alternatives.empty()) lowered->alternatives[0] = std::move(test->alternatives[0]);
+    return lowered;
+}
+
+bool diverges(ASTNode* node) {
+    if (!node) return false;
+    if (dynamic_cast<ReturnStatementNode*>(node) || dynamic_cast<LoopControlNode*>(node)) return true;
+    if (auto* block = dynamic_cast<BlockNode*>(node)) {
+        return !block->statements.empty() && diverges(block->statements.back().get());
+    }
+    if (auto* branch = dynamic_cast<IfStatementNode*>(node)) {
+        return branch->elseBlock && diverges(branch->thenBlock.get()) && diverges(branch->elseBlock.get());
+    }
+    if (auto* lowered = dynamic_cast<MatchExpressionNode*>(node); lowered && lowered->lenientArms) {
+        for (auto& c : lowered->cases) {
+            if (!diverges(c.second.get())) return false;
+        }
+        return !lowered->cases.empty();
+    }
+    return false;
+}
+
+std::string capturedAssignment(LambdaExpressionNode& lambda) {
+    std::set<std::string> declared;
+    for (auto& argument : lambda.arguments) {
+        if (auto* parameter = dynamic_cast<ParameterNode*>(argument.get())) declared.insert(parameter->name);
+    }
+    std::string found;
+    auto assigned = [&](ASTNode* target) {
+        auto* id = dynamic_cast<IdentifierNode*>(target);
+        if (!id || id->value.find('.') != std::string::npos || declared.count(id->value)) return;
+        if (found.empty()) found = id->value;
+    };
+    ast_walk::walk(lambda.body.get(), nullptr, [&](ASTNode* node, std::unique_ptr<ASTNode>*) {
+        if (auto* declaration = dynamic_cast<VariableDeclarationNode*>(node)) declared.insert(declaration->name);
+        else if (auto* inner = dynamic_cast<LambdaExpressionNode*>(node)) {
+            for (auto& argument : inner->arguments) {
+                if (auto* parameter = dynamic_cast<ParameterNode*>(argument.get())) declared.insert(parameter->name);
+            }
+        }
+        else if (auto* assignment = dynamic_cast<AssignmentExpressionNode*>(node)) {
+            if (!assignment->isNamedArgument) assigned(assignment->left.get());
+        }
+        else if (auto* postfix = dynamic_cast<PostfixExpressionNode*>(node)) assigned(postfix->expression.get());
+        else if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node)) {
+            if (prefix->op == "++" || prefix->op == "--") assigned(prefix->expression.get());
+        }
+        return true;
+    });
+    return found;
+}
+
+const char* kFormatPrelude = R"TESSERA(
+external def csec_format_i64(value: Long, spec: String): String;
+external def csec_format_double(value: Double, spec: String): String;
+external def csec_format_string(value: String, spec: String): String;
+def __fmt(value: Int, spec: String): String = csec_format_i64(value, spec)
+def __fmt(value: Long, spec: String): String = csec_format_i64(value, spec)
+def __fmt(value: Double, spec: String): String = csec_format_double(value, spec)
+def __fmt(value: Float, spec: String): String = csec_format_double(value, spec)
+def __fmt(value: String, spec: String): String = csec_format_string(value, spec)
+def __fmt(value: Bool, spec: String): String = csec_format_string("" + value, spec)
+def __fmt(value: Char, spec: String): String = csec_format_string("" + value, spec)
+)TESSERA";
+
+bool mentionsCall(ASTNode* program, const std::string& name, bool method) {
+    bool found = false;
+    ast_walk::walk(program, nullptr, [&](ASTNode* node, std::unique_ptr<ASTNode>*) {
+        if (found) return false;
+        if (!method) {
+            if (auto* call = dynamic_cast<FunctionCallNode*>(node); call && call->functionName == name) found = true;
+        }
+        else if (auto* call = dynamic_cast<MethodCallNode*>(node); call && call->methodName == name) found = true;
+        return !found;
+    });
+    return found;
+}
+
+void addFormatPrelude(ProgramNode& program) {
+    Lexer lexer(kFormatPrelude);
+    auto tokens = lexer.tokenize();
+    Parser parser(tokens);
+    auto prelude = parser.parse();
+    auto* preludeProgram = dynamic_cast<ProgramNode*>(prelude.get());
+    if (!preludeProgram) return;
+    std::vector<std::unique_ptr<ASTNode>> statements;
+    for (auto& statement : preludeProgram->statements) {
+        ast_walk::walk(statement.get(), nullptr, [](ASTNode* n, std::unique_ptr<ASTNode>*) { n->line = 0; return true; });
+        statements.push_back(std::move(statement));
+    }
+    for (auto& statement : program.statements) statements.push_back(std::move(statement));
+    program.statements = std::move(statements);
+}
+
+void addCopyMethod(ClassDeclarationNode& structNode) {
+    auto* body = dynamic_cast<ClassBodyNode*>(structNode.body.get());
+    if (!body) {
+        structNode.body = std::make_unique<ClassBodyNode>();
+        body = static_cast<ClassBodyNode*>(structNode.body.get());
+    }
+    for (auto& method : body->methods) {
+        if (auto* fn = dynamic_cast<FunctionDeclarationNode*>(method.get()); fn && fn->name == "copy") return;
+    }
+    auto copy = std::make_unique<FunctionDeclarationNode>();
+    copy->name = "copy";
+    copy->line = structNode.line;
+    copy->returnType = std::make_unique<ClassType>(structNode.name);
+    std::vector<std::unique_ptr<ASTNode>> arguments;
+    for (auto& raw : structNode.constructorParams) {
+        auto* field = dynamic_cast<ParameterNode*>(raw.get());
+        if (!field || !field->type) return;
+        auto parameter = std::make_unique<ParameterNode>(field->name, field->type->clone());
+        parameter->line = structNode.line;
+        parameter->defaultValue = std::make_unique<AccessFieldNode>(std::make_unique<IdentifierNode>("this"),
+                                                                    std::make_unique<IdentifierNode>(field->name));
+        copy->parameters.push_back(std::move(parameter));
+        arguments.push_back(std::make_unique<IdentifierNode>(field->name));
+    }
+    auto result = std::make_unique<ReturnStatementNode>();
+    result->expression = std::make_unique<ClassInstanceCreationNode>(structNode.name, std::move(arguments));
+    copy->body = std::make_unique<BlockNode>();
+    copy->body->statements.push_back(std::move(result));
+    body->methods.push_back(std::move(copy));
+}
+
+}  // namespace
+
+bool conditionHasPatternTest(ASTNode* condition) {
+    if (isPatternTest(condition)) return true;
+    if (!isConjunction(condition)) return false;
+    auto* binary = static_cast<BinaryExpressionNode*>(condition);
+    return conditionHasPatternTest(binary->left.get()) || conditionHasPatternTest(binary->right.get());
+}
+
+std::unique_ptr<ASTNode> lowerPatternIf(std::unique_ptr<IfStatementNode> node) {
+    std::vector<std::unique_ptr<ASTNode>> items;
+    collectConjuncts(std::move(node->condition), items);
+    return lowerConjuncts(items, 0, std::move(node->thenBlock), node->elseBlock, node->line);
+}
+
+void nestLetElse(std::vector<std::unique_ptr<ASTNode>>& statements) {
+    for (size_t i = statements.size(); i-- > 0;) {
+        auto* binding = dynamic_cast<MatchExpressionNode*>(statements[i].get());
+        if (!binding || !binding->letElse || binding->cases.empty() || binding->cases[0].second) continue;
+        auto rest = std::make_unique<BlockNode>();
+        for (size_t k = i + 1; k < statements.size(); ++k) rest->statements.push_back(std::move(statements[k]));
+        statements.resize(i + 1);
+        binding->cases[0].second = std::move(rest);
+    }
+}
+
+bool lowerSugar(ASTNode* root) {
+    auto* program = dynamic_cast<ProgramNode*>(root);
+    if (!program) return true;
+    if (mentionsCall(program, "copy", true)) {
+        for (auto& statement : program->statements) {
+            auto* structNode = dynamic_cast<ClassDeclarationNode*>(statement.get());
+            if (structNode && structNode->isStruct && !structNode->isExternal && !structNode->constructorParams.empty()) {
+                addCopyMethod(*structNode);
+            }
+        }
+    }
+    if (mentionsCall(program, "__fmt", false)) addFormatPrelude(*program);
+    return true;
+}
+
+std::unique_ptr<ASTNode> Parser::parseCoalesceExpression() {
+    auto left = parsePipelineExpression();
+    if (!match(TokenType::OPERATOR, "??")) return left;
+    const int line = previous().line;
+    auto right = parseCoalesceExpression();
+    auto node = std::make_unique<MatchExpressionNode>();
+    node->line = line;
+    node->coalesce = true;
+    node->expression = std::move(left);
+    node->cases.emplace_back(nullptr, nullptr);
+    node->cases.emplace_back(std::make_unique<UnitNode>(), std::move(right));
+    node->normalizeCaseData();
+    return node;
+}
+
+std::unique_ptr<ASTNode> Parser::parseComparisonChain(std::vector<std::unique_ptr<ASTNode>> operands,
+                                                      const std::vector<std::string>& ops) {
+    const bool ascending = ops[0] == "<" || ops[0] == "<=";
+    for (const auto& op : ops) {
+        if ((op == "<" || op == "<=") != ascending) {
+            error("a comparison chain must not mix '<'/'<=' with '>'/'>='");
+            return nullptr;
+        }
+    }
+    const size_t n = operands.size();
+    std::vector<bool> temporary(n, false);
+    bool anyTemporary = false;
+    if (specificationParseDepth == 0) {
+        for (size_t i = 1; i + 1 < n; ++i) {
+            temporary[i] = !isPure(operands[i].get());
+            anyTemporary = anyTemporary || temporary[i];
+        }
+        if (anyTemporary) temporary[0] = !isPure(operands[0].get());
+    }
+    auto block = std::make_unique<BlockNode>();
+    std::vector<std::string> names(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (!temporary[i]) continue;
+        names[i] = freshName("cmp");
+        auto type = operands[i]->getType();
+        block->statements.push_back(std::make_unique<VariableDeclarationNode>(
+            names[i], type ? std::move(type) : std::make_unique<UnknownType>(), std::move(operands[i]), false));
+    }
+    std::vector<int> uses(n, 0);
+    auto use = [&](size_t i) -> std::unique_ptr<ASTNode> {
+        if (temporary[i]) return std::make_unique<IdentifierNode>(names[i]);
+        const bool last = (i == 0) || (i + 1 == n) || uses[i]++ > 0;
+        return last ? std::move(operands[i]) : operands[i]->clone();
+    };
+    std::unique_ptr<ASTNode> chain;
+    for (size_t i = 0; i + 1 < n; ++i) {
+        auto left = use(i);
+        auto right = use(i + 1);
+        auto comparison = std::make_unique<BinaryExpressionNode>(std::move(left), ops[i], std::move(right));
+        chain = chain ? std::make_unique<BinaryExpressionNode>(std::move(chain), "and", std::move(comparison))
+                      : std::unique_ptr<ASTNode>(std::move(comparison));
+    }
+    if (!anyTemporary) return chain;
+    block->statements.push_back(std::move(chain));
+    return block;
+}
+
+std::unique_ptr<ASTNode> Parser::parsePatternTest(std::unique_ptr<ASTNode> value) {
+    auto test = std::make_unique<MatchExpressionNode>();
+    test->line = previous().line;
+    test->isTest = true;
+    test->expression = std::move(value);
+    auto pattern = parsePattern();
+    if (!pattern) {
+        error("Expected a pattern after 'is'");
+        return nullptr;
+    }
+    std::vector<std::unique_ptr<ASTNode>> alternatives;
+    while (match(TokenType::OPERATOR, "|")) alternatives.push_back(parsePattern());
+    test->cases.emplace_back(std::move(pattern), std::make_unique<ValueNode>("true", TokenType::BOOLEAN_LITERAL));
+    test->cases.emplace_back(std::make_unique<UnitNode>(), std::make_unique<ValueNode>("false", TokenType::BOOLEAN_LITERAL));
+    test->normalizeCaseData();
+    test->alternatives[0] = std::move(alternatives);
+    return test;
+}
+
+bool Parser::looksLikeShortLambda() const {
+    if (position >= tokens.size() || tokens[position].type != TokenType::OPERATOR || tokens[position].value != "(") return false;
+    int depth = 0;
+    for (size_t k = position; k < tokens.size(); ++k) {
+        const Token& t = tokens[k];
+        if (t.type == TokenType::END_OF_FILE) return false;
+        if (t.type != TokenType::OPERATOR) continue;
+        if (t.value == "(" || t.value == "[" || t.value == "{") ++depth;
+        else if (t.value == ")" || t.value == "]" || t.value == "}") {
+            if (--depth == 0) {
+                return k + 1 < tokens.size() && tokens[k + 1].type == TokenType::OPERATOR && tokens[k + 1].value == "->";
+            }
+        }
+    }
+    return false;
+}
+
+std::unique_ptr<ASTNode> Parser::parseShortLambda() {
+    auto lambda = std::make_unique<LambdaExpressionNode>();
+    lambda->line = peek().line;
+    lambda->capturesByReference = false;
+    expect(TokenType::OPERATOR, "(");
+    if (!check(TokenType::OPERATOR, ")")) {
+        do {
+            expect(TokenType::IDENTIFIER);
+            auto parameter = std::make_unique<ParameterNode>();
+            parameter->name = previous().value;
+            parameter->type = match(TokenType::OPERATOR, ":") ? parseType() : std::make_unique<UnknownType>();
+            lambda->arguments.push_back(std::move(parameter));
+        } while (match(TokenType::OPERATOR, ","));
+    }
+    expect(TokenType::OPERATOR, ")");
+    expect(TokenType::OPERATOR, "->");
+    if (match(TokenType::OPERATOR, "{")) {
+        lambda->body = parseBlock();
+    }
+    else {
+        auto body = std::make_unique<BlockNode>();
+        body->statements.push_back(parseExpression());
+        lambda->body = std::move(body);
+    }
+    const std::string assigned = capturedAssignment(*lambda);
+    if (!assigned.empty()) {
+        error("a lambda written '(...) -> ...' captures by value, so assigning the captured variable '" + assigned +
+              "' would change only its copy; write [&](...) -> { ... } to change the original");
+        return nullptr;
+    }
+    return lambda;
+}
+
+bool Parser::looksLikeLetElse() const {
+    if (position + 1 >= tokens.size() || tokens[position].type != TokenType::IDENTIFIER) return false;
+    const Token& next = tokens[position + 1];
+    if (next.type != TokenType::OPERATOR) return false;
+    if (next.value == "(") return true;
+    return next.value == "." && position + 2 < tokens.size() && tokens[position + 2].type == TokenType::IDENTIFIER;
+}
+
+std::unique_ptr<ASTNode> Parser::parseLetElse(bool isMutable) {
+    if (isMutable) {
+        error("a pattern binding 'var Pattern = value else { ... }' must use 'val'");
+        return nullptr;
+    }
+    auto binding = std::make_unique<MatchExpressionNode>();
+    binding->line = peek().line;
+    binding->letElse = true;
+    binding->lenientArms = true;
+    auto pattern = parsePattern();
+    expect(TokenType::OPERATOR, "=");
+    binding->expression = parseExpression();
+    if (!match(TokenType::KEYWORD, "else")) {
+        error("Expected 'else { ... }' after a pattern binding 'val Pattern = value'");
+        return nullptr;
+    }
+    expect(TokenType::OPERATOR, "{");
+    auto otherwise = parseBlock();
+    match(TokenType::OPERATOR, ";");
+    if (!diverges(otherwise.get())) {
+        error("the 'else' block of 'val Pattern = value else { ... }' must end with return, break or continue");
+        return nullptr;
+    }
+    binding->cases.emplace_back(std::move(pattern), nullptr);
+    binding->cases.emplace_back(std::make_unique<UnitNode>(), std::move(otherwise));
+    binding->normalizeCaseData();
+    return binding;
+}
+
+bool Parser::isOrderingOperatorToken() const {
+    return position < tokens.size() && tokens[position].type == TokenType::OPERATOR && isOrdering(tokens[position].value);
+}
