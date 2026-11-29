@@ -199,9 +199,14 @@ bool checkDefaultParameters(ASTNode* program) {
                 continue;
             }
             seenDefault = true;
+            std::set<ASTNode*> memberNames;
+            ast_walk::walk(p->defaultValue.get(), nullptr, [&](ASTNode* n, std::unique_ptr<ASTNode>*) {
+                if (auto* access = dynamic_cast<AccessFieldNode*>(n)) memberNames.insert(access->field.get());
+                return true;
+            });
             ast_walk::walk(p->defaultValue.get(), nullptr, [&](ASTNode* n, std::unique_ptr<ASTNode>*) {
                 if (auto* id = dynamic_cast<IdentifierNode*>(n)) {
-                    if (names.count(id->value)) {
+                    if (names.count(id->value) && !memberNames.count(n)) {
                         error(p->line, "the default value of parameter '" + p->name + "' may not refer to parameter '" +
                                        id->value + "'");
                     }
@@ -442,6 +447,10 @@ void rewriteFieldReads(std::unique_ptr<ASTNode>& slot, const std::string& fieldO
     auto rewrite = [&](std::unique_ptr<ASTNode>& at, IdentifierNode& id) {
         const auto dot = id.value.find('.');
         const std::string head = id.value.substr(0, dot);
+        if (head == "this" && dot == std::string::npos && receiver != "this") {
+            at = std::make_unique<IdentifierNode>(receiver);
+            return;
+        }
         if (head == "this" || head == "super" || !isFieldOf(fieldOwner, head)) return;
         std::unique_ptr<ASTNode> chain = std::make_unique<AccessFieldNode>(std::make_unique<IdentifierNode>(receiver),
                                                                            std::make_unique<IdentifierNode>(head));
@@ -559,7 +568,7 @@ bool expandCallArguments(std::vector<std::unique_ptr<ASTNode>>& args, CallTarget
         // The same names rewriteFieldReads rewrites: not member or argument names.
         auto check = [&](std::unique_ptr<ASTNode>&, IdentifierNode& id) {
             const std::string base = id.value.substr(0, id.value.find('.'));
-            if (!fieldOwner.empty() && isFieldOf(fieldOwner, base)) {
+            if (!fieldOwner.empty() && (base == "this" || isFieldOf(fieldOwner, base))) {
                 // A field of the receiver: `this` inside the class, `r.field` for a named receiver.
                 if (receiver && receiverText.empty()) { needsReceiver = true; shadowedName = base; }
                 return;
@@ -568,8 +577,9 @@ bool expandCallArguments(std::vector<std::unique_ptr<ASTNode>>& args, CallTarget
         };
         forEachExpressionName(param->defaultValue, check);
         if (needsReceiver) {
-            fail("the default value of parameter '" + param->name + "' of '" + chosen->display + "' reads the field '" +
-                 shadowedName + "'; call the method on a named value or pass the argument");
+            fail("the default value of parameter '" + param->name + "' of '" + chosen->display + "' reads " +
+                 (shadowedName == "this" ? std::string("the receiver") : "the field '" + shadowedName + "'") +
+                 "; call the method on a named value or pass the argument");
             return false;
         }
         if (shadowed) {

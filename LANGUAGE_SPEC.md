@@ -882,6 +882,63 @@ Forward-mode automatic differentiation: `Dual(v, d)` carries a value and a deriv
 mapped through import expansion to the original file: CodeView with a `.pdb` (linked with
 `/DEBUG`) on Windows, DWARF elsewhere. Local variables are not described.
 
+## 19. Syntax sugar (direct compiler)
+
+Each form is defined by the code it stands for. The self-hosted compiler accepts none of them.
+
+### 19.1 Comparison chains
+
+`e0 op1 e1 op2 e2 ... opn en`, with every `op` in `< <=` or every `op` in `> >=`, means
+`e0 op1 e1 and e1 op2 e2 and ...`. Each `ei` is evaluated at most once, left to right; evaluation
+stops at the first false comparison. Mixing the two directions is a syntax error. The ordering
+operators are a type error on `Bool` operands.
+
+### 19.2 `is`
+
+`e is P` (with `|` alternatives allowed) is a `Bool`. When an `if` condition is a conjunction
+`c1 and ... and cn` and some `ci` is `e is P`, the variables of `P` are in scope in `c(i+1)...cn`
+and in the `then` block; the `if` is rewritten to a `match` on `e`, and the `else` block runs when a
+pattern does not match or a condition is false. Elsewhere `e is P` binds nothing usable.
+
+### 19.3 `val P = e else B`
+
+`P` is a variant pattern (`V(...)` or `E.V`). If `e` matches, the variables of `P` are in scope for
+the statements that follow in the enclosing block; otherwise `B` runs. `B` must end with `return`,
+`break` or `continue` (or an `if`/`else` whose branches all do). `var` is rejected.
+
+### 19.4 `??`
+
+`e ?? d` requires `e: Option<T>` or `Result<T, E>` and `d: T`. It yields the payload of `Some`/`Ok`,
+and otherwise evaluates `d`. It is right-associative and binds more loosely than `>>|` and more
+tightly than assignment.
+
+### 19.5 Short lambdas
+
+`(x1[: T1], ...) -> body`, where `body` is a block or an expression, is `[=](x1[: T1], ...) -> { body }`.
+An assignment, `++` or `--` whose target is a captured variable is a syntax error.
+
+### 19.6 Compound assignment
+
+`t op= v` for `op` in `** << >> & | ^` assigns `t op v` to `t`. `<<= >>= &= |= ^=` need an integer
+target. `**=` evaluates `t` twice when `t` is not a plain name.
+
+### 19.7 String interpolation
+
+In a plain string literal, `${expr}` is replaced by `+ (expr) +`, and the literal starts with its
+first fragment (possibly `""`), so the result is a `String` whatever the type of `expr`.
+`${expr:spec}` stands for `+ __fmt(expr, "spec") +`, where `__fmt` is defined for `Int`, `Long`,
+`Double`, `Float`, `String`, `Bool` and `Char` by the runtime functions `csec_format_i64`,
+`csec_format_double` and `csec_format_string`. The spec is the first `:` outside brackets and string
+literals that is followed by a valid spec (see `docs/grammar.md` 1.2). Width and precision count
+Unicode code points.
+
+### 19.8 Struct `copy`
+
+When a program calls a method named `copy`, every `struct S(f1: T1, ...)` that declares no `copy`
+gets `def copy(f1: T1 = this.f1, ...): S = new S(f1, ...)`. A default that reads `this` is evaluated
+on the receiver, so the call must name its receiver; a computed receiver is rejected. Inside any
+method, a parameter shadows a field of the same name.
+
 ## 5. Self-hosted compiler support
 
 The self-hosted compiler (`selfhost/`, whose emitter lives in `src/native_runtime/*.inc`) implements:

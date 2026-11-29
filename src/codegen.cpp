@@ -51,6 +51,9 @@ CodeGenerator::CodeGenerator()
     runtimeStringFunctions.insert("csec_string_trim");
     runtimeStringFunctions.insert("csec_to_string_i64");
     runtimeStringFunctions.insert("csec_to_string_double");
+    runtimeStringFunctions.insert("csec_format_i64");
+    runtimeStringFunctions.insert("csec_format_double");
+    runtimeStringFunctions.insert("csec_format_string");
     runtimeStringFunctions.insert("csec_to_string_bool");
     runtimeStringFunctions.insert("csec_to_string_char");
     runtimeStringFunctions.insert("csec_read_line");

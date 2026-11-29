@@ -16,7 +16,7 @@ syn iskeyword @,48-57,_,192-255
 
 " Vim gives a later :syn match/region priority over an earlier one starting at the same column
 " (keywords beat both), so the generic items come first.
-syn match   tesseraOperator     /=>\|->\|<-\|>>|\|<<|\|\*\*\|[=!<>]=\|<<\|>>\|[-+*/%]=\|++\|--\|<:\|<%\|>:\|[=+\-*/%&|^~!<>?]/ display
+syn match   tesseraOperator     /\*\*=\|<<=\|>>=\|[&|^]=\|??\|=>\|->\|<-\|>>|\|<<|\|\*\*\|[=!<>]=\|<<\|>>\|[-+*/%]=\|++\|--\|<:\|<%\|>:\|[=+\-*/%&|^~!<>?]/ display
 syn match   tesseraFuncCall     /\<\l\w*\ze\s*(/ display
 syn match   tesseraTypeName     /\<\u\w*\>/ display
 

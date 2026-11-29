@@ -145,6 +145,9 @@ CSEC_NATIVE_API char* csec_string_to_lower(const char* value);
 CSEC_NATIVE_API char* csec_string_trim(const char* value);
 CSEC_NATIVE_API char* csec_to_string_i64(long long value);
 CSEC_NATIVE_API char* csec_to_string_double(double value);
+CSEC_NATIVE_API char* csec_format_i64(long long value, const char* spec);
+CSEC_NATIVE_API char* csec_format_double(double value, const char* spec);
+CSEC_NATIVE_API char* csec_format_string(const char* value, const char* spec);
 
 // Arbitrary-precision integers backing the Nat (Gaussian integer) type. Handles
 // are opaque and reference counted.

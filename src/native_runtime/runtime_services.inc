@@ -377,6 +377,161 @@ char* csec_to_string_double(double value) {
     return result;
 }
 
+extern "C++" {
+namespace {
+struct CsecFormatSpec {
+    char fill = ' ';
+    char align = 0;
+    char sign = 0;
+    bool zero = false;
+    int width = 0;
+    int precision = -1;
+    char type = 0;
+};
+
+CsecFormatSpec csecParseFormatSpec(const char* text) {
+    CsecFormatSpec spec;
+    std::string s = text ? text : "";
+    size_t i = 0;
+    auto isAlign = [](char ch) { return ch == '<' || ch == '>' || ch == '^'; };
+    if (s.size() >= 2 && isAlign(s[1])) {
+        spec.fill = s[0];
+        spec.align = s[1];
+        i = 2;
+    }
+    else if (!s.empty() && isAlign(s[0])) {
+        spec.align = s[0];
+        i = 1;
+    }
+    if (i < s.size() && (s[i] == '+' || s[i] == ' ')) spec.sign = s[i++];
+    if (i < s.size() && s[i] == '0') {
+        spec.zero = true;
+        ++i;
+    }
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') spec.width = spec.width * 10 + (s[i++] - '0');
+    if (i < s.size() && s[i] == '.') {
+        ++i;
+        spec.precision = 0;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') spec.precision = spec.precision * 10 + (s[i++] - '0');
+    }
+    if (i < s.size()) spec.type = s[i];
+    return spec;
+}
+
+size_t csecCodePoints(const std::string& text) {
+    size_t count = 0;
+    for (unsigned char ch : text) {
+        if ((ch & 0xC0) != 0x80) ++count;
+    }
+    return count;
+}
+
+std::string csecPad(const std::string& body, const CsecFormatSpec& spec, bool numeric) {
+    const size_t length = csecCodePoints(body);
+    if (spec.width <= 0 || length >= static_cast<size_t>(spec.width)) return body;
+    const size_t missing = static_cast<size_t>(spec.width) - length;
+    if (numeric && spec.zero && !spec.align) {
+        size_t prefix = 0;
+        if (!body.empty() && (body[0] == '-' || body[0] == '+' || body[0] == ' ')) prefix = 1;
+        return body.substr(0, prefix) + std::string(missing, '0') + body.substr(prefix);
+    }
+    const char align = spec.align ? spec.align : (numeric ? '>' : '<');
+    if (align == '<') return body + std::string(missing, spec.fill);
+    if (align == '>') return std::string(missing, spec.fill) + body;
+    const size_t left = missing / 2;
+    return std::string(left, spec.fill) + body + std::string(missing - left, spec.fill);
+}
+
+std::string csecSigned(const std::string& digits, bool negative, const CsecFormatSpec& spec) {
+    if (negative) return "-" + digits;
+    if (spec.sign == '+' || spec.sign == ' ') return std::string(1, spec.sign) + digits;
+    return digits;
+}
+
+std::string csecIntegerBody(long long value, const CsecFormatSpec& spec) {
+    const bool negative = value < 0;
+    unsigned long long magnitude = negative ? 0ULL - static_cast<unsigned long long>(value)
+                                            : static_cast<unsigned long long>(value);
+    int base = 10;
+    if (spec.type == 'x' || spec.type == 'X') base = 16;
+    else if (spec.type == 'o') base = 8;
+    else if (spec.type == 'b') base = 2;
+    const char* digitsOf = spec.type == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+    std::string digits;
+    do {
+        digits.insert(digits.begin(), digitsOf[magnitude % base]);
+        magnitude /= base;
+    } while (magnitude > 0);
+    return csecSigned(digits, negative, spec);
+}
+
+std::string csecDoubleBody(double value, const CsecFormatSpec& spec) {
+    char type = spec.type;
+    double shown = value;
+    std::string suffix;
+    if (type == '%') {
+        shown = value * 100.0;
+        type = 'f';
+        suffix = "%";
+    }
+    if (type == 0 || type == 's') type = 'f';
+    const int precision = spec.precision >= 0 ? spec.precision : 6;
+    char pattern[16];
+    std::snprintf(pattern, sizeof(pattern), "%%%s.%d%c", spec.sign == '+' ? "+" : (spec.sign == ' ' ? " " : ""),
+                  precision, type);
+    const int needed = std::snprintf(nullptr, 0, pattern, shown);
+    if (needed < 0) return std::string();
+    std::string body(static_cast<size_t>(needed) + 1, '\0');
+    std::snprintf(&body[0], body.size(), pattern, shown);
+    body.resize(static_cast<size_t>(needed));
+    return body + suffix;
+}
+
+char* csecFormatResult(const std::string& text) {
+    char* result = static_cast<char*>(csecAlloc(text.size() + 1));
+    if (!result) return nullptr;
+    std::memcpy(result, text.c_str(), text.size() + 1);
+    return result;
+}
+
+bool csecIsFloatingType(char type) {
+    return type == 'f' || type == 'F' || type == 'e' || type == 'E' || type == 'g' || type == 'G' || type == '%';
+}
+}  // namespace
+}
+
+char* csec_format_i64(long long value, const char* specText) {
+    const CsecFormatSpec spec = csecParseFormatSpec(specText);
+    if (csecIsFloatingType(spec.type)) return csecFormatResult(csecPad(csecDoubleBody(static_cast<double>(value), spec), spec, true));
+    return csecFormatResult(csecPad(csecIntegerBody(value, spec), spec, true));
+}
+
+char* csec_format_double(double value, const char* specText) {
+    const CsecFormatSpec spec = csecParseFormatSpec(specText);
+    if (spec.type == 'd' || spec.type == 'x' || spec.type == 'X' || spec.type == 'o' || spec.type == 'b') {
+        return csecFormatResult(csecPad(csecIntegerBody(std::llround(value), spec), spec, true));
+    }
+    return csecFormatResult(csecPad(csecDoubleBody(value, spec), spec, true));
+}
+
+char* csec_format_string(const char* value, const char* specText) {
+    const CsecFormatSpec spec = csecParseFormatSpec(specText);
+    std::string text = value ? value : "";
+    if (spec.precision >= 0) {
+        size_t points = 0;
+        size_t cut = 0;
+        while (cut < text.size()) {
+            if ((static_cast<unsigned char>(text[cut]) & 0xC0) != 0x80) {
+                if (points == static_cast<size_t>(spec.precision)) break;
+                ++points;
+            }
+            ++cut;
+        }
+        text.resize(cut);
+    }
+    return csecFormatResult(csecPad(text, spec, false));
+}
+
 char* csec_to_string_bool(int value) {
     const char* text = value ? "true" : "false";
     const size_t len = value ? 4 : 5;
