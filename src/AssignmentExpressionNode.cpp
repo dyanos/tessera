@@ -16,6 +16,17 @@ void AssignmentExpressionNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* AssignmentExpressionNode::codegen() {
+    if (rebindsStackTensor) {
+        auto& cg = CodeGenerator::getInstance();
+        auto* target = cg.symbolTable.lookup(static_cast<IdentifierNode*>(left.get())->value);
+        auto* tensor = right->codegen();
+        if (!tensor || !target || !target->isMutable || !target->value) {
+            cg.reportError("Cannot reassign a stack Tensor");
+            return nullptr;
+        }
+        cg.builder.CreateStore(tensor, target->value);
+        return cg.builder.getInt32(0);
+    }
     if (isNamedArgument) {
         // Every named argument is rewritten into a positional one before code generation; one left
         // here belongs to a call whose parameters were never matched.
@@ -175,6 +186,19 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         else if (op == "/=") rightValue = CodeGenerator::getInstance().builder.CreateSDiv(oldValue, rightValue, "assign.next");
         else rightValue = CodeGenerator::getInstance().builder.CreateSRem(oldValue, rightValue, "assign.next");
     }
+    if (op == "<<=" || op == ">>=" || op == "&=" || op == "|=" || op == "^=") {
+        auto& builder = CodeGenerator::getInstance().builder;
+        if (!targetType->isIntegerTy()) {
+            CodeGenerator::getInstance().error("operator '" + op + "' needs an integer target");
+            return nullptr;
+        }
+        llvm::Value* oldValue = builder.CreateLoad(targetType, targetPtr, "assign.old");
+        if (op == "<<=") rightValue = builder.CreateShl(oldValue, rightValue, "assign.next");
+        else if (op == ">>=") rightValue = builder.CreateAShr(oldValue, rightValue, "assign.next");
+        else if (op == "&=") rightValue = builder.CreateAnd(oldValue, rightValue, "assign.next");
+        else if (op == "|=") rightValue = builder.CreateOr(oldValue, rightValue, "assign.next");
+        else rightValue = builder.CreateXor(oldValue, rightValue, "assign.next");
+    }
     if ((op == "=" || op == "<-") && targetType->isPointerTy()) {
         auto& cg = CodeGenerator::getInstance();
         bool fieldTarget = dynamic_cast<AccessFieldNode*>(left.get()) != nullptr;
@@ -249,5 +273,6 @@ llvm::Value* AssignmentExpressionNode::codegen() {
 }
 
 std::unique_ptr<Type> AssignmentExpressionNode::getType() {
+    if (rebindsStackTensor) return std::make_unique<BasicType>("Unit");
     return left->getType();
 }

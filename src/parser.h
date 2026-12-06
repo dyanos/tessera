@@ -41,6 +41,7 @@ private:
     void parseContractClauseList(ASTNode& node, bool functionClauses);
     void parseSpecificationDeclarations(std::vector<std::unique_ptr<ASTNode>>& out);
     std::unique_ptr<ASTNode> parseGhostBlock();
+    int specificationParseDepth = 0;
     std::unique_ptr<ASTNode> parseStatementWithoutLine();
     bool matchIdentifierName();
     // A member or method name: an identifier, or a keyword after '.' / 'def' (`frame.filter(...)`).
@@ -113,9 +114,18 @@ private:
 	std::unique_ptr<ASTNode> parsePostfixExpression();
     std::unique_ptr<ASTNode> parsePrefixExpression();
     std::unique_ptr<ASTNode> parsePipelineExpression();
+    std::unique_ptr<ASTNode> parseCoalesceExpression();
+    std::unique_ptr<ASTNode> parseComparisonChain(std::vector<std::unique_ptr<ASTNode>> operands, const std::vector<std::string>& ops);
+    std::unique_ptr<ASTNode> parsePatternTest(std::unique_ptr<ASTNode> value);
+    bool looksLikeShortLambda() const;
+    bool isOrderingOperatorToken() const;
+    std::unique_ptr<ASTNode> parseShortLambda();
+    bool looksLikeLetElse() const;
+    std::unique_ptr<ASTNode> parseLetElse(bool isMutable);
     std::unique_ptr<ASTNode> parseExpression();
     std::vector<std::unique_ptr<ASTNode>> parseArgumentList();
     std::unique_ptr<Type> parseTemplateArgumentAsType();
+    std::unique_ptr<Type> parseAllocationTypeArgument(bool tensorAxis);
 
     std::vector<std::unique_ptr<ASTNode>> parseCallParameterList();
     std::vector<std::unique_ptr<ParameterNode>> parseParameterList();

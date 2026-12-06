@@ -2,6 +2,7 @@
 #include "source_map.h"
 #include "verifier.h"
 #include "default_arguments.h"
+#include "sugar.h"
 #include "enums.h"
 #include "LambdaExpressionNode.h"
 #include "interfaces.h"
@@ -1752,7 +1753,7 @@ int main(int argc, char** argv) {
     }
 
     if (!scriptRun) std::cout << "Parsing completed successfully." << std::endl;
-    if (!checkDefaultParameters(ast.get()) || !lowerEnums(ast.get()) || !lowerInterfaces(ast.get()) ||
+    if (!lowerSugar(ast.get()) || !checkDefaultParameters(ast.get()) || !lowerEnums(ast.get()) || !lowerInterfaces(ast.get()) ||
         !markEscapingLambdas(ast.get())) {
         return 1;
     }

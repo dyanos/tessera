@@ -3,6 +3,7 @@
 
 #include "all_ast.h"
 #include "utils.h"
+#include "sugar.h"
 
 #include <algorithm>
 #include <cctype>
@@ -120,6 +121,14 @@ static bool isFieldChainPath(const std::vector<std::string>& comps) {
     return comps.size() >= 2 && comps[0] != "this" && comps[0] != "super";
 }
 
+std::unique_ptr<Type> Parser::parseAllocationTypeArgument(bool tensorAxis) {
+    if (tensorAxis && check(TokenType::IDENTIFIER) &&
+        std::find(templateTypeParams.begin(), templateTypeParams.end(), peek().value) == templateTypeParams.end()) {
+        return std::make_unique<TensorAxisType>(TensorAxisType::Form::RuntimeReference, advance().value);
+    }
+    return parseTemplateArgumentAsType();
+}
+
 std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 	std::unique_ptr<ASTNode> expr;
 
@@ -161,6 +170,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
          check(TokenType::KEYWORD, "super") ||
          check(TokenType::KEYWORD, "box"))) {
         advance();
+        const int identifierLine = previous().line;
         if (previous().value == "_") {
             return std::make_unique<UnitNode>();
         }
@@ -191,13 +201,14 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 			saveTokenPosition();
 			advance(); // consume '<'
 			std::vector<std::unique_ptr<Type>> typeArgs;
+			const bool stackTensor = pathComponents.front() == "Tensor";
 			bool isTemplateCall = false;
 			// Try to parse template arg list followed by '>' and '('
 			auto firstType = parseTemplateArgumentAsType();
 			if (firstType && firstType->getKind() != Type::Kind::UNKNOWN) {
 				typeArgs.push_back(std::move(firstType));
 				while (match(TokenType::OPERATOR, ",")) {
-					typeArgs.push_back(parseTemplateArgumentAsType());
+					typeArgs.push_back(parseAllocationTypeArgument(stackTensor));
 				}
 				if (match(TokenType::OPERATOR, ">")) {
 					if (match(TokenType::OPERATOR, "(")) {
@@ -222,6 +233,13 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 			}
 			if (isTemplateCall) {
 				discardTokenPosition();
+				if (stackTensor) {
+					auto constructor = std::make_unique<ClassInstanceCreationNode>("Tensor", parseArgumentList());
+					constructor->stackTensor = true;
+					constructor->line = identifierLine;
+					constructor->templateArgs = std::move(typeArgs);
+					return constructor;
+				}
 				auto callNode = std::make_unique<FunctionCallNode>();
 				callNode->functionName = pathComponents[0];
 				callNode->explicitTypeArgs = std::move(typeArgs);
@@ -306,8 +324,14 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
             match(TokenType::OPERATOR, "-=") ||
             match(TokenType::OPERATOR, "*=") ||
             match(TokenType::OPERATOR, "/=") ||
-            match(TokenType::OPERATOR, "%=")) {
-            std::string op = previous().value.substr(0, 1);
+            match(TokenType::OPERATOR, "%=") ||
+            match(TokenType::OPERATOR, "**=") ||
+            match(TokenType::OPERATOR, "<<=") ||
+            match(TokenType::OPERATOR, ">>=") ||
+            match(TokenType::OPERATOR, "&=") ||
+            match(TokenType::OPERATOR, "|=") ||
+            match(TokenType::OPERATOR, "^=")) {
+            std::string op = previous().value.substr(0, previous().value.size() - 1);
             auto assignNode = std::make_unique<AssignmentExpressionNode>();
             // `base.member OP= x` desugars to `base.member = base.member OP x`; build the target and the
             // read-back as AccessFieldNode l-values (matching plain `=`) rather than a dotted identifier,
@@ -415,7 +439,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 			std::vector<std::unique_ptr<Type>> tmplArgs;
 			if (match(TokenType::OPERATOR, "<")) {
 				do {
-					tmplArgs.push_back(parseTemplateArgumentAsType());
+					tmplArgs.push_back(parseAllocationTypeArgument(id == "Tensor" && !tmplArgs.empty()));
 				} while (match(TokenType::OPERATOR, ","));
 				expectClosingAngle();
 			}
@@ -471,6 +495,9 @@ std::unique_ptr<ASTNode> Parser::parsePrimaryExpression() {
 		return expr;
 	}
 
+	if (looksLikeShortLambda()) {
+		return parseShortLambda();
+	}
 	if (match(TokenType::OPERATOR, "(")) {
 		auto grouped = parseExpression();
 		if (match(TokenType::OPERATOR, ",")) {
@@ -542,6 +569,19 @@ std::unique_ptr<ASTNode> Parser::parseAddSubExpression() {
 
 std::unique_ptr<ASTNode> Parser::parseComparisonExpression() {
 	std::unique_ptr<ASTNode> expr = parseShiftExpression();
+	std::vector<std::unique_ptr<ASTNode>> chainOperands;
+	std::vector<std::string> chainOps;
+	while (isOrderingOperatorToken()) {
+		chainOps.push_back(advance().value);
+		chainOperands.push_back(parseShiftExpression());
+	}
+	if (chainOps.size() >= 2) {
+		chainOperands.insert(chainOperands.begin(), std::move(expr));
+		return parseComparisonChain(std::move(chainOperands), chainOps);
+	}
+	if (chainOps.size() == 1) {
+		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), chainOps[0], std::move(chainOperands[0]));
+	}
 	while (true) {
         bool matched = match(TokenType::OPERATOR, "<") || match(TokenType::OPERATOR, ">") ||
 		    match(TokenType::OPERATOR, "<=") || match(TokenType::OPERATOR, ">=");
@@ -582,7 +622,11 @@ std::unique_ptr<ASTNode> Parser::parseEqualityExpression() {
         // It is lowered before type checking to the native token matcher.
         if (check(TokenType::IDENTIFIER, "is")) {
             auto* tokenCall = dynamic_cast<FunctionCallNode*>(expr.get());
-            if (!tokenCall || tokenCall->functionName != "token" || tokenCall->arguments.size() != 2) break;
+            if (!tokenCall || tokenCall->functionName != "token" || tokenCall->arguments.size() != 2) {
+                advance();
+                expr = parsePatternTest(std::move(expr));
+                continue;
+            }
             advance();
             if (!(check(TokenType::IDENTIFIER) || check(TokenType::KEYWORD))) {
                 error("Expected token pattern kind after 'is'");
@@ -910,7 +954,7 @@ std::unique_ptr<ASTNode> Parser::parsePipelineExpression() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseExpression() {
-	std::unique_ptr<ASTNode> expr = parsePipelineExpression();
+	std::unique_ptr<ASTNode> expr = parseCoalesceExpression();
     if (!expr) {
         error("Expected expression");
     }
@@ -921,9 +965,16 @@ std::unique_ptr<ASTNode> Parser::parseExpression() {
     }
     if (match(TokenType::OPERATOR, "+=") || match(TokenType::OPERATOR, "-=") ||
         match(TokenType::OPERATOR, "*=") || match(TokenType::OPERATOR, "/=") ||
-        match(TokenType::OPERATOR, "%=")) {
+        match(TokenType::OPERATOR, "%=") || match(TokenType::OPERATOR, "<<=") ||
+        match(TokenType::OPERATOR, ">>=") || match(TokenType::OPERATOR, "&=") ||
+        match(TokenType::OPERATOR, "|=") || match(TokenType::OPERATOR, "^=")) {
         const std::string op = previous().value;
         return std::make_unique<AssignmentExpressionNode>(std::move(expr), parseExpression(), op);
+    }
+    if (match(TokenType::OPERATOR, "**=")) {
+        auto target = expr->clone();
+        auto power = std::make_unique<BinaryExpressionNode>(std::move(target), "**", parseExpression());
+        return std::make_unique<AssignmentExpressionNode>(std::move(expr), std::move(power), "=");
     }
 
 	if (match(TokenType::KEYWORD, "match")) {

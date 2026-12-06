@@ -61,7 +61,10 @@ decimal-lit  = digit { digit } '.' digit { digit } ;          (* a Double *)
 exp-lit      = ( decimal-lit | dec-int ) ('e'|'E') ['+'|'-'] digit { digit } ;   (* a Double *)
 float-lit    = ( decimal-lit | exp-lit ) ( 'f' | 'F' ) ;      (* a Float: 1.5f *)
 char-lit     = "'" ( char | '\' escape ) "'" ;
-string-lit   = ['u'] '"' { char | '\' escape } '"' ;        (* u"…" = explicit unicode; plain is unicode too *)
+string-lit   = ['u'] '"' { char | '\' escape | interpolation } '"' ;   (* u"…" = explicit unicode; plain is unicode too *)
+interpolation= '${' expr [ ':' format-spec ] '}' ;          (* plain strings only; '\${' is a literal '${' *)
+format-spec  = [ [ char ] ( '<' | '>' | '^' ) ] [ '+' | ' ' ] { digit } [ '.' digit { digit } ]
+               [ 'd' | 'x' | 'X' | 'o' | 'b' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 's' | '%' ] ;
 regex-lit    = 'r' '"' { char } '"' ;                        (* used by `match` patterns *)
 bool-lit     = 'true' | 'false' ;
 ```
@@ -73,7 +76,7 @@ lexers — see `src/lexer.cpp:initializeOperators` and
 `native_runtime/lexer_runtime.inc`.
 
 ```
-assignment   = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '<-' ;
+assignment   = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '**=' | '<<=' | '>>=' | '&=' | '|=' | '^=' | '<-' ;
 arithmetic   = '+' | '-' | '*' | '/' | '%' | '**' ;          (* '**' = power *)
 comparison   = '==' | '!=' | '<' | '>' | '<=' | '>=' ;
 bitwise      = '&' | '|' | '^' | '~' | '<<' | '>>' ;
@@ -86,6 +89,7 @@ attribute    = '[@' ;
 spec-block   = '[%' | '%]' ;                                 (* specification only: tess --verify, never compiled *)
 latex        = '$' | '$$' | '\' ;
 misc         = '!' '#' '@' "'" '<:' '<%' '>:' '?' ;          (* '?' = postfix try, see 5 *)
+coalesce     = '??' ;                                        (* Option/Result fallback, see 5 *)
 logical      = '&&' | '||' ;                                 (* spellings of the keywords and / or *)
 ```
 
@@ -159,7 +163,8 @@ tuple-type   = '(' type ',' type { ',' type } ')' ;         (* multiple-return *
 applied-type = type-name [ generic-args ] ;
 generic-args = '<' type-arg { ',' type-arg } '>'            (* Tensor<Double,3,3> *)
              | '[' type-arg { ',' type-arg } ']' ;          (* Vector[Int], Matrix[Double] *)
-type-arg     = type | int-lit ;                             (* non-type args: dimensions *)
+type-arg     = type | int-lit | tensor-dim ;
+tensor-dim   = ':' identifier ;                            (* identifier begins with '_' and has at least two characters *)
 type-name    = 'Int' | 'Long' | 'Double' | 'Float' | 'Real' | 'Bool' | 'Boolean'
              | 'Char' | 'String' | 'Nat' | 'Unit' | 'Void'
              | 'Tensor' | 'Vector' | 'Matrix' | 'Shared' | 'Weak' | 'Dict' | 'Set' | identifier ;
@@ -167,6 +172,8 @@ type-name    = 'Int' | 'Long' | 'Double' | 'Float' | 'Real' | 'Bool' | 'Boolean'
 
 `Nat` is an arbitrary-precision integer (reference type). `struct`/value types are
 Copy; reference `class`, arrays, `box T`, `Shared`/`Weak` are owned (move-checked).
+The `tensor-dim` form is valid in the axis positions of a direct `Tensor` parameter
+or return type in a top-level function. A borrow of a tensor can use the same form.
 
 ---
 
@@ -178,8 +185,13 @@ statement    = decl-stmt | assign-stmt | if-stmt | while-stmt | for-stmt
 loop-control = ( 'break' | 'continue' ) terminator ;        (* inside while/for only *)
 terminator   = [ ';' ] ;                                    (* see §7 *)
 
-decl-stmt    = ( 'val' | 'var' ) l-names [ ':' type ] [ '=' expr ] terminator ;
+decl-stmt    = ( 'val' | 'var' ) l-names [ ':' type ] [ '=' expr ] terminator
+             | 'val' variant-pattern '=' expr 'else' block terminator ;
                                                             (* no ':' type -> the type of expr *)
+variant-pattern = [ identifier '.' ] identifier '(' pattern { ',' pattern } ')' | identifier '.' identifier ;
+                                                            (* let-else: the else block must end with
+                                                               return, break or continue; the bindings
+                                                               are in scope for the rest of the block *)
 l-names      = identifier { ',' ( identifier | '_' ) }      (* destructuring bind *)
              | '$' latex-name '$' ;                         (* `val $\alpha$ = 0.5;` binds the name a formula uses *)
 
@@ -226,11 +238,17 @@ unless noted.
 
 ```
 expr         = assignment-expr ;
-assignment-expr = or-expr [ assignment expr ] ;             (* right-assoc *)
+assignment-expr = coalesce-expr [ assignment expr ] ;       (* right-assoc *)
+coalesce-expr= pipeline-expr [ '??' coalesce-expr ] ;       (* right-assoc; the right side runs only
+                                                               for None/Err *)
+pipeline-expr= or-expr { ( '>>|' | '<<|' ) or-expr } ;
 or-expr      = and-expr { ( 'or' | 'implies' ) and-expr } ;
 and-expr     = compare-expr { 'and' compare-expr }
              | compare-expr { 'xor' compare-expr } ;
-compare-expr = range-expr { comparison range-expr } ;
+compare-expr = range-expr { comparison range-expr }
+             | range-expr [ 'is' pattern { '|' pattern } ] ;
+                                                            (* `a < b <= c` = `a < b and b <= c`, b evaluated
+                                                               once; a chain uses only < <= or only > >= *)
 range-expr   = set-expr { ( 'to' | 'until' ) set-expr } ;
 set-expr     = bitor-expr { ( 'union' | 'intersect' | 'diff' | … ) bitor-expr } ;
 bitor-expr   = bitand-expr { ( '|' | '^' ) bitand-expr } ;
@@ -253,11 +271,19 @@ index        = expr | [ expr ] ':' [ expr ] [ ':' expr ] ;  (* Fortran section t
 
 primary      = literal | identifier | '(' expr ')'
              | 'build' '{' { expr [ ';' ] } '}'
-             | 'new' applied-type call-args
+             | 'new' applied-type call-args | tensor-new | stack-tensor-new
              | identifier generic-args '.' identifier [ call-args ]   (* Option<Int>.None: a variant of a generic enum *)
              | lambda | if-expr | match-expr | array-lit | dict-lit | set-lit | latex-math
              | 'this' | 'super' | dsl-entry ;
-lambda       = '[' [ capture-list ] ']' '(' [ params ] ')' '->' block ;
+lambda       = '[' [ capture-list ] ']' '(' [ params ] ')' '->' block
+             | '(' [ lambda-params ] ')' '->' ( block | expr ) ;
+                                                            (* short form: captures by value; assigning a
+                                                               captured variable is an error *)
+lambda-params= identifier [ ':' type ] { ',' identifier [ ':' type ] } ;
+tensor-new   = 'new' tensor-constructor [ call-args ] ;
+stack-tensor-new = tensor-constructor call-args ;
+tensor-constructor = 'Tensor' '<' type ',' extent { ',' extent } '>' ;
+extent       = int-lit | identifier ;
 array-lit    = '[' [ expr { ',' expr } ] ']' ;
 dict-lit     = '{' [ expr ':' expr { ',' expr ':' expr } [ ',' ] ] '}' ;
                                                             (* Dict<K, V>; see below *)
@@ -289,8 +315,23 @@ The loop lowers to an ordinal range loop and binds `text` to the current token
 text.  The pattern expression lowers to the native token-kind/text predicate.
 
 `build { ... }` concatenates its expression segments into a `String`.  A string
-literal may embed an identifier as `${name}`; it is equivalent to string
-concatenation and is batched with adjacent builder fragments.
+literal may embed any expression as `${expr}`, optionally followed by a format
+spec: `"${x:.3f}"`, `"${n:05d}"`, `"${name:>10}"`. It is equivalent to string
+concatenation that starts from the literal's first fragment, so `"${a}${b}"` is
+always a `String`.
+
+### 5.0 Pattern tests and comparison chains
+
+`e is P` is a `Bool`. In an `if` condition, `e is P` may be joined to other
+conditions with `and`; the names `P` binds are in scope in the conditions to
+its right and in the `then` block:
+
+```csec
+if (shape is Rect(w, h) and w == h) { ... } else { ... }
+```
+
+An ordering operator (`< <= > >=`) is not defined for `Bool`, so `0 <= i < n`
+always means the chain.
 
 ### 5.1 `match`
 
@@ -339,8 +380,13 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
   exception is a `this`/`super` **assignment target**, which still lowers via
   dotted-identifier handling (reads through `this`/`super` use the chain).
 - `&&` / `||` are the keywords `and` / `or`.
+- A `struct` gets a `copy(field = value, ...)` method when the program calls a method named `copy` and
+  the struct declares none: every field is a parameter whose default is the receiver's value. The
+  receiver must be a named value (`p.copy(x = 1)`, not `make().copy(x = 1)`).
+- A parameter shadows a field of the same name inside a method.
 - The self-hosted compiler (`selfhost/`) lexes the same words and operators (`break`,
   `continue`, `enum`, `&&`/`||` as `and`/`or`, the `f` suffix) but does not implement
   default/named arguments, enums, `match` patterns beyond literals, `?`, interfaces,
-  `break`/`continue`, or `-g`.
+  `break`/`continue`, or `-g`. It also lacks the sugar of 2026-11: comparison chains, `is`, let-else,
+  `??`, short lambdas, `**= <<= >>= &= |= ^=`, `${expr}` with format specs, and struct `copy`.
 ```

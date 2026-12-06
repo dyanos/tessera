@@ -101,7 +101,12 @@ Parameter
   = Identifier _ ":" _ Type (_ "=" _ Expression)?   // default value
 
 VariableDeclaration
-  = ("val" / "var") __ (Identifier / "$" _ LatexCommand _ "$") _ (":" _ Type)? _ "=" _ Expression
+  = "val" __ VariantPattern _ "=" _ Expression _ "else" _ Block   // the else block must return, break or continue
+  / ("val" / "var") __ (Identifier / "$" _ LatexCommand _ "$") _ (":" _ Type)? _ "=" _ Expression
+
+VariantPattern
+  = (Identifier _ "." _)? Identifier _ "(" _ Pattern (_ "," _ Pattern)* _ ")"
+  / Identifier _ "." _ Identifier
 
 Statement
   = "constexpr" __ Statement
@@ -174,7 +179,10 @@ Pattern
   / (Identifier _ "." _)? Identifier (_ "(" _ Pattern (_ "," _ Pattern)* _ ")")?
 
 AssignmentExpression
-  = PipelineExpression (_ ("=" / "<-" / "+=" / "-=" / "*=" / "/=" / "%=") _ Expression)?
+  = CoalesceExpression (_ ("=" / "<-" / "+=" / "-=" / "**=" / "*=" / "/=" / "%=" / "<<=" / ">>=" / "&=" / "|=" / "^=") _ Expression)?
+
+CoalesceExpression
+  = PipelineExpression (_ "??" _ CoalesceExpression)?   // Some/Ok payload, else the right side
 
 PipelineExpression
   = OrExpression (_ (">>|" / "<<|") _ OrExpression)*
@@ -195,10 +203,10 @@ BitwiseAndExpression
   = EqualityExpression (_ "&" _ EqualityExpression)*
 
 EqualityExpression
-  = ComparisonExpression (_ ("==" / "!=") _ ComparisonExpression)*
+  = ComparisonExpression (_ ("==" / "!=") _ ComparisonExpression / __ "is" __ Pattern (_ "|" _ Pattern)*)*
 
 ComparisonExpression
-  = ShiftExpression (_ ("<=" / ">=" / "<" / ">") _ ShiftExpression)*
+  = ShiftExpression (_ ("<=" / ">=" / "<" / ">") _ ShiftExpression)*   // a < b <= c is a < b and b <= c
 
 ShiftExpression
   = AdditiveExpression (_ ("<<" / ">>") _ AdditiveExpression)*
@@ -229,6 +237,7 @@ PrimaryExpression
   / PReduceStatement
   / FilterStatement
   / LambdaExpression
+  / ShortLambda
   / NewExpression
   / ArrayLiteral
   / DictLiteral
@@ -244,6 +253,9 @@ PrimaryExpression
 
 LambdaExpression
   = "[" _ ("&" / "=" / IdentifierList?) _ "]" _ "(" _ LambdaParameters? _ ")" _ "->" _ Block
+
+ShortLambda
+  = "(" _ LambdaParameters? _ ")" _ "->" _ (Block / Expression)   // captures by value, like [=]
 
 LambdaParameters
   = LambdaParameter (_ "," _ LambdaParameter)*
@@ -338,7 +350,13 @@ BooleanLiteral
   = "true" / "false"
 
 StringLiteral
-  = [uU]? "\"" ("\\" . / !"\"" .)* "\""
+  = [uU]? "\"" ("\\" . / Interpolation / !"\"" .)* "\""
+
+Interpolation
+  = "${" _ Expression (":" FormatSpec)? _ "}"   // plain (non-u) strings only
+
+FormatSpec
+  = (. [<>^] / [<>^])? [+ ]? [0-9]* ("." [0-9]+)? [dxXobfFeEgGs%]?
 
 RegexLiteral
   = [rR] "\"" (!"\"" .)* "\""

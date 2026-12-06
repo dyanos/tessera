@@ -1,5 +1,6 @@
 #include "parser.h"
 #include "all_ast.h"
+#include "sugar.h"
 
 #include <string>
 
@@ -64,7 +65,9 @@ void Parser::parseSpecificationDeclarations(std::vector<std::unique_ptr<ASTNode>
 			advance();
 			continue;
 		}
+		++specificationParseDepth;
 		auto function = parseFunctionDeclaration();
+		--specificationParseDepth;
 		if (!function) continue;
 		function->isSpecification = true;
 		function->isLemma = lemma;
@@ -81,7 +84,9 @@ std::unique_ptr<ASTNode> Parser::parseGhostBlock() {
 	block->line = line;
 	while (!isAtEnd() && !check(TokenType::OPERATOR, "%]")) {
 		if (match(TokenType::OPERATOR, ";")) continue;
+		++specificationParseDepth;
 		auto statement = parseStatement();
+		--specificationParseDepth;
 		if (statement) block->statements.push_back(std::move(statement));
 	}
 	expect(TokenType::OPERATOR, "%]");
@@ -104,7 +109,9 @@ void Parser::parseContractClauseList(ASTNode& node, bool functionClauses) {
 		}
 		const size_t first = position;
 		// Not parseExpression(): in `def f(): Int requires x > 0 = body` the '=' starts the body.
+		++specificationParseDepth;
 		clause.expression = parsePipelineExpression();
+		--specificationParseDepth;
 		clause.line = line;
 		const Token* before = nullptr;
 		for (size_t i = first; i < position && i < tokens.size(); ++i) {
@@ -159,6 +166,9 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 	}
 	else if (match(TokenType::KEYWORD, "val") || match(TokenType::KEYWORD, "var")) {
 		bool isMutable = previous().value == "var";
+		if (looksLikeLetElse()) {
+			return parseLetElse(isMutable);
+		}
 		auto expr = parseVariableDeclaration(isMutable);
 		expr->isConstexpr = isConstexpr;
 		match(TokenType::OPERATOR, ";");
@@ -507,6 +517,7 @@ std::unique_ptr<BlockNode> Parser::parseBlock() {
 			block->statements.push_back(std::move(stmt));
 		}
 	}
+	nestLetElse(block->statements);
 	return block;
 }
 
@@ -543,6 +554,9 @@ std::unique_ptr<ASTNode> Parser::parseIfStatement() {
 		}
 	}
 
+	if (!ifNode->isConstexpr && conditionHasPatternTest(ifNode->condition.get())) {
+		return lowerPatternIf(std::move(ifNode));
+	}
 	return ifNode;
 }
 
