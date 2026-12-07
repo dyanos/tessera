@@ -102,6 +102,34 @@ name that no imported module declared is an ordinary unresolved call (an error).
 | `std.http` | HTTP(S) client, streamed bodies and Server-Sent Events, URL and HTML helpers (§9) |
 | `std.openai` | client for OpenAI-compatible APIs: chat, streaming, tool calls, embeddings, models (§9) |
 
+### 1.4 Unicode identifiers
+
+Identifiers may contain any non-ASCII Unicode code point in valid UTF-8 source,
+including Korean, Japanese, and Chinese characters. A Unicode character may start
+an identifier or appear after its first character; ASCII letters, digits, and `_`
+follow the usual identifier rules. The same rule applies to variable and parameter
+names, functions, classes, structs, enums and their variants, object names, fields,
+properties, methods, and import aliases. Reserved ASCII keywords keep their existing
+meaning.
+
+The native compiler supports these identifiers. The self-hosted compiler's UTF-8
+identifier handling and LLVM emission are not yet equivalent; in particular, it can
+emit invalid LLVM for non-ASCII function names.
+
+```csec
+class 원(반지름: Int) {
+    def 지름(): Int = 반지름 * 2
+}
+
+def 합계(값: Int): Int = 값 + 1
+
+def main(): Int {
+    val 도형 = new 원(4);
+    val 결과 = 합계(도형.지름());
+    return 결과;
+}
+```
+
 ## 2. Microthreads (`import std.microthread`)
 
 A *process* is a lightweight user-mode thread with its own stack and a private FIFO
