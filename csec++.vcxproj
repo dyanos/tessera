@@ -162,6 +162,8 @@
     <ClCompile Include="src/interfaces.cpp" />
     <ClCompile Include="src/tensor_builtins.cpp" />
     <ClCompile Include="src/debug_info.cpp" />
+    <ClCompile Include="src/hot_reload.cpp" />
+    <ClCompile Include="src/hot_reload_ir.cpp" />
     <ClCompile Include="src/LoopControlNode.cpp" />
     <ClCompile Include="src/verifier.cpp" />
     <ClCompile Include="src/sugar.cpp" />
@@ -238,6 +240,8 @@
     <ClInclude Include="src/interfaces.h" />
     <ClInclude Include="src/tensor_builtins.h" />
     <ClInclude Include="src/debug_info.h" />
+    <ClInclude Include="src/hot_reload.h" />
+    <ClInclude Include="src/hot_reload_ir.h" />
     <ClInclude Include="src/LoopControlNode.h" />
     <ClInclude Include="src/source_map.h" />
     <ClInclude Include="src/verifier.h" />

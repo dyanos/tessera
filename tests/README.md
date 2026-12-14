@@ -28,6 +28,7 @@ Layout:
 `run_microthread.ps1` compiles and runs `microthread/` (`-Suite stdlib` for `stdlib/`); positives must exit 0, negatives must be rejected.
 `run_selfhost_concurrency.ps1` runs every `selfhost_concurrency/` program through both compilers and requires exit code 42 from each.
 `run_async.ps1` and `run_strict_ownership.ps1` cover the async/borrow and ownership rules.
+`run_hot_reload.ps1 -Compiler <path-to-tess.exe>` drives a Windows x64 hot reload session. Pass `-StressIterations 100` to check repeated DLL replacement and cleanup.
 
 Notes:
 - The suite is intentionally broad. Some programs target parser coverage, some target later semantic/codegen support.

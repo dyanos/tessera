@@ -274,6 +274,39 @@ assoc .t=TesseraScript
 ftype TesseraScript="C:\path\to\tess.exe" --run "%1" -- %*
 ```
 
+### Hot reload a function on Windows x64
+
+Use a Tessera build with the native LLVM target and Microsoft `link.exe`:
+
+```powershell
+tess --run --hot-reload --hot-entry=tick app.t
+```
+
+```tessera
+def tick(count: Int): Int = count + 1
+
+def main(): Int {
+    var count: Int = 0;
+    while (readLine() == "tick") {
+        count = tick(count);
+        println(count);
+    }
+    return 0;
+}
+```
+
+Enter `tick` twice to see `1` and `2`. Change `count + 1` to `count + 10` and
+save. The compiler builds a new DLL in the background. Once the candidate is ready,
+the next `tick` prints `12` and the session reports the applied generation. Enter
+`quit` to exit.
+
+The hot entry uses one `Int` argument and returns `Int`. Tessera runs it on the
+thread that started `main`, with `-O0`. It can call synchronous helpers that
+operate on scalar values. Stateful code and native calls can run in `main`.
+A compile or link failure keeps the last working DLL active. Restart the program
+after changing the entry signature, startup code, shared helpers, or import
+resolution. The command passes arguments after `--` to the running program.
+
 ### Optimization
 
 Pass `-O0`, `-O1`, `-O2`, `-O3` (or `-O` for `-O2`) to control optimization of the
