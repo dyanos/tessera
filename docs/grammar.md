@@ -3,8 +3,9 @@
 This is the normative grammar for Tessera as implemented by the `tess` front end
 (`src/lexer.cpp`, `src/parser.cpp`, `src/Token.cpp`, `src/Expression.cpp`,
 `src/Statement.cpp`, `src/Declaration.cpp`). The self-host lexer
-(`src/native_runtime/lexer_runtime.inc`) mirrors the lexical grammar; keep both
-in sync with this document. `docs/syntax.md` is the tutorial companion; where the
+(`src/native_runtime/lexer_runtime.inc`) aims to mirror the lexical grammar, but
+its Unicode identifier handling is not yet equivalent. `docs/syntax.md` is the
+tutorial companion; where the
 two differ, *this file* is authoritative.
 
 ## Notation
@@ -28,8 +29,18 @@ shebang      = '#!' { any-but-newline } ;                   (* first line of a f
 ### 1.1 Identifiers and keywords
 
 ```
-identifier   = (letter | '_') { letter | digit | '_' } ;   (* not a keyword *)
+identifier   = (ascii-letter | '_' | unicode-code-point)
+               { ascii-letter | digit | '_' | unicode-code-point } ;   (* not a keyword *)
+ascii-letter = 'A'..'Z' | 'a'..'z' ;
+digit        = '0'..'9' ;
 ```
+
+`unicode-code-point` is any non-ASCII Unicode code point in valid UTF-8 source.
+It may appear at the start or anywhere else in an identifier; the lexer does not
+restrict it to a particular script. Thus names may use Hangul, kana, Han characters,
+and other non-ASCII characters. This rule applies wherever the grammar uses
+`identifier` (variables, parameters, functions, types, enum variants, fields,
+properties, methods, and import aliases). ASCII keywords remain reserved.
 
 **Reserved keywords** (cannot be identifiers):
 
@@ -205,6 +216,10 @@ if-stmt      = 'if' '(' expr ')' block [ 'else' ( block | if-stmt ) ] ;
 while-stmt   = 'while' '(' expr ')' { loop-spec | '[%' { loop-spec [ ';' ] } '%]' } block ;
 for-stmt     = 'for' '(' identifier '<-' iterable ')' { loop-spec | '[%' { loop-spec [ ';' ] } '%]' } block ;
 loop-spec    = ( 'invariant' | 'decreases' ) [ identifier ':' ] expr ;   (* checked by tess --verify only *)
+spec-decls   = '[%' { ( 'def' | 'lemma' ) fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
+                                                            (* top level: specification functions and lemmas *)
+fn-spec      = '[%' { contract [ ';' ] | 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
+ghost-block  = '[%' { statement } '%]' ;                     (* a statement: ghost code for tess --verify *)
              | 'for' '(' identifier ',' identifier '<-' token-range ')' block ;
              | 'for' '(' identifier ',' identifier '<-' expr ')' block ;   (* key, value of a Dict *)
 iterable     = expr | range ;                              (* an array, a range, a Dict or a Set *)
