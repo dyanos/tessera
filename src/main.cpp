@@ -25,6 +25,8 @@
 #include "utils.h"
 #include "NativeRuntime.h"
 #include "import_alias.h"
+#include "hot_reload.h"
+#include "hot_reload_ir.h"
 
 #include <iostream>
 #include <streambuf>
@@ -39,6 +41,7 @@
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Support/DynamicLibrary.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/Program.h>
 #include <llvm/Support/SourceMgr.h>
 #include <llvm/Support/Signals.h>
 #include <llvm/Support/raw_ostream.h>
@@ -64,7 +67,10 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -142,6 +148,7 @@ void printUsage(const char* programName) {
         << "  --verify-timeout <ms>  --verify with a per-check solver time limit (default 10000)\n"
         << "  --syntax-only, --parse-only  Parse only, no code generation\n"
         << "  --run                        Compile in memory (JIT) and run; exits with the program's status\n"
+        << "  --hot-reload --hot-entry=<name>  Reload an Int -> Int function from a DLL while --run executes (Windows x64)\n"
         << "  --run-ir <file.ll>            Run an existing LLVM IR module (JIT)\n"
         << "  --emit-ir, -S                Write LLVM IR (.ll)\n"
         << "  --emit-obj, -c               Write native object code (.obj/.o)\n"
@@ -413,7 +420,8 @@ int executeModule(
     const std::string& cpu,
     const std::string& features,
     const std::string& preferredEntry,
-    std::vector<std::string> arguments) {
+    std::vector<std::string> arguments,
+    bool hotReload = false) {
     // The host compiler emits numeric string-global identifiers (for example
     // @0). LLVM preserves those as unnamed GlobalValues, which the legacy
     // Interpreter backend rejects during module setup. Give them stable names
@@ -434,7 +442,8 @@ int executeModule(
             continue;
         }
         const std::string name = function.getName().str();
-        void* address = runtime.symbol(name);
+        void* address = hotReload && name == hot_reload::dispatchSymbol
+            ? reinterpret_cast<void*>(&hot_reload::Session::dispatch) : runtime.symbol(name);
         if (address) {
             llvm::sys::DynamicLibrary::AddSymbol(function.getName(), address);
             runtimeSymbols.emplace_back(name, address);
@@ -575,7 +584,8 @@ std::filesystem::path utf8Path(const std::string& utf8) {
 
 std::filesystem::path resolveImportPath(
     const std::filesystem::path& includingFile,
-    const std::string& target) {
+    const std::string& target,
+    const std::filesystem::path* workingDirectory = nullptr) {
     std::filesystem::path baseDir = includingFile.parent_path();
     // Interpret the import target as UTF-8. Constructing a path directly from a narrow std::string
     // routes through the active code page on Windows, which hangs in the MSVC STL for some
@@ -598,7 +608,8 @@ std::filesystem::path resolveImportPath(
     }
 
     std::vector<std::filesystem::path> candidates;
-    for (const auto& root : {baseDir, std::filesystem::current_path()}) {
+    const auto cwd = workingDirectory ? *workingDirectory : std::filesystem::current_path();
+    for (const auto& root : {baseDir, cwd}) {
         for (const auto& path : requestedPaths) candidates.push_back(root / path);
     }
 
@@ -611,7 +622,7 @@ std::filesystem::path resolveImportPath(
             }
         }
         const auto dottedPaths = withExtensions(utf8Path(dotted));
-        for (const auto& root : {baseDir, std::filesystem::current_path()}) {
+        for (const auto& root : {baseDir, cwd}) {
             for (const auto& path : dottedPaths) candidates.push_back(root / path);
         }
     }
@@ -633,7 +644,10 @@ std::filesystem::path resolveImportPath(
 std::string expandImports(
     const std::filesystem::path& inputPath,
     std::vector<std::filesystem::path>& includeStack,
-    std::vector<std::filesystem::path>& includedFiles) {
+    std::vector<std::filesystem::path>& includedFiles,
+    hot_reload::SourceSnapshot* snapshot = nullptr,
+    const std::filesystem::path* workingDirectory = nullptr) {
+    const bool quiet = workingDirectory != nullptr;
     std::error_code ec;
     auto canonicalPath = std::filesystem::weakly_canonical(inputPath, ec);
     if (ec) {
@@ -645,7 +659,8 @@ std::string expandImports(
 
     for (const auto& active : includeStack) {
         if (active == canonicalPath) {
-            std::cerr << "Import cycle detected at " << canonicalPath.string() << std::endl;
+            if (snapshot) snapshot->readable = false;
+            if (!quiet) std::cerr << "Import cycle detected at " << canonicalPath.string() << std::endl;
             return "";
         }
     }
@@ -655,10 +670,25 @@ std::string expandImports(
         }
     }
 
-    std::string source = read_utf8_file(canonicalPath.string());
+    auto readSource = [snapshot](const std::filesystem::path& path) {
+        if (!snapshot) return read_utf8_file(path.string());
+        std::ifstream file(path, std::ios::binary);
+        if (!file) {
+            snapshot->readable = false;
+            return std::string{};
+        }
+        std::ostringstream bytes;
+        bytes << file.rdbuf();
+        if (file.bad()) snapshot->readable = false;
+        std::string text = bytes.str();
+        snapshot->recordFile(path, text);
+        if (text.rfind("\xef\xbb\xbf", 0) == 0) text.erase(0, 3);
+        return text;
+    };
+    std::string source = readSource(canonicalPath);
     if (source.empty() && (!std::filesystem::exists(canonicalPath, ec) ||
                            !std::filesystem::is_regular_file(canonicalPath, ec))) {
-        std::cerr << "Unable to read import: " << canonicalPath.string() << std::endl;
+        if (!quiet) std::cerr << "Unable to read import: " << canonicalPath.string() << std::endl;
         return "";
     }
     if (source.rfind("#!", 0) == 0) {
@@ -671,14 +701,18 @@ std::string expandImports(
         source = csec_imports::applyImportAliases(
             source,
             [&](const std::string& target) {
-                const auto path = resolveImportPath(canonicalPath, target);
+                const auto path = resolveImportPath(canonicalPath, target, workingDirectory);
                 std::error_code existsEc;
-                return std::filesystem::is_regular_file(path, existsEc) ? path.string() : std::string();
+                const bool exists = std::filesystem::is_regular_file(path, existsEc);
+                if (snapshot) snapshot->recordImport(canonicalPath, target, path, exists);
+                return exists ? path.string() : std::string();
             },
-            [](const std::string& path) { return read_utf8_file(path); },
+            [&](const std::string& path) { return readSource(utf8Path(path)); },
             errors);
-        for (const auto& error : errors) {
-            importErrors().push_back(canonicalPath.string() + ": " + error);
+        if (!quiet) {
+            for (const auto& error : errors) {
+                importErrors().push_back(canonicalPath.string() + ": " + error);
+            }
         }
     }
 
@@ -688,7 +722,7 @@ std::string expandImports(
     std::string output;
     size_t lineStart = 0;
     int lineNumber = 0;
-    auto& lineMap = expandedLineMap();
+    auto* lineMap = quiet ? nullptr : &expandedLineMap();
     while (lineStart <= source.size()) {
         ++lineNumber;
         size_t lineEnd = source.find('\n', lineStart);
@@ -700,22 +734,25 @@ std::string expandImports(
         std::string line = source.substr(lineStart, lineEnd - lineStart);
         std::string target = parseImportTarget(trimAscii(line));
         if (!target.empty()) {
-            auto importPath = resolveImportPath(canonicalPath, target);
+            auto importPath = resolveImportPath(canonicalPath, target, workingDirectory);
             std::error_code importEc;
-            if (std::filesystem::exists(importPath, importEc) && std::filesystem::is_regular_file(importPath, importEc)) {
-                const std::string imported = expandImports(importPath, includeStack, includedFiles);
+            const bool exists = std::filesystem::is_regular_file(importPath, importEc);
+            if (snapshot) snapshot->recordImport(canonicalPath, target, importPath, exists);
+            if (exists) {
+                const std::string imported = expandImports(importPath, includeStack, includedFiles, snapshot, workingDirectory);
                 output += imported;
                 // The "\n" closes the module's last line when it had no newline; otherwise it is an
                 // empty line standing for this import line.
-                if (imported.empty() || imported.back() == '\n') {
-                    lineMap.push_back({canonicalPath.string(), lineNumber});
+                if (lineMap && (imported.empty() || imported.back() == '\n')) {
+                    lineMap->push_back({canonicalPath.string(), lineNumber});
                 }
                 output += "\n";
             }
             else {
+                if (snapshot) snapshot->readable = false;
                 // Unresolved imports stay in place (and are ignored); drop an alias the parser does not need.
                 output += csec_imports::splitImport(trimAscii(line).substr(6)).alias.empty() ? line : "import " + target;
-                lineMap.push_back({canonicalPath.string(), lineNumber});
+                if (lineMap) lineMap->push_back({canonicalPath.string(), lineNumber});
                 if (hasNewline) {
                     output += "\n";
                 }
@@ -723,7 +760,7 @@ std::string expandImports(
         }
         else {
             output += line;
-            lineMap.push_back({canonicalPath.string(), lineNumber});
+            if (lineMap) lineMap->push_back({canonicalPath.string(), lineNumber});
             if (hasNewline) {
                 output += "\n";
             }
@@ -739,10 +776,11 @@ std::string expandImports(
     return output;
 }
 
-std::string expandImports(const std::string& inputFile) {
+std::string expandImports(const std::string& inputFile, hot_reload::SourceSnapshot* snapshot = nullptr) {
     std::vector<std::filesystem::path> includeStack;
     std::vector<std::filesystem::path> includedFiles;
-    return expandImports(std::filesystem::path(inputFile), includeStack, includedFiles);
+    return expandImports(snapshot ? utf8Path(inputFile) : std::filesystem::path(inputFile),
+                         includeStack, includedFiles, snapshot);
 }
 
 bool writeIRToFile(llvm::Module& module, const std::string& outputPath, bool announce = true) {
@@ -1543,6 +1581,9 @@ int main(int argc, char** argv) {
     // dependency at run time). Only affects --emit-exe.
     bool staticRuntime = false;
     bool leakCheck = false;
+    bool hotReload = false;
+    std::string hotEntry;
+    std::filesystem::path hotBuild;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (parsingRuntimeArgs) {
@@ -1610,6 +1651,22 @@ int main(int argc, char** argv) {
         }
         if (arg == "--run") {
             outputMode = OutputMode::Run;
+            continue;
+        }
+        if (arg == "--hot-reload") {
+            hotReload = true;
+            continue;
+        }
+        if (arg.rfind("--hot-entry=", 0) == 0) {
+            hotEntry = arg.substr(12);
+            if (hotEntry.empty()) {
+                std::cerr << "hot reload: --hot-entry requires a function name\n";
+                return 1;
+            }
+            continue;
+        }
+        if (arg.rfind("--hot-build=", 0) == 0 && arg.size() > 12) {
+            hotBuild = utf8Path(arg.substr(12));
             continue;
         }
         if (arg == "--run-ir") {
@@ -1712,11 +1769,29 @@ int main(int argc, char** argv) {
         inputFileSet = true;
     }
 
+    if (hotReload || !hotEntry.empty() || !hotBuild.empty()) {
+#if !defined(_WIN32) || !(defined(_M_X64) || defined(__x86_64__))
+        std::cerr << "hot reload: Windows x64 is required\n";
+        return 1;
+#endif
+        if (outputMode != OutputMode::Run || !hotReload || hotEntry.empty() || optLevel > 0 ||
+            debugInfo || staticRuntime || !outputFile.empty()) {
+            std::cerr << "hot reload: use --run --hot-reload --hot-entry=<name> with -O0 (the default)\n";
+            return 1;
+        }
+        optLevel = 0;
+    }
+
     if (outputMode == OutputMode::RunIR) {
         return runIRFile(inputFile, runtimeArgs, argv[0]);
     }
 
-    std::string code = expandImports(inputFile);
+    hot_reload::SourceSnapshot initialSnapshot;
+    std::string code = expandImports(inputFile, hotReload ? &initialSnapshot : nullptr);
+    if (!initialSnapshot.readable) {
+        std::cerr << "hot reload: source is unavailable\n";
+        return 1;
+    }
     if (!importErrors().empty()) {
         for (const auto& error : importErrors()) {
             std::cerr << "Error: " << error << std::endl;
@@ -1905,6 +1980,54 @@ int main(int argc, char** argv) {
     MPM.run(*codeGen.module, MAM);
     codeGen.elideConstantRefcounts();
 
+    std::unique_ptr<hot_reload::Session> hotSession;
+    if (hotReload) {
+        if (!hostTarget.machine) {
+            std::cerr << "hot reload: a native LLVM target is required\n";
+            return 1;
+        }
+        std::string error;
+        bool restartRequired = false;
+        auto parts = hot_reload::partition(*codeGen.module, hotEntry, error, restartRequired);
+        if (!parts) {
+            const bool retryByRestart = !hotBuild.empty() && restartRequired;
+            std::cerr << "hot reload: " << (retryByRestart ? "restart required: " : "") << error << '\n';
+            return retryByRestart ? hot_reload::restartRequiredExit : 1;
+        }
+        auto linker = findWindowsLinker();
+        if (!linker.is_absolute()) {
+            if (auto found = llvm::sys::findProgramByName("link.exe")) linker = *found;
+        }
+        if (!linker.is_absolute() && !std::filesystem::exists(linker)) {
+            std::cerr << "hot reload: link.exe was not found\n";
+            return 1;
+        }
+        linker = std::filesystem::absolute(linker);
+        if (!hotBuild.empty()) {
+            return hot_reload::buildLibrary(*parts->library, *hostTarget.machine, linker, hotBuild,
+                                            parts->stableIR, initialSnapshot) ? 0 : 1;
+        }
+        hotSession = std::make_unique<hot_reload::Session>();
+        const auto directory = hotSession->initialDirectory();
+        if (directory.empty() || !hot_reload::buildLibrary(*parts->library, *hostTarget.machine, linker, directory,
+                                                          parts->stableIR, initialSnapshot)) return 1;
+        std::vector<std::string> compilerOptions;
+        for (int i = 1; i < argc && std::string_view(argv[i]) != "--"; ++i) {
+            compilerOptions.emplace_back(argv[i]);
+        }
+        const auto workingDirectory = std::filesystem::current_path();
+        auto readSnapshot = [sourcePath = std::filesystem::absolute(utf8Path(inputFile)), workingDirectory]() {
+            std::vector<std::filesystem::path> includeStack;
+            std::vector<std::filesystem::path> includedFiles;
+            hot_reload::SourceSnapshot result;
+            expandImports(sourcePath, includeStack, includedFiles, &result, &workingDirectory);
+            return result;
+        };
+        const auto compiler = utf8Path(llvm::sys::fs::getMainExecutable(argv[0], nullptr));
+        if (!hotSession->start(parts->stableIR, std::move(initialSnapshot), std::move(readSnapshot),
+                               compiler, std::move(compilerOptions), workingDirectory)) return 1;
+    }
+
     if (outputMode == OutputMode::EmitIR || outputMode == OutputMode::EmitObject ||
         outputMode == OutputMode::EmitExecutable) {
         if (outputFile.empty()) {
@@ -1960,7 +2083,7 @@ int main(int argc, char** argv) {
     arguments.insert(arguments.end(), runtimeArgs.begin(), runtimeArgs.end());
     return executeModule(std::move(codeGen.module), runtime,
                          jitRun ? llvm::EngineKind::Either : llvm::EngineKind::Interpreter,
-                         marchNative ? hostTarget.cpu : "", hostTarget.features, entryName, std::move(arguments));
+                         marchNative ? hostTarget.cpu : "", hostTarget.features, entryName, std::move(arguments), hotReload);
 }
 
 

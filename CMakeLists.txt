@@ -158,6 +158,8 @@ set(_
     "interfaces.cpp"
     "tensor_builtins.cpp"
     "debug_info.cpp"
+    "hot_reload.cpp"
+    "hot_reload_ir.cpp"
 )
 source_group("?뚯뒪 ?뚯씪" FILES ${_})
 
@@ -237,6 +239,8 @@ set(_
     "intrinsics.h"
     "builtin_structs.h"
     "llvm_compat.h"
+    "hot_reload.h"
+    "hot_reload_ir.h"
 )
 source_group("?ㅻ뜑 ?뚯씪" FILES ${_})
 
