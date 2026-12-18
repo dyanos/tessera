@@ -420,7 +420,7 @@ void loadExternalLibraries(const std::vector<std::string>& libraries, const std:
     }
 }
 
-std::filesystem::path resolveImportPath(const std::filesystem::path& includingFile, const std::string& target);
+std::filesystem::path resolveImportPath(const std::filesystem::path& includingFile, const std::string& target, const std::filesystem::path* workingDirectory);
 
 bool prepareProcMacros(const char* programName, const std::string& inputFile) {
     auto& modules = macros::procModulePaths();
@@ -442,7 +442,7 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile) {
     std::filesystem::create_directories(cacheDir, ec);
     for (const std::string& module : modules) {
         const std::string text = read_utf8_file(module);
-        const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro").string());
+        const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro", nullptr).string());
         std::ostringstream key;
         key << std::hex << std::hash<std::string>{}(module + "|" + text + "|" + libText + "|" +
                                                      std::to_string(compilerSize) + ":" + std::to_string(compilerTime));
@@ -798,17 +798,19 @@ std::string expandImports(
             std::string target = trimAscii(trimmedLine.substr(13));
             if (!target.empty() && target.back() == ';') target = trimAscii(target.substr(0, target.size() - 1));
             if (target.size() >= 2 && target.front() == '"' && target.back() == '"') target = target.substr(1, target.size() - 2);
-            const auto modulePath = resolveImportPath(canonicalPath, target);
+            const auto modulePath = resolveImportPath(canonicalPath, target, workingDirectory);
             std::error_code moduleEc;
-            if (!std::filesystem::is_regular_file(modulePath, moduleEc)) {
+            const bool foundModule = std::filesystem::is_regular_file(modulePath, moduleEc);
+            if (snapshot) snapshot->recordImport(canonicalPath, target, modulePath, foundModule);
+            if (!foundModule && !quiet) {
                 importErrors().push_back(canonicalPath.string() + ": macro module '" + target + "' not found");
             }
-            else {
+            else if (!quiet) {
                 const std::string resolved = std::filesystem::weakly_canonical(modulePath, moduleEc).string();
                 auto& modules = macros::procModulePaths();
                 if (std::find(modules.begin(), modules.end(), resolved) == modules.end()) modules.push_back(resolved);
             }
-            lineMap.push_back({canonicalPath.string(), lineNumber});
+            if (lineMap) lineMap->push_back({canonicalPath.string(), lineNumber});
             if (hasNewline) output += '\n';
             if (!hasNewline) break;
             lineStart = lineEnd + 1;
