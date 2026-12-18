@@ -1,0 +1,2 @@
+import "../data/module_a.t" = a;
+def main(): Int { return a.hidden(); }

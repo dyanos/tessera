@@ -95,6 +95,7 @@ llvm::Value* ArrayAccessNode::codegen() {
             }
         }
 
+        if (viewRank) tensorRank = viewRank;
         for (size_t axis = 0; axis < tensorRank; ++axis) {
             auto* spec = axis < specs.size() ? specs[axis] : nullptr;
             if (!spec) {
@@ -118,7 +119,8 @@ llvm::Value* ArrayAccessNode::codegen() {
             }
         }
 
-        llvm::Value* element = TensorRuntime::sliceTensor(cg, arrayValue, isSlice, starts, ends, steps);
+        llvm::Value* element = viewRank ? TensorRuntime::readView(cg, arrayValue, starts)
+            : TensorRuntime::sliceTensor(cg, arrayValue, isSlice, starts, ends, steps, createsView);
         cg.borrowTensors({ arrayValue }, element);
         // Elements are stored as doubles; an element of a Tensor<Int, ...>, Tensor<Long, ...> or
         // Tensor<Float, ...> reads as a value of that type.

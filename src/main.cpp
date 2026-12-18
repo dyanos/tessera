@@ -25,6 +25,10 @@
 #include "utils.h"
 #include "NativeRuntime.h"
 #include "import_alias.h"
+#include "macro_expander.h"
+#include "macro_hygiene.h"
+#include "macro_proc.h"
+#include <llvm/Support/Program.h>
 #include "hot_reload.h"
 #include "hot_reload_ir.h"
 
@@ -132,6 +136,7 @@ enum class OutputMode {
     Run,
     RunIR,
     SyntaxOnly,
+    Expand,
     Verify,
     EmitIR,
     EmitObject,
@@ -147,6 +152,8 @@ void printUsage(const char* programName) {
         << "  --verify-overflow   with --verify-wrap, still report possible integer overflow\n"
         << "  --verify-timeout <ms>  --verify with a per-check solver time limit (default 10000)\n"
         << "  --syntax-only, --parse-only  Parse only, no code generation\n"
+        << "  --expand                     Print the program after macro expansion\n"
+        << "  --macro-depth=N              Nested macro expansion limit (default 128)\n"
         << "  --run                        Compile in memory (JIT) and run; exits with the program's status\n"
         << "  --hot-reload --hot-entry=<name>  Reload an Int -> Int function from a DLL while --run executes (Windows x64)\n"
         << "  --run-ir <file.ll>            Run an existing LLVM IR module (JIT)\n"
@@ -411,6 +418,60 @@ void loadExternalLibraries(const std::vector<std::string>& libraries, const std:
             if (!llvm::sys::DynamicLibrary::LoadLibraryPermanently(candidate.string().c_str())) break;
         }
     }
+}
+
+std::filesystem::path resolveImportPath(const std::filesystem::path& includingFile, const std::string& target);
+
+bool prepareProcMacros(const char* programName, const std::string& inputFile) {
+    auto& modules = macros::procModulePaths();
+    if (modules.empty()) return true;
+    static NativeRuntimeLibrary runtime;
+    static bool runtimeLoaded = false;
+    if (!runtimeLoaded) {
+        if (!loadNativeRuntime(programName, runtime)) return false;
+        runtimeLoaded = true;
+    }
+    static int anchor = 0;
+    const std::string compiler = llvm::sys::fs::getMainExecutable(programName, &anchor);
+    std::error_code ec;
+    std::uintmax_t compilerSize = std::filesystem::file_size(compiler, ec);
+    auto compilerTime = std::filesystem::last_write_time(compiler, ec).time_since_epoch().count();
+    std::filesystem::path cacheDir;
+    if (const char* env = std::getenv("CSEC_CACHE"); env && *env) cacheDir = std::filesystem::u8path(env);
+    else cacheDir = std::filesystem::absolute(std::filesystem::u8path(inputFile), ec).parent_path() / ".tess-cache";
+    std::filesystem::create_directories(cacheDir, ec);
+    for (const std::string& module : modules) {
+        const std::string text = read_utf8_file(module);
+        const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro").string());
+        std::ostringstream key;
+        key << std::hex << std::hash<std::string>{}(module + "|" + text + "|" + libText + "|" +
+                                                     std::to_string(compilerSize) + ":" + std::to_string(compilerTime));
+        const std::filesystem::path stem = std::filesystem::u8path(module).stem();
+        const std::filesystem::path irPath = cacheDir / (stem.string() + "-" + key.str() + ".ll");
+        if (!std::filesystem::is_regular_file(irPath, ec)) {
+            const std::filesystem::path logPath = cacheDir / (stem.string() + "-" + key.str() + ".log");
+            const std::string irString = irPath.string();
+            const std::string logString = logPath.string();
+            std::vector<llvm::StringRef> args = {compiler, "--proc-macro-module", "--emit-ir", "-o", irString, module};
+            std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(logString), llvm::StringRef(logString)};
+            std::string execError;
+            int status = llvm::sys::ExecuteAndWait(compiler, args, std::nullopt, redirects, 0, 0, &execError);
+            if (status != 0 || !std::filesystem::is_regular_file(irPath, ec)) {
+                std::cerr << "Error: building macro module " << module << " failed";
+                if (!execError.empty()) std::cerr << ": " << execError;
+                std::cerr << std::endl << read_utf8_file(logString) << std::endl;
+                std::filesystem::remove(irPath, ec);
+                return false;
+            }
+            std::filesystem::remove(logPath, ec);
+        }
+        std::string error;
+        if (!macros::loadProcModule(irPath.string(), [](const std::string& name) { return runtime.symbol(name); }, error)) {
+            std::cerr << "Error: " << error << std::endl;
+            return false;
+        }
+    }
+    return true;
 }
 
 int executeModule(
@@ -708,7 +769,7 @@ std::string expandImports(
                 return exists ? path.string() : std::string();
             },
             [&](const std::string& path) { return readSource(utf8Path(path)); },
-            errors);
+            errors, canonicalPath);
         if (!quiet) {
             for (const auto& error : errors) {
                 importErrors().push_back(canonicalPath.string() + ": " + error);
@@ -732,7 +793,28 @@ std::string expandImports(
         }
 
         std::string line = source.substr(lineStart, lineEnd - lineStart);
-        std::string target = parseImportTarget(trimAscii(line));
+        const std::string trimmedLine = trimAscii(line);
+        if (trimmedLine.rfind("import macro ", 0) == 0) {
+            std::string target = trimAscii(trimmedLine.substr(13));
+            if (!target.empty() && target.back() == ';') target = trimAscii(target.substr(0, target.size() - 1));
+            if (target.size() >= 2 && target.front() == '"' && target.back() == '"') target = target.substr(1, target.size() - 2);
+            const auto modulePath = resolveImportPath(canonicalPath, target);
+            std::error_code moduleEc;
+            if (!std::filesystem::is_regular_file(modulePath, moduleEc)) {
+                importErrors().push_back(canonicalPath.string() + ": macro module '" + target + "' not found");
+            }
+            else {
+                const std::string resolved = std::filesystem::weakly_canonical(modulePath, moduleEc).string();
+                auto& modules = macros::procModulePaths();
+                if (std::find(modules.begin(), modules.end(), resolved) == modules.end()) modules.push_back(resolved);
+            }
+            lineMap.push_back({canonicalPath.string(), lineNumber});
+            if (hasNewline) output += '\n';
+            if (!hasNewline) break;
+            lineStart = lineEnd + 1;
+            continue;
+        }
+        std::string target = parseImportTarget(trimmedLine);
         if (!target.empty()) {
             auto importPath = resolveImportPath(canonicalPath, target, workingDirectory);
             std::error_code importEc;
@@ -1581,6 +1663,7 @@ int main(int argc, char** argv) {
     // dependency at run time). Only affects --emit-exe.
     bool staticRuntime = false;
     bool leakCheck = false;
+    bool procMacroModule = false;
     bool hotReload = false;
     std::string hotEntry;
     std::filesystem::path hotBuild;
@@ -1605,6 +1688,18 @@ int main(int argc, char** argv) {
         }
         if (arg == "--syntax-only" || arg == "--parse-only") {
             outputMode = OutputMode::SyntaxOnly;
+            continue;
+        }
+        if (arg == "--proc-macro-module") {
+            procMacroModule = true;
+            continue;
+        }
+        if (arg == "--expand") {
+            outputMode = OutputMode::Expand;
+            continue;
+        }
+        if (arg.rfind("--macro-depth=", 0) == 0) {
+            macros::registry().depthLimit = std::max(1, std::atoi(arg.c_str() + 14));
             continue;
         }
         if (arg == "--verify") {
@@ -1786,6 +1881,7 @@ int main(int argc, char** argv) {
         return runIRFile(inputFile, runtimeArgs, argv[0]);
     }
 
+    macros::registry().mainFile = std::filesystem::path(inputFile).filename().string();
     hot_reload::SourceSnapshot initialSnapshot;
     std::string code = expandImports(inputFile, hotReload ? &initialSnapshot : nullptr);
     if (!initialSnapshot.readable) {
@@ -1804,6 +1900,35 @@ int main(int argc, char** argv) {
             std::cerr << "Unable to read input file: " << inputFile << std::endl;
             return 1;
         }
+    }
+
+    if (procMacroModule) {
+        if (!macros::procModulePaths().empty()) {
+            std::cerr << "Error: a macro module cannot use 'import macro'" << std::endl;
+            return 1;
+        }
+        std::string wrappers;
+        try {
+            Lexer scanLexer(code);
+            std::vector<Token> scanTokens = scanLexer.tokenize();
+            Parser scanParser(scanTokens);
+            auto scanned = scanParser.parse();
+            std::string error;
+            wrappers = macros::procWrapperSource(scanned.get(), error);
+            if (!error.empty()) {
+                std::cerr << "Error: " << error << std::endl;
+                return 1;
+            }
+        }
+        catch (const std::exception& e) {
+            std::cerr << "Parsing failed: " << e.what() << std::endl;
+            return 1;
+        }
+        macros::registry().resetUserMacros();
+        code += '\n' + wrappers;
+    }
+    else if (!prepareProcMacros(argv[0], inputFile)) {
+        return 1;
     }
 
     // 肄붾뱶 ?앹꽦
@@ -1827,8 +1952,12 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if (outputMode == OutputMode::Expand) {
+        std::cout << macros::formatExpanded(tokens);
+        return 0;
+    }
     if (!scriptRun) std::cout << "Parsing completed successfully." << std::endl;
-    if (!lowerSugar(ast.get()) || !checkDefaultParameters(ast.get()) || !lowerEnums(ast.get()) || !lowerInterfaces(ast.get()) ||
+    if (!macros::resolveHygiene(ast.get()) || !lowerSugar(ast.get()) || !checkDefaultParameters(ast.get()) || !lowerEnums(ast.get()) || !lowerInterfaces(ast.get()) ||
         !markEscapingLambdas(ast.get())) {
         return 1;
     }

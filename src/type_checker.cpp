@@ -741,7 +741,10 @@ void TypeChecker::checkTensorLifetimes(ASTNode& root) {
                     (component == "x" || component == "y" || component == "z" || component == "w");
             }
             if ((dynamic_cast<const ArrayAccessNode*>(parent) || dynamic_cast<const AccessFieldNode*>(parent)) &&
-                isBorrowExpression(grandparent)) localUse = false;
+                isBorrowExpression(grandparent)) {
+                auto* access = dynamic_cast<const ArrayAccessNode*>(parent);
+                localUse = access && access->createsView && access->array.get() == node;
+            }
             if (!localUse) {
                 const auto* borrow = dynamic_cast<const PrefixExpressionNode*>(parent);
                 const bool temporaryBorrow = borrow && (borrow->op == "&" || borrow->op == "&mut");
@@ -898,18 +901,20 @@ void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& si
         reportError("Type error: wrong number of arguments to '" + node.functionName + "'");
         return;
     }
-    TensorShape::Bindings bindings;
+    TensorShape::CallConstraints constraints;
+    node.axisChecks.clear();
     for (size_t i = 0; i < node.arguments.size(); ++i) {
         const auto* required = signature.parameterTypes[i].get();
         if (!TensorShape::tensor(required)) continue;
         const auto actual = provenTensor(node.arguments[i].get());
-        const auto error = TensorShape::match(required, actual.get(), &bindings);
+        const auto error = TensorShape::match(required, actual.get(), &constraints, i);
         if (!error.empty()) {
             reportError("Type error: argument " + std::to_string(i + 1) + " to '" + node.functionName + "': " + error);
             return;
         }
     }
-    node.type = TensorShape::substitute(signature.returnType.get(), bindings);
+    node.axisChecks = std::move(constraints.checks);
+    node.type = TensorShape::substitute(signature.returnType.get(), constraints.bindings);
     if (TensorShape::tensor(node.type.get())) rememberTensor(&node, node.type->clone());
 }
 
@@ -932,7 +937,11 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
             dynamic_cast<const FunctionSymbol*>(CodeGenerator::getInstance().symbolTable.getCurrentSymbol())) {
             allowedStackTensor = construction;
         }
+        auto* savedView = viewInitializer;
+        viewInitializer = currentReturnType && !node.isField && !node.isMutable && !node.hasExplicitType
+            ? node.initializer.get() : nullptr;
         visitExpecting(node.initializer.get(), node.hasExplicitType ? node.type.get() : nullptr);
+        viewInitializer = savedView;
         allowedStackTensor = savedStackTensor;
         if (construction && construction->stackTensor && node.hasExplicitType) {
             const auto actual = provenTensor(construction);
@@ -1057,6 +1066,15 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     }
     bindVariable(node.name, node.type, node.isMutable, node.isField ? SymbolType::FIELD : SymbolType::VARIABLE);
     declareOwnership(node.name, node.type);
+    auto* local = findOwnership(node.name);
+    local->localTensor = currentReturnType && !node.isField && !node.isMutable &&
+        dynamic_cast<ClassInstanceCreationNode*>(node.initializer.get()) && TensorShape::tensor(node.type.get());
+    if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node.initializer.get())) {
+        if (auto* access = dynamic_cast<ArrayAccessNode*>(prefix->expression.get()); access && access->createsView) {
+            local->viewRank = access->viewRank;
+            access->viewRank = 0;
+        }
+    }
     if (!node.isField) setShapeBinding(node.name, node.type.get(), node.initializer.get(), node.isMutable);
     if (const auto* construction = dynamic_cast<const ClassInstanceCreationNode*>(node.initializer.get());
         construction && construction->stackTensor) {
@@ -1968,6 +1986,8 @@ static bool isRefcountHandleType(const Type* type) {
 }
 
 void TypeChecker::visit(AssignmentNode& node) {
+    if (auto* state = findOwnership(node.name); state && (state->viewRank || !state->borrows.empty()))
+        reportError("Type error: cannot assign a view or borrowed value");
     if (node.expression) {
         node.expression->accept(*this);
     }
@@ -2761,6 +2781,23 @@ void TypeChecker::visit(IdentifierNode& node) {
     }
     rememberTensor(&node, nullptr);
     checkIdentifierUse(node.value);
+    const auto base = node.value.substr(0, node.value.find('.'));
+    if (auto* state = findOwnership(base)) {
+        const bool frozen = std::any_of(state->borrows.begin(), state->borrows.end(),
+            [](const Borrow& b) { return dynamic_cast<const ArrayAccessNode*>(b.expression) != nullptr; });
+        if (state->viewRank || frozen) {
+            if (!indexedUse || indexedUse->array.get() != &node || writeTarget == indexedUse ||
+                base != node.value || findShapeBinding(base) != state) {
+                reportError("Type error: tensor view and its borrowed source require local read-only indexing: " + base);
+            }
+            else if (state->viewRank) {
+                if (indexedUse->hasSlice() || indexedUse->indices.size() != state->viewRank) {
+                    reportError("Type error: tensor view requires one scalar index per axis");
+                }
+                indexedUse->viewRank = state->viewRank;
+            }
+        }
+    }
     auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(node.value);
     const auto root = node.value.substr(0, node.value.find('.'));
     if (const auto* state = findOwnership(root); state && state->tensorLifetime) {
@@ -2869,6 +2906,32 @@ void TypeChecker::visit(FunctionCallNode& node) {
         }
     }
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
+    if (node.functionName == "addAxis" && !calledSymbol) {
+        auto* axis = node.arguments.size() == 3 ? dynamic_cast<ValueNode*>(node.arguments[2].get()) : nullptr;
+        auto left = axis ? node.arguments[0]->getType() : nullptr;
+        auto right = axis ? node.arguments[1]->getType() : nullptr;
+        auto* matrix = TensorShape::tensor(left.get());
+        auto* bias = TensorShape::tensor(right.get());
+        if (!axis || axis->valueType != TokenType::INTEGER_LITERAL || (axis->value != "0" && axis->value != "1")) {
+            reportError("Type error: addAxis(matrix, bias, axis) requires literal axis 0 or 1");
+        }
+        else if (!matrix || !bias || left->getName() != "Tensor" || right->getName() != "Tensor" ||
+                 TensorShape::rank(*matrix) != 2 || TensorShape::rank(*bias) != 1 ||
+                 !matrix->typeArguments[0]->equals(*bias->typeArguments[0])) {
+            reportError("Type error: addAxis requires a matrix and vector of the same element type");
+        }
+        else {
+            auto actual = provenTensor(node.arguments[0].get());
+            auto other = provenTensor(node.arguments[1].get());
+            if (actual && other) {
+                auto a = TensorShape::literal(TensorShape::tensor(actual.get())->typeArguments[axis->value == "0" ? 1 : 2].get());
+                auto b = TensorShape::literal(TensorShape::tensor(other.get())->typeArguments[1].get());
+                if (a && b && a != b) reportError("Type error: addAxis bias length mismatch on axis " + axis->value);
+            }
+            rememberTensor(&node, actual);
+            tensorBorrowCalls[&node] = nullptr;
+        }
+    }
     const bool hasLifetimeArg = std::any_of(node.arguments.begin(), node.arguments.end(), [&](const auto& arg) {
         if (tensorLifetimeUses.count(arg.get())) return true;
         const auto* prefix = dynamic_cast<const PrefixExpressionNode*>(arg.get());
@@ -2979,9 +3042,10 @@ void TypeChecker::visit(FunctionCallNode& node) {
 }
 
 void TypeChecker::visit(ArrayAccessNode& node) {
-    if (node.array) {
-        node.array->accept(*this);
-    }
+    auto* previous = indexedUse;
+    indexedUse = &node;
+    if (node.array) node.array->accept(*this);
+    indexedUse = previous;
     if (node.index) {
         node.index->accept(*this);
     }
@@ -3185,6 +3249,8 @@ void TypeChecker::visit(ArrayCreationExpressionNode& node) {
 }
 
 void TypeChecker::visit(AssignmentExpressionNode& node) {
+    auto* previous = writeTarget;
+    writeTarget = node.left.get();
     if (specificationDepth > 0) {
         auto* target = dynamic_cast<IdentifierNode*>(node.left.get());
         if (!target || !ghostVariables.count(target->value)) {
@@ -3195,6 +3261,7 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
     if (node.left) {
         node.left->accept(*this);
     }
+    writeTarget = previous;
     if (const auto reference = tensorLifetimeUses.find(node.left.get()); reference != tensorLifetimeUses.end()) {
         const auto* original = dynamic_cast<const ClassInstanceCreationNode*>(reference->second);
         auto* replacement = dynamic_cast<ClassInstanceCreationNode*>(node.right.get());
@@ -3302,17 +3369,49 @@ void TypeChecker::visit(CastingExpressionNode& node) {
 }
 
 void TypeChecker::visit(PostfixExpressionNode& node) {
+    auto* savedTarget = writeTarget;
+    if (node.op == "++" || node.op == "--") writeTarget = node.expression.get();
     if (node.expression) {
         node.expression->accept(*this);
     }
+    writeTarget = savedTarget;
     if (node.op == "++" || node.op == "--") changeShapeBinding(identifierName(node.expression.get()), nullptr);
     node.type = node.expression ? node.expression->getType() : std::make_unique<UnknownType>();
     checkTypeResolved(node.type, "postfix expression");
 }
 
 void TypeChecker::visit(PrefixExpressionNode& node) {
+    auto* savedTarget = writeTarget;
+    auto* slice = dynamic_cast<ArrayAccessNode*>(node.expression.get());
+    if (node.op == "++" || node.op == "--" || node.op == "&mut" ||
+        (node.op == "&" && (!slice || !slice->hasSlice()))) writeTarget = node.expression.get();
     if (node.expression) {
         node.expression->accept(*this);
+    }
+    writeTarget = savedTarget;
+    if (slice && slice->hasSlice() && (node.op == "&" || node.op == "&mut")) {
+        auto* access = slice;
+        auto* id = dynamic_cast<IdentifierNode*>(access->array.get());
+        auto type = access->array->getType();
+        auto* tensor = TensorShape::tensor(type.get());
+        auto* owner = id ? findShapeBinding(id->value) : nullptr;
+        if (&node != viewInitializer || node.op != "&" || !owner || !owner->localTensor ||
+            !isStrictOwnership() || !tensor || access->indices.size() > TensorShape::rank(*tensor)) {
+            reportError("Type error: a read-only tensor view requires val v = &localTensor[slice] with a local val constructor in strict mode");
+            return;
+        }
+        if (owner->addressExposed || std::any_of(owner->borrows.begin(), owner->borrows.end(),
+            [](const Borrow& b) { return !dynamic_cast<const ArrayAccessNode*>(b.expression); })) {
+            reportError("Type error: tensor view source already has an outstanding alias");
+            return;
+        }
+        access->createsView = true;
+        access->viewRank = TensorShape::rank(*tensor);
+        for (const auto& spec : access->indices) {
+            if (spec && !spec->isSlice) --access->viewRank;
+        }
+        markBorrowed(id->value, false, access);
+        return;
     }
     const std::string sourceName = movedOrBorrowedIdentifier(&node);
     rememberTensor(&node, nullptr);

@@ -8,6 +8,7 @@
 
 
 class Type {
+    friend struct MacroTypeAccess;
 public:
     // VARIABLE????댁꽌??寃???꾩슂
     enum Kind { UNKNOWN=-1, BASIC=0, POINTER, ARRAY, STRUCT, CLASS, FUNCTION, GENERIC, VARIABLE, BOX, BORROW, MUTABLE_BORROW, UNSAFE_POINTER, TUPLE, TENSOR_AXIS };

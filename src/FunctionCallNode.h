@@ -1,5 +1,6 @@
 #pragma once
 #include "ast.h"
+#include "tensor_shape.h"
 
 // True when `name` resolves to an Erlang-style microthread builtin (spawn/send/receive/...).
 bool isNativeMicrothreadFunction(const std::string& name);
@@ -11,6 +12,7 @@ public:
         this->functionName = "";
     }
     FunctionCallNode(const FunctionCallNode& other) {
+        this->axisChecks = other.axisChecks;
         this->nodeType = other.nodeType;
         this->functionName = other.functionName;
         for (const auto& arg : other.arguments) {
@@ -22,6 +24,7 @@ public:
 	}
     FunctionCallNode& operator=(const FunctionCallNode& other) {
         if (this != &other) {
+            this->axisChecks = other.axisChecks;
             this->nodeType = other.nodeType;
             this->functionName = other.functionName;
             this->arguments.clear();
@@ -40,6 +43,7 @@ public:
     std::string functionName;
     std::vector<std::unique_ptr<ASTNode>> arguments;
     std::vector<std::unique_ptr<Type>> explicitTypeArgs;  // e.g. identity<Int>(42)
+    std::vector<TensorShape::AxisCheck> axisChecks;
 
     void accept(ASTVisitor& visitor) override;
     llvm::Value* codegen() override;

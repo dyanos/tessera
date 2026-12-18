@@ -60,6 +60,9 @@ An annotation is still required when there is nothing to infer from, e.g. an emp
 dictionary `val d: Dict<String, Int> = {}`, and it wins over the initializer's type
 (`val wide: Long = 1`).
 
+Every `val` and `var`, including a class field, needs an initializer: `var n: Int;` is a parse
+error.
+
 Functions use `def` with typed parameters and return type:
 
 ```ts
@@ -105,7 +108,7 @@ def main(): Int {
 ```
 
 Static/import libraries can be linked either from the command line or from
-source attributes:
+source attributes. A declaration takes one attribute:
 
 ```sh
 tess --emit-exe app.t -o app.exe --link-path ./native/lib --link-lib mymath.lib
@@ -113,8 +116,6 @@ tess --emit-exe app.t -o app --link-path ./native/lib --link-lib libmymath.a
 ```
 
 ```ts
-[@LinkPath("./native/lib")]
-[@LinkLibrary("mymath.lib")]
 [@StaticLibraryImport("mymath.lib", "native_add")]
 external def nativeAdd(left: Int, right: Int): Int;
 
@@ -130,7 +131,7 @@ def main(): Int {
 On Windows, pass `.lib` files. On Unix-like platforms, pass `.a`, `.so`,
 `-lname`, or a direct library path. `StaticLibraryImport` links the library and
 declares the external symbol at the same time; `LinkLibrary` only adds a link
-input. `CppImport` receives a C++ function signature and generates an ABI
+input, and `LinkPath("dir")` adds a library search path. `CppImport` receives a C++ function signature and generates an ABI
 mangled symbol name. The optional third argument is `msvc` or `itanium`; when it
 is omitted, the current platform default is used.
 
@@ -218,12 +219,13 @@ compiled. See LANGUAGE_SPEC.md §12 (building with Z3: `scripts/fetch_z3.ps1`).
 
 Common scalar types include:
 
-- `Int`
-- `Long`
-- `Double`
-- `Bool`
+- `Int`, `Long` (also `Short`, `Byte`)
+- `Double`, `Float` (`Real` is a `Double`)
+- `Bool` (also spelled `Boolean`)
 - `Char`
 - `String`
+- `Nat`, an arbitrary-precision natural number
+- `Unit`, the type of a function with no `: Type`
 
 ## Expressions
 
@@ -237,7 +239,32 @@ val c: Int = (a << 1) | 1;
 ```
 
 Supported boolean operators include `and`, `or`, and `xor`; `&&` and `||` are the
-same as `and` and `or`.
+same as `and` and `or`. `implies` and `iff` are also available, mainly for contracts.
+
+Precedence, from loosest to tightest:
+
+| Level | Operators |
+| --- | --- |
+| assignment, `match` | `=` `<-` `+=` `-=` `*=` `/=` `%=` `**=` `<<=` `>>=` `&=` `\|=` `^=`, `e match { ... }` |
+| fallback | `??` (groups to the right) |
+| pipeline | `>>\|` `<<\|` |
+| or | `or` `implies` |
+| and | `and` |
+| bitwise or | `\|` |
+| xor | `xor` `^` |
+| bitwise and | `&` |
+| equality | `==` `!=` `iff` `is` |
+| comparison | `<` `<=` `>` `>=` `in` `notin` `subset` `superset` `properSubset` `properSuperset` |
+| shift | `<<` `>>` |
+| additive | `+` `-` `union` `diff` `without` `symdiff` |
+| multiplicative | `*` `/` `%` `**` `@` `inner` `outer` `tensor` `intersect` `div` `mod` |
+| prefix | `<-` `&` `&mut` `await` `async` `go` `++` `--` |
+| postfix | `.member` `(...)` `[...]` `?` `++` `--` |
+| unary | `-` `+` `!` `~` (applied to the postfix chain: `!s.isEmpty()`) |
+
+`and` binds looser than `|`, so `a | b and c` is `(a | b) and c`. `**` is at the level of `*`
+and groups to the left: `2 ** 3 ** 2` is `(2 ** 3) ** 2`, and `-2 ** 2` is `4`. Use parentheses
+where that is not what you mean.
 
 A decimal literal (`0.5`, `1e-3`) is a `Double`. Where a `Float` is expected — a
 `Float` variable, parameter or return value, or the other operand of a `Float` — a
@@ -374,16 +401,18 @@ def load(): (Int, Int, Int) {
 }
 ```
 
-The result is unpacked at the call site by listing the destination names. Use
-`_` to ignore a component:
+The result is unpacked at the call site by listing the destination names, without
+`val`. Use `_` to ignore a component:
 
 ```ts
 def main(): Int {
     a, b, c = load();      // binds a, b, c
-    val q, _ = divmod();   // ignore the second value
-    return a + b + c;
+    q, _ = divmod();       // ignore the second value
+    return a + b + c + q;
 }
 ```
+
+`val q, r = divmod();` is not accepted.
 
 ## Memory And Ownership
 
@@ -847,9 +876,14 @@ Conditional statements:
 ```ts
 if (value > 0) {
     return 1;
+} else if (value < 0) {
+    return -1;
 }
 return 0;
 ```
+
+`if` is also an expression (`val n = if (ok) { 1 } else { 0 };`). `if constexpr (...)` is
+evaluated at compile time.
 
 Loops:
 
@@ -876,8 +910,8 @@ for (k <- 0 until 100) {
 ## Collections And Ranges
 
 Array literals and ranges are used by collection transforms. A range is written
-with `to` (inclusive) or `until` (exclusive) and appears in `for` comprehensions
-and collection headers:
+with `to` (inclusive) or `until` (exclusive) and appears only in a `for` header;
+there is no `step` and `val r = 0 to 4` is an error:
 
 ```ts
 val xs = [1, 2, 3, 4];
@@ -906,10 +940,13 @@ val even = filter(x <- xs) {
     x % 2 == 0;
 };
 
-val total = reduce(acc, x <- xs, 0) {
+val total = preduce(cpu, acc, x <- xs, 0) {
     acc + x;
 };
 ```
+
+`preduce(policy, acc, x <- xs, init)` names the accumulator. The sequential
+`reduce(x <- xs, init) { ... }` names only the element.
 
 Parallel map and policy-based reduction:
 
@@ -923,8 +960,9 @@ val sum = preduce(simd, acc, x <- xs, 0) {
 };
 ```
 
-Current policy names include `cpu`, `simd`, `openmp`, and `gpu`. Some policies
-are parsed before full backend lowering is implemented.
+Current policy names include `cpu`, `simd`, `openmp`, and `gpu`; `pmap` may leave the
+policy out (`pmap(x <- xs) { ... }`). `preduce(openmp, ...)` and `preduce(gpu, ...)` are
+parsed but rejected by the type checker until their lowering exists.
 
 ## Dictionaries
 
@@ -1036,7 +1074,9 @@ A constructor reads an integer variable used as an axis size at allocation
 time. Later assignments to the variable leave the tensor's size as allocated.
 In the example, both constructors read the same value of `m`. The compiler
 uses that fact to verify `:_k` and infer `Tensor<Float, 2, 5>` at the call.
-A call fails to compile if the compiler cannot prove a required equality.
+A call with conflicting constant sizes fails to compile. Where both tensors
+have known rank and element type but equality depends on runtime sizes, the
+caller [checks the actual axes](named-runtime.md) before entering the function.
 Named axes are available on direct calls to non-overloaded top-level functions
 in the native compiler.
 
@@ -1055,6 +1095,46 @@ val dot = a inner b;    // inner (dot) product; also `outer`, `tensor` (Kronecke
 Rank-1 tensors expose named components `x`/`y`/`z`/`w` (elements 0–3), so
 `v.x`, `v.y = …` work alongside `v[i]`. Fortran-style sections assign a scalar
 or matching tensor into a slice, e.g. `row[0:3] = 1.0`.
+
+A slice read by value copies elements. In strict ownership mode, bind a
+read-only view with an inferred local `val` and a borrowed slice.
+
+```ts
+val m = new Tensor<Double, 4, 3>(1.0);
+{
+    val v = &m[0:4:2, 1];
+    val x = v[1];
+}
+m[2, 1] = 5.0;
+```
+
+Here `v[1]` reads `m[2, 1]`. Each scalar index removes an axis. A slice retains
+its axis with the selected length and step. The stack descriptor holds the
+original data pointer, element offset, lengths and strides. Indexing checks
+each bound. The source must be a local `val` initialized by a tensor constructor
+with no outstanding non-view alias. Until the binding block ends, the source
+is restricted to indexed reads and additional views. A view accepts only
+full scalar indexing in its own function. Passing, returning, capturing,
+mutating and re-slicing a view are rejected. Ordinary tensor parameters
+retain their existing `Tensor`, `&Tensor` and `&mut Tensor` ownership modes.
+
+`addAxis(matrix, bias, axis)` adds a vector to a matrix of the same element
+type. For shape `[B, H]`, literal `0` selects `bias[i]` of length B and literal
+`1` selects `bias[j]` of length H at output position `[i, j]`. The result has
+shape `[B, H]`. The loop reads the vector directly. Known size conflicts are
+compile errors and runtime sizes are checked before allocation.
+
+See [views](../tests/positive/11_tensor/130_tensor_view.csec) and
+[axis selection](../tests/positive/11_tensor/131_add_axis.csec).
+These features require the native compiler. The self-hosted LLVM path rejects
+borrowed slices, addAxis, named axes, visibility modifiers and derives.
+
+On Windows with LLVM 23, use JIT `--run`, `--run-ir` or a linked executable.
+The legacy LLVM interpreter fallback, selected when no JIT target is
+available, ran the integer module example. It failed explicitly resolving
+`malloc` for the heap tensor examples and loading the aggregate in the
+[generated validator](reflection.md). Those examples are unsupported on
+that fallback.
 
 ```ts
 // One layer of a feed-forward network: h = ReLU(x @ W + b)
@@ -1095,6 +1175,9 @@ clamp(x, low, high);
 between(x, low, high);
 approxEq(a, b, eps);
 ```
+
+`f'(x)` and `f''(x)` evaluate the first and second derivative of a one-argument function `f`
+numerically.
 
 Set helpers include:
 
@@ -1208,7 +1291,8 @@ evaluated only when it is needed, and `??` groups to the right: `a ?? b ?? 0`.
 
 Short lambdas. `(x: Int) -> x + 1` and `(a, b) -> { ... }` are lambdas that capture by value, like
 `[=]`. Assigning a captured variable in one is an error, because only the copy would change; write
-`[&](...) -> { ... }` for that.
+`[&](...) -> { ... }` for that. The bracket form lists its captures (`[=]`, `[&]`, `[a, b]`), may
+leave parameter types out, and always has a block body.
 
 Compound assignment. Besides `+= -= *= /= %=` there are `**=`, `<<=`, `>>=`, `&=`, `|=` and `^=`.
 
@@ -1227,6 +1311,66 @@ floating point and `s` for strings, where a precision truncates. `"\${"` is a li
 
 Struct copies. `p.copy(y = 5)` returns a copy of the struct value `p` with the named fields replaced.
 Every struct gets `copy` unless it declares its own. The receiver must be a named value.
+
+## Macros
+
+A macro rewrites code before it is compiled. A declarative macro lists patterns and what each
+expands to:
+
+```ts
+macro square {
+    ($x:expr) => { $x * $x };
+}
+
+macro swap {
+    ($a:ident, $b:ident) => { val t = $a; $a = $b; $b = t; };
+}
+
+macro sum {
+    () => { 0 };
+    ($x:expr $(, $rest:expr)*) => { $x + sum!($($rest),*) };
+}
+
+def main(): Int {
+    var t = 1;
+    var u = 2;
+    swap!(t, u);                 // the macro's own `t` does not clash with this one
+    return square!(t + 1) + sum!(1, 2, 3);   // 9 + 6
+}
+```
+
+`$x:expr` matches an expression; the other kinds are `ident`, `ty`, `pat`, `stmt`, `block`, `item`,
+`literal` and `tt` (one token or a bracketed group). `$( ... ),*` repeats. Names a macro body
+introduces stay private to the expansion, and names it uses refer to top-level declarations, not to
+the caller's locals. `tess --expand app.t` prints the program after expansion.
+
+Procedural macros are Tessera functions over token streams, kept in their own module:
+
+```ts
+// mymacros.t
+import std.macro;
+
+[@Macro]
+def count(input: TokenStream): TokenStream = tokens().int(input.parts(","))
+
+[@DeriveMacro("Named")]
+def deriveNamed(item: TokenStream): TokenStream {
+    val name = item.slice(1, 2);
+    return tokens().code("def ident_concat!(").append(name).code(", Name)(): String = ").str(name.text(0));
+}
+```
+
+```ts
+// app.t
+import macro mymacros;
+
+[@Derive(Named)]
+struct Point(x: Int, y: Int) {}
+
+def main(): Int = count!(a, b, c)     // 3; PointName() == "Point"
+```
+
+See LANGUAGE_SPEC.md §20 for the full rules.
 
 ## Notes
 

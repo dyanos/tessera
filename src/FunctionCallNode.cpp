@@ -2036,6 +2036,39 @@ static llvm::Value* createTypedCallWithAdjustedArgs(
         functionType->getReturnType()->isVoidTy() ? "" : "calltmp");
 }
 
+static void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
+                          const TensorShape::AxisCheck& check, const std::vector<llvm::Value*>& args) {
+    auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
+    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
+    auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
+    auto loadSize = [&](TensorShape::AxisLocation location) {
+        auto* dims = TensorRuntime::loadDims(cg, args.at(location.argument));
+        auto* slot = cg.builder.CreateGEP(i64Ty, dims, TensorRuntime::i64(cg, location.axis));
+        return cg.builder.CreateLoad(i64Ty, slot, "tensor.axis.size");
+    };
+    auto describe = [](TensorShape::AxisLocation location) {
+        return "argument " + std::to_string(location.argument + 1) + " axis " + std::to_string(location.axis + 1);
+    };
+    llvm::Value* actual = loadSize(check.actual);
+    llvm::Value* expected = nullptr;
+    if (check.fixed) expected = TensorRuntime::i64(cg, *check.fixed);
+    else expected = loadSize(check.expected);
+    auto* caller = cg.builder.GetInsertBlock()->getParent();
+    auto* fail = llvm::BasicBlock::Create(cg.context, "tensor.axis.fail", caller);
+    auto* ok = llvm::BasicBlock::Create(cg.context, "tensor.axis.ok", caller);
+    cg.builder.CreateCondBr(cg.builder.CreateICmpNE(expected, actual), fail, ok);
+    cg.builder.SetInsertPoint(fail);
+    const auto message = "Tensor error in " + functionName + " (" + check.name + "): " +
+        (check.fixed ? "required size" : describe(check.expected)) + " = %lld, " + describe(check.actual) + " = %lld\n";
+    auto print = cg.module->getOrInsertFunction("printf", llvm::FunctionType::get(i32Ty, {ptrTy}, true));
+    cg.builder.CreateCall(print, {cg.builder.CreateGlobalString(message), expected, actual});
+    auto terminate = cg.module->getOrInsertFunction("exit",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(cg.context), {i32Ty}, false));
+    cg.builder.CreateCall(terminate, {llvm::ConstantInt::get(i32Ty, 1)});
+    cg.builder.CreateUnreachable();
+    cg.builder.SetInsertPoint(ok);
+}
+
 llvm::Value* FunctionCallNode::codegen() {
     auto& cg = CodeGenerator::getInstance();
     auto* shapedTarget = dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
@@ -2074,6 +2107,7 @@ llvm::Value* FunctionCallNode::codegen() {
             cg.error("Tensor dimension constraint was not resolved for '", functionName, "'");
             return nullptr;
         }
+        for (const auto& check : axisChecks) emitAxisCheck(cg, functionName, check, argValues);
         return createCallWithAdjustedArgs(shapedTarget->function, argValues);
     }
 
