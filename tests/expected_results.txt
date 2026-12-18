@@ -308,6 +308,9 @@ tests/positive/11_tensor/126_tensor_index_out_of_bounds.csec 0 1
 tests/positive/11_tensor/127_tensor_shape_mismatch.csec 0 1
 tests/positive/11_tensor/128_tensor_slice_out_of_range.csec 0 1
 tests/positive/11_tensor/129_selfhost_tensor_scope.csec 0 0
+tests/positive/11_tensor/130_tensor_view.csec 0 0
+tests/positive/11_tensor/131_add_axis.csec 0 0
+tests/positive/11_tensor/132_tensor_view_scope.csec 0 0
 tests/positive/12_native/120_stdout_functions.csec 0 0
 tests/positive/12_native/121_stdin_functions.csec 0 0
 tests/positive/12_native/122_math_functions.csec 0 0
@@ -370,7 +373,9 @@ tests/semantic_positive/parallel_api_emit_ir.csec 0 3
 tests/semantic_positive/pmap_openmp_capture_emit_ir.csec 0 0
 tests/semantic_positive/preduce_emit_ir.csec 0 34
 tests/semantic_positive/raw_pointer_deref_in_unsafe_context.csec 0 0
+tests/semantic_positive/tensor_shape_branch_mutation.csec 0 0
 tests/semantic_positive/tensor_shape_shared_dimension.csec 0 0
+tests/semantic_positive/tensor_shape_unrelated_dimensions.csec 0 0
 tests/semantic_positive/tensor_stack_allocation.csec 0 0
 tests/stdlib/data/alias_helper.csec 0 0
 tests/stdlib/negative/01_thread_start_by_reference.csec 1 NA
@@ -379,6 +384,8 @@ tests/stdlib/negative/03_import_alias_unknown_module.csec 1 NA
 tests/stdlib/negative/04_import_alias_duplicate.csec 1 NA
 tests/stdlib/negative/05_import_alias_invalid_name.csec 1 NA
 tests/stdlib/negative/06_import_alias_unknown_member.csec 1 NA
+tests/stdlib/negative/07_private_alias.csec 1 NA
+tests/stdlib/negative/08_private_bare.csec 1 NA
 tests/stdlib/positive/01_thread_join_atomic.csec 0 0
 tests/stdlib/positive/02_thread_channel.csec 0 0
 tests/stdlib/positive/03_os_process.csec 0 0
@@ -400,6 +407,7 @@ tests/stdlib/positive/18_dataframe_parquet_types.csec 0 0
 tests/stdlib/positive/19_dataframe_operations.csec 0 0
 tests/stdlib/positive/20_dataframe_parquet_write.csec 0 0
 tests/stdlib/positive/21_import_alias.csec 0 0
+tests/stdlib/positive/22_module_api.csec 0 0
 tests/stdlib/positive/22_polars_eager.csec 0 0
 tests/stdlib/positive/23_polars_lazy.csec 0 0
 tests/stdlib/positive/24_polars_errors.csec 0 0

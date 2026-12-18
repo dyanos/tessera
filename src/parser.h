@@ -16,8 +16,18 @@ class Parser {
 public:
     Parser(std::vector<Token>& tokens);
     std::unique_ptr<ASTNode> parse();
+    size_t parseFragment(int kind);
+    bool fragmentMode = false;
+    bool quietErrors = false;
+    std::vector<std::string> inheritedTemplateTypeParams;
 
 private:
+    bool atMacroCall() const;
+    bool atMacroAttribute() const;
+    void expandMacroCall(bool expressionPosition);
+    void expandMacroAttribute();
+    void skipMacroCall();
+    void collectMacroDefinitions();
     std::vector<Token>& tokens;
     size_t position;
     std::vector<size_t> positionStack;

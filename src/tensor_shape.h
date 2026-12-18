@@ -11,6 +11,24 @@
 namespace TensorShape {
 using Bindings = std::unordered_map<std::string, const Type*>;
 
+struct AxisLocation {
+    size_t argument;
+    size_t axis;
+};
+
+struct AxisCheck {
+    AxisLocation actual;
+    AxisLocation expected;
+    std::optional<int64_t> fixed;
+    std::string name;
+};
+
+struct CallConstraints {
+    Bindings bindings;
+    std::unordered_map<std::string, AxisLocation> locations;
+    std::vector<AxisCheck> checks;
+};
+
 inline const GenericType* tensor(const Type* type) {
     if (const auto* borrow = dynamic_cast<const BorrowType*>(type)) {
         type = borrow->baseType.get();
@@ -86,7 +104,7 @@ inline size_t rank(const GenericType& type) {
     return arguments.size() - 1;
 }
 
-inline std::string match(const Type* expected, const Type* provenActual, Bindings* bindings = nullptr) {
+inline std::string match(const Type* expected, const Type* provenActual, CallConstraints* call = nullptr, size_t argument = 0) {
     const auto* required = tensor(expected);
     const auto* actual = tensor(provenActual);
     if (!required || !actual || required->typeArguments.size() < 2 || actual->typeArguments.size() < 2) {
@@ -106,18 +124,29 @@ inline std::string match(const Type* expected, const Type* provenActual, Binding
         const Type* axis = required->typeArguments[i].get();
         const Type* actualAxis = actual->typeArguments[i].get();
         const std::string name = axis->getName();
-        if (bindings && isSymbol(axis) && proven(actualAxis)) {
-            const auto [entry, inserted] = bindings->try_emplace(name, actualAxis);
+        const AxisLocation here{argument, i - 1};
+        if (call && isSymbol(axis) && proven(actualAxis)) {
+            const auto [entry, inserted] = call->bindings.try_emplace(name, actualAxis);
+            if (inserted) call->locations.emplace(name, here);
             if (inserted || sameAxis(entry->second, actualAxis)) continue;
             if (literal(entry->second) && literal(actualAxis)) {
                 return "tensor dimension '" + name + "' has conflicting sizes " + entry->second->getName() +
                     " and " + actualAxis->getName() + " at axis " + std::to_string(i);
             }
-            return "cannot prove equal sizes for tensor dimension '" + name + "' at axis " + std::to_string(i);
+            call->checks.push_back({here, call->locations.at(name), std::nullopt, name});
+            if (literal(actualAxis)) {
+                entry->second = actualAxis;
+                call->locations.at(name) = here;
+            }
+            continue;
         }
         if (!sameAxis(axis, actualAxis)) {
             if (literal(axis) && literal(actualAxis)) {
                 return "expected size " + name + " at tensor axis " + std::to_string(i) + ", got " + actualAxis->getName();
+            }
+            if (call && literal(axis) && proven(actualAxis)) {
+                call->checks.push_back({here, here, literal(axis), name});
+                continue;
             }
             return "cannot prove tensor axis " + std::to_string(i) + " matches '" + name + "'";
         }

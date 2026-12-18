@@ -2,10 +2,9 @@
 
 This is the normative grammar for Tessera as implemented by the `tess` front end
 (`src/lexer.cpp`, `src/parser.cpp`, `src/Token.cpp`, `src/Expression.cpp`,
-`src/Statement.cpp`, `src/Declaration.cpp`). The self-host lexer
+`src/Statement.cpp`, `src/Declaration.cpp`, `src/sugar.cpp`). The self-host lexer
 (`src/native_runtime/lexer_runtime.inc`) aims to mirror the lexical grammar, but
-its Unicode identifier handling is not yet equivalent. `docs/syntax.md` is the
-tutorial companion; where the
+its Unicode identifier handling is not yet equivalent. `docs/syntax.md` is the tutorial companion; where the
 two differ, *this file* is authoritative.
 
 ## Notation
@@ -55,7 +54,14 @@ external inline constexpr template typename mut box unsafe unatomic
 molecule cfd ode protein
 ```
 
-Everything else is a free identifier. The physics-DSL *body* words
+`inline` is reserved but no production uses it. `_` lexes as an identifier.
+
+Everything else is a free identifier. Some identifiers act as words only in
+one position and stay usable as names elsewhere: `interface` and `implements`
+(§2), `requires ensures decreases invariant` (contracts), `cpu simd openmp gpu`
+(policies), and the operator words of §5 (`is in notin subset superset
+properSubset properSuperset union diff without symdiff intersect inner outer
+tensor div mod implies iff`). The physics-DSL *body* words
 (`atom bond at steps dt temperature grid viscosity velocity euler from step
 lattice spacing chain mcmc`) are **contextual**: reserved only inside a
 `molecule`/`cfd`/`ode`/`protein` block (matched via `Parser::matchWord`), and
@@ -99,7 +105,7 @@ arrows       = '->' | '=>' ;                                 (* '->' lambda body
 attribute    = '[@' ;
 spec-block   = '[%' | '%]' ;                                 (* specification only: tess --verify, never compiled *)
 latex        = '$' | '$$' | '\' ;
-misc         = '!' '#' '@' "'" '<:' '<%' '>:' '?' ;          (* '?' = postfix try, see 5 *)
+misc         = '!' '#' '@' "'" '<:' '<%' '>:' '?' ;          (* '?' = postfix try; "'" = derivative; see 5 *)
 coalesce     = '??' ;                                        (* Option/Result fallback, see 5 *)
 logical      = '&&' | '||' ;                                 (* spellings of the keywords and / or *)
 ```
@@ -116,23 +122,37 @@ is evaluated as a `Float`; `1.5f` is a `Float` anywhere.
 ## 2. Program and declarations
 
 ```
-program      = { top-decl } ;
-top-decl     = import | attribute* ( function | class | struct | object
-             | external-fn | template-decl | enum-decl | interface-decl ) ;
+program      = { top-item } ;
+top-item     = ';'
+             | macro-def | macro-call | macro-attribute top-item
+             | template-decl | enum-decl | interface-decl
+             | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
+             | [ attribute ] modifiers ( import | class | struct | object | function )
+             | 'constexpr' ( 'val' | 'var' ) var-decl terminator
+             | statement ;                                  (* top-level statements are allowed *)
+modifiers    = [ 'constexpr' ] [ 'external' ] [ 'async' ] [ 'unsafe' ] ;
+                                                            (* in this order; async/unsafe only before 'def';
+                                                               an import takes no modifier or attribute *)
 
-import       = 'import' ( string-lit | dotted-name ) [ '=' ident ] [ ';' ] ;
-               (* import std.io ;  import std.dataframe = df ;  see LANGUAGE_SPEC.md 1.1 *)
+import       = 'import' ( string-lit | dotted-name ) [ '=' identifier ] [ ';' ] ;
+               (* import std.io ;  import std.dataframe = df ;  import "util.t" ;  see LANGUAGE_SPEC.md 1.1 *)
+               (* expanded line by line before parsing: each import on its own line *)
 dotted-name  = identifier { '.' identifier } ;
-attribute    = '[@' ident [ '(' [ arg-list ] ')' ] ']' ;     (* [@DllImport("m","cos")], [@Intrinsic] *)
+attribute    = '[@' attr-expr ']' ;                         (* [@DllImport("m","cos")], [@Intrinsic] *)
+attr-expr    = member-name [ '(' [ call-arg { ',' call-arg } ] ')' ] | string-lit | int-lit ;
+                                                            (* one attribute per declaration *)
 
-function     = [ 'async' ] [ 'unsafe' ] [ 'inline' ] [ 'constexpr' ]
-               'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | '[%' { contract [ ';' ] } '%]' } fn-body ;
-contract     = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] expr ;
+function     = 'def' function-rest ;
+function-rest= fn-name '(' [ params ] ')' [ ':' type ]
+               { contract | '[%' { contract [ ';' ] } '%]' } fn-body ;
+                                                            (* no ': type' -> Unit *)
+contract     = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] pipeline-expr ;
                                                             (* contextual words; see LANGUAGE_SPEC.md 12 *)
 fn-name      = member-name | 'operator' operator ;        (* a keyword may name a method: def filter(...) *)
                                                             (* operator - / + / ! / ~ with no parameters overloads the unary form *)
 member-name  = identifier | keyword ;                      (* after '.' or 'def' only *)
 fn-body      = block | '=' expr ;                            (* block form or expression body *)
+                                                            (* 'external def' has no body; end it with ';' *)
 params       = param { ',' param } ;
 param        = identifier ':' type [ '=' expr ] ;           (* a default: evaluated at each call that omits it;
                                                                parameters after one with a default need one too *)
@@ -142,80 +162,134 @@ external-fn  = attribute* 'external' 'def' identifier '(' [ params ] ')' [ ':' t
 class        = 'class' identifier [ '(' [ params ] ')' ] [ 'extends' type ] [ implements ] ( class-body | [ ';' ] ) ;
 struct       = 'struct' identifier [ '(' [ params ] ')' ] [ implements ] ( class-body | [ ';' ] ) ;   (* value type *)
 implements   = 'implements' identifier { ',' identifier } ;   (* contextual word *)
-object       = 'object' identifier class-body ;
-class-body   = '{' { member } '}' ;
+object       = 'object' identifier ( block | '=' ( block | expr ) ) ;
+                                                            (* the body is a block of statements *)
+class-body   = '{' { member [ ';' ] } '}' ;
 member       = field | method ;
-field        = ( 'val' | 'var' ) identifier ':' type [ '=' expr ] [ ';' ] ;
-method       = [ 'override' ] function ;
+field        = ( 'val' | 'var' ) var-decl ;                 (* the initializer is required *)
+method       = [ 'override' ] function ;                    (* no other modifier on a method *)
 
 template-decl= 'template' '<' tparam { ',' tparam } '>' ( function | class | struct ) ;
 tparam       = ( 'typename' | 'class' ) identifier [ ':' identifier { '+' identifier } ]
                                                             (* type parameter, optionally bounded by interfaces *)
-             | type identifier ;                            (* non-type (e.g. Int N) *)
+             | int-type identifier ;                        (* non-type, e.g. Int N *)
+int-type     = 'Int' | 'Long' | 'Short' | 'Byte' | 'Boolean' | 'Bool' ;
 
-enum-decl    = 'enum' identifier [ '<' identifier { ',' identifier } '>' ] [ implements ]
-               '{' variant { ( ',' | ';' ) variant } { method } '}' ;
+enum-decl    = 'enum' identifier [ '<' [ 'typename' ] identifier { ',' [ 'typename' ] identifier } '>' ]
+               [ implements ] '{' { variant | ',' | ';' } { method | ';' } '}' ;
+                                                            (* separators between variants are optional *)
 variant      = identifier [ '(' [ params ] ')' ] ;          (* Circle(radius: Double), Empty *)
 
-interface-decl = 'interface' identifier '{' { 'def' fn-name '(' [ params ] ')' [ ':' type ] [ fn-body ] [ ';' ] } '}' ;
-                                                            (* `interface` is contextual; a body is a default *)
+interface-decl = 'interface' identifier '{' { 'def' fn-name '(' [ params ] ')' [ ':' type ]
+                 { contract } [ fn-body ] | ';' } '}' ;
+                                                            (* `interface` is a word only before a name and '{';
+                                                               a body is a default *)
 ```
+
+### 2.1 Macros
+
+```
+macro-def    = 'macro' identifier '{' { macro-rule [ ';' ] } '}' ;
+                                                            (* top level only; `macro` is a word only before a
+                                                               name and '{'; collected before parsing, so a macro
+                                                               may be used before its definition *)
+macro-rule   = delimited '=>' delimited ;                   (* pattern => body; first matching rule wins *)
+delimited    = '(' { tt } ')' | '[' { tt } ']' | '{' { tt } '}' ;
+tt           = delimited | token ;                          (* any token except unbalanced delimiters *)
+matcher      = '$' identifier ':' fragment                  (* in a pattern *)
+             | '$' '(' { tt } ')' [ separator ] ( '*' | '+' | '?' )
+             | '$$' ;                                       (* a literal '$' *)
+fragment     = 'ident' | 'expr' | 'ty' | 'pat' | 'stmt' | 'block' | 'item' | 'literal' | 'tt' ;
+                                                            (* expr may be followed only by ',' or ';', stmt by ';',
+                                                               ty and pat by '=>' ',' '=' '|' ';' ':' '>' '{' '['
+                                                               'if' 'in' *)
+macro-call   = identifier '!' delimited ;                   (* identifier names a declarative or function-like
+                                                               procedural macro, or a built-in: stringify concat
+                                                               line column file compile_error ident_concat quote *)
+macro-attribute = '[@' identifier [ '(' { tt } ')' ] ']'    (* an attribute macro from `import macro` *)
+                | '[@' 'Derive' '(' identifier { ',' identifier } ')' ']' ;
+import       = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ]   (* a procedural macro module *)
+             | ... ;
+```
+
+Macro calls are expanded while parsing: the call's tokens are replaced by the expansion and parsing
+continues there. Identifiers written in a macro body are hygienic (see LANGUAGE_SPEC.md §20).
 
 ---
 
 ## 3. Types
 
 ```
-type         = borrow-type | box-type | fn-type | tuple-type | applied-type ;
+type         = borrow-type | box-type | pointer-type | fn-type | tuple-type | '(' type ')' | applied-type ;
 borrow-type  = '&' [ 'mut' ] type ;
 box-type     = 'box' type ;
+pointer-type = 'unsafe' '*' type ;                          (* raw pointer, for unsafe code *)
 fn-type      = '(' [ type { ',' type } ] ')' '=>' type ;
 tuple-type   = '(' type ',' type { ',' type } ')' ;         (* multiple-return *)
 applied-type = type-name [ generic-args ] ;
 generic-args = '<' type-arg { ',' type-arg } '>'            (* Tensor<Double,3,3> *)
-             | '[' type-arg { ',' type-arg } ']' ;          (* Vector[Int], Matrix[Double] *)
-type-arg     = type | int-lit | tensor-dim ;
-tensor-dim   = ':' identifier ;                            (* identifier begins with '_' and has at least two characters *)
-type-name    = 'Int' | 'Long' | 'Double' | 'Float' | 'Real' | 'Bool' | 'Boolean'
-             | 'Char' | 'String' | 'Nat' | 'Unit' | 'Void'
-             | 'Tensor' | 'Vector' | 'Matrix' | 'Shared' | 'Weak' | 'Dict' | 'Set' | identifier ;
+             | '[' type ']' ;                               (* Vector[Int], Matrix[Double]: one argument *)
+type-arg     = type | int-lit | decimal-lit | bool-lit | tensor-dim ;
+tensor-dim   = ':' identifier ;                            (* Tensor axes only; identifier begins with '_' and
+                                                               has at least two characters *)
+type-name    = 'Int' | 'Long' | 'Short' | 'Byte' | 'Integer' | 'Natural' | 'Double' | 'Float' | 'Real'
+             | 'Bool' | 'Boolean' | 'Char' | 'String' | 'Unit' | 'Void'
+             | 'Nat' | 'Tensor' | 'Vector' | 'Matrix' | 'Array' | 'Shared' | 'Weak' | 'Dict' | 'Set'
+             | 'Option' | 'Result' | 'Future' | identifier ;
 ```
+
+In nested type arguments the closing `>>` is read as two `>`.
 
 `Nat` is an arbitrary-precision integer (reference type). `struct`/value types are
 Copy; reference `class`, arrays, `box T`, `Shared`/`Weak` are owned (move-checked).
 The `tensor-dim` form is valid in the axis positions of a direct `Tensor` parameter
 or return type in a top-level function. A borrow of a tensor can use the same form.
 
+See [named axis checks](named-runtime.md). The existing borrow and indexing
+productions also express [local read-only tensor views](syntax.md) as
+`val v = &m[:, 1];`. The builtin `addAxis(m, bias, 1)` uses ordinary call
+syntax. [Field reflection](reflection.md) uses the existing derive syntax.
+
 ---
 
 ## 4. Statements
 
 ```
-statement    = decl-stmt | assign-stmt | if-stmt | while-stmt | for-stmt
-             | return-stmt | loop-control | match-stmt | comprehension | dsl-block | expr-stmt ;
+statement    = macro-call terminator
+             | decl-stmt | let-else | destructure | if-stmt | while-stmt | for-stmt
+             | return-stmt | loop-control | comprehension | unsafe-stmt | 'unatomic' block
+             | 'def' function-rest | object | expr-stmt ;
+                                                            (* 'def' inside a block declares a nested function *)
 loop-control = ( 'break' | 'continue' ) terminator ;        (* inside while/for only *)
 terminator   = [ ';' ] ;                                    (* see §7 *)
+unsafe-stmt  = 'unsafe' 'def' function-rest | 'unsafe' block ;
+                                                            (* 'unatomic' { ... } is parsed and has no effect *)
 
-decl-stmt    = ( 'val' | 'var' ) l-names [ ':' type ] [ '=' expr ] terminator
-             | 'val' variant-pattern '=' expr 'else' block terminator ;
-                                                            (* no ':' type -> the type of expr *)
-variant-pattern = [ identifier '.' ] identifier '(' pattern { ',' pattern } ')' | identifier '.' identifier ;
-                                                            (* let-else: the else block must end with
-                                                               return, break or continue; the bindings
-                                                               are in scope for the rest of the block *)
-l-names      = identifier { ',' ( identifier | '_' ) }      (* destructuring bind *)
-             | '$' latex-name '$' ;                         (* `val $\alpha$ = 0.5;` binds the name a formula uses *)
+decl-stmt    = [ 'constexpr' ] ( 'val' | 'var' ) var-decl terminator ;
+var-decl     = ( identifier | '$' latex-name '$' ) [ ':' type ] '=' expr ;
+                                                            (* the initializer is required; no ':' type ->
+                                                               the type of expr; `val $\alpha$ = 0.5;` binds
+                                                               the name a formula uses *)
+let-else     = 'val' variant-pattern '=' expr 'else' block terminator ;
+variant-pattern = identifier [ '.' identifier ] '(' pattern { ',' pattern } ')' | identifier '.' identifier ;
+                                                            (* the else block must end with return, break or
+                                                               continue; the bindings are in scope for the
+                                                               rest of the block *)
+destructure  = identifier ',' identifier { ',' identifier } '=' expr terminator ;
+                                                            (* a, b, c = f(): binds the tuple components;
+                                                               `_` ignores one *)
 
-assign-stmt  = l-value assignment expr terminator ;
-l-value      = identifier
-             | l-value '.' identifier                       (* field / vector component *)
-             | l-value '[' index-list ']'                   (* array/tensor element or section *)
-             | names ;                                       (* tuple destructure: a, b, c = f() *)
-
-if-stmt      = 'if' '(' expr ')' block [ 'else' ( block | if-stmt ) ] ;
-while-stmt   = 'while' '(' expr ')' { loop-spec | '[%' { loop-spec [ ';' ] } '%]' } block ;
-for-stmt     = 'for' '(' identifier '<-' iterable ')' { loop-spec | '[%' { loop-spec [ ';' ] } '%]' } block ;
-loop-spec    = ( 'invariant' | 'decreases' ) [ identifier ':' ] expr ;   (* checked by tess --verify only *)
+if-stmt      = 'if' [ 'constexpr' ] '(' expr ')' block [ 'else' ( block | if-stmt ) ] ;
+while-stmt   = 'while' '(' expr ')' loop-specs block ;
+for-stmt     = 'for' '(' [ identifier ',' ] identifier '<-' for-source ')' loop-specs block ;
+                                                            (* `k, v <- d`: key and value of a Dict *)
+for-source   = expr [ ( 'to' | 'until' ) expr ]             (* an array, a Dict, a Set, or a range:
+                                                               'to' inclusive, 'until' exclusive *)
+             | identifier '.' 'between' '(' expr ',' expr ')' [ '.' 'withoutTrivia' '(' ')' ] ;
+                                                            (* token range; needs `text, ordinal <-` *)
+loop-specs   = { loop-spec | '[%' { loop-spec [ ';' ] } '%]' } ;
+loop-spec    = ( 'invariant' | 'decreases' ) [ identifier ':' ] pipeline-expr ;
+                                                            (* checked by tess --verify only *)
 spec-decls   = '[%' { ( 'def' | 'lemma' ) fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
                                                             (* top level: specification functions and lemmas *)
 fn-spec      = '[%' { contract [ ';' ] | 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
@@ -227,89 +301,115 @@ token-range  = identifier '.between(' expr ',' expr ')' [ '.withoutTrivia()' ] ;
 range        = expr ( 'to' | 'until' ) expr [ 'step' expr ] ;   (* 'to' inclusive, 'until' exclusive *)
 return-stmt  = 'return' [ expr { ',' expr } ] terminator ;   (* multiple values → tuple *)
 
-comprehension= ( 'map' | 'filter' ) '(' identifier '<-' iterable ')' block
-             | 'reduce' '(' identifier ',' identifier '<-' iterable ',' expr ')' block
-             | ( 'pmap' ) '(' policy ',' identifier '<-' iterable ')' block
-             | ( 'preduce' ) '(' policy ',' identifier ',' identifier '<-' iterable ',' expr ')' block ;
+comprehension= ( 'map' | 'filter' ) '(' identifier '<-' expr ')' block
+             | 'pmap' '(' [ policy ',' ] identifier '<-' expr ')' block
+             | 'reduce' '(' identifier '<-' expr ',' expr ')' block
+             | 'preduce' '(' policy ',' identifier ',' identifier '<-' expr ',' expr ')' block ;
+                                                            (* preduce(policy, acc, x <- xs, init) *)
 policy       = 'cpu' | 'simd' | 'openmp' | 'gpu' ;           (* contextual *)
 
 expr-stmt    = expr terminator ;                            (* assert(c[, msg]) is a checked builtin *)
 block        = '{' { statement } '}' ;
 ```
 
-`dsl-block` is the physics simulation DSL (`molecule { … }`, `cfd { … }`,
-`ode { … }`, `protein { … }`) with contextual body words; see `Statement.cpp`.
+A range (`to`/`until`) is written only in a `for` header; there is no `step`.
+Comprehensions and DSL blocks are also expressions (§5).
 
 ---
 
 ## 5. Expressions (by precedence, lowest → highest)
 
-Recursive-descent cascade in `Expression.cpp`. Each level is left-associative
-unless noted.
+Recursive-descent cascade in `Expression.cpp` and `sugar.cpp`. Each level is
+left-associative unless noted.
 
 ```
-expr         = assignment-expr ;
-assignment-expr = coalesce-expr [ assignment expr ] ;       (* right-assoc *)
+expr         = coalesce-expr [ assignment expr ]           (* right-assoc; a**=b is a = a ** b *)
+             | coalesce-expr 'match' '{' { match-arm } '}' ;
 coalesce-expr= pipeline-expr [ '??' coalesce-expr ] ;       (* right-assoc; the right side runs only
                                                                for None/Err *)
 pipeline-expr= or-expr { ( '>>|' | '<<|' ) or-expr } ;
 or-expr      = and-expr { ( 'or' | 'implies' ) and-expr } ;
-and-expr     = compare-expr { 'and' compare-expr }
-             | compare-expr { 'xor' compare-expr } ;
-compare-expr = range-expr { comparison range-expr }
-             | range-expr [ 'is' pattern { '|' pattern } ] ;
-                                                            (* `a < b <= c` = `a < b and b <= c`, b evaluated
-                                                               once; a chain uses only < <= or only > >= *)
-range-expr   = set-expr { ( 'to' | 'until' ) set-expr } ;
-set-expr     = bitor-expr { ( 'union' | 'intersect' | 'diff' | … ) bitor-expr } ;
-bitor-expr   = bitand-expr { ( '|' | '^' ) bitand-expr } ;
-bitand-expr  = shift-expr { '&' shift-expr } ;
+and-expr     = bitor-expr { 'and' bitor-expr } ;
+bitor-expr   = xor-expr { '|' xor-expr } ;
+xor-expr     = bitand-expr { ( 'xor' | '^' ) bitand-expr } ;
+bitand-expr  = equality-expr { '&' equality-expr } ;
+equality-expr= compare-expr { ( '==' | '!=' | 'iff' ) compare-expr
+                            | 'is' pattern { '|' pattern } } ;
+compare-expr = shift-expr ordering shift-expr ordering shift-expr { ordering shift-expr }
+                                                            (* chain: `a < b <= c` = `a < b and b <= c`,
+                                                               b evaluated once; only < <= or only > >= *)
+             | shift-expr { ( ordering | 'in' | 'notin' | 'subset' | 'superset'
+                            | 'properSubset' | 'properSuperset' ) shift-expr } ;
+ordering     = '<' | '<=' | '>' | '>=' ;
 shift-expr   = add-expr { ( '<<' | '>>' ) add-expr } ;
-add-expr     = mul-expr { ( '+' | '-' ) mul-expr } ;
-mul-expr     = tensor-expr { ( '*' | '/' | '%' ) tensor-expr } ;
-tensor-expr  = pow-expr { ( 'inner' | 'outer' | 'tensor' | '@' ) pow-expr } ;
-pow-expr     = unary-expr { '**' unary-expr } ;             (* right-assoc *)
-unary-expr   = ( '-' | '!' | '~' | '<-' | '&' [ 'mut' ] | 'await' ) unary-expr
-             | ( 'async' | 'go' ) postfix-expr                  (* operand must be a call f(...) *)
+add-expr     = mul-expr { ( '+' | '-' | 'union' | 'diff' | 'without' | 'symdiff' ) mul-expr } ;
+mul-expr     = prefix-expr { ( '*' | '/' | '%' | '**' | '@' | 'inner' | 'outer' | 'tensor'
+                             | 'intersect' | 'div' | 'mod' ) prefix-expr } ;
+                                                            (* '**' is left-assoc at this level:
+                                                               2 ** 3 ** 2 = (2 ** 3) ** 2 *)
+prefix-expr  = ( '++' | '--' | '<-' | '&' [ 'mut' ] | 'await' ) prefix-expr
+             | ( 'async' | 'go' ) prefix-expr               (* operand must be a call f(...) *)
              | postfix-expr ;
-postfix-expr = primary { '.' member-name | call-args | '[' index-list ']' | '++' | '--' | '?' } ;
+postfix-expr = unary-expr { '.' member-name [ call-args ] | '[' index-list ']' | '++' | '--' | '?' } ;
                                                             (* `e?`: the Some/Ok payload, or return the None/Err *)
-                                                            (* postfix binds tighter than prefix: !s.f() = !(s.f()) *)
+unary-expr   = ( '-' | '+' | '*' | '~' | '!' ) postfix-expr | primary ;
+                                                            (* the operand takes its postfix chain:
+                                                               !s.f() = !(s.f()), -a[i] = -(a[i]);
+                                                               -2 ** 2 = (-2) ** 2 *)
 call-args    = '(' [ call-arg { ',' call-arg } ] ')' ;
 call-arg     = [ identifier '=' ] expr ;                     (* `name = value`: a named argument; positional ones come first *)
 index-list   = index { ',' index } ;
-index        = expr | [ expr ] ':' [ expr ] [ ':' expr ] ;  (* Fortran section t[i:j:k], t[:] *)
+index        = expr | [ expr ] ':' [ expr ] [ ':' [ expr ] ] ;  (* Fortran section t[i:j:k], t[:] *)
 
-primary      = literal | identifier | '(' expr ')'
+primary      = literal | '_'
+             | macro-call                                   (* the expansion, parenthesized *)
+             | path [ call-args | derivative ]
+             | identifier '<' type-arg { ',' type-arg } '>' call-args       (* explicit template call: f<Int>(x) *)
+             | identifier '<' type-arg { ',' type-arg } '>' '.' identifier [ call-args ]
+                                                            (* Option<Int>.None: a variant of a generic enum *)
+             | '(' expr ')' | '(' expr ',' expr { ',' expr } ')'           (* grouping, tuple *)
+             | new-expr | stack-tensor-new
              | 'build' '{' { expr [ ';' ] } '}'
-             | 'new' applied-type call-args | tensor-new | stack-tensor-new
-             | identifier generic-args '.' identifier [ call-args ]   (* Option<Int>.None: a variant of a generic enum *)
-             | lambda | if-expr | match-expr | array-lit | dict-lit | set-lit | latex-math
-             | 'this' | 'super' | dsl-entry ;
-lambda       = '[' [ capture-list ] ']' '(' [ params ] ')' '->' block
+             | lambda | if-expr | block | array-lit | dict-lit | set-lit | latex-math
+             | comprehension | dsl-entry ;
+path         = ( identifier | 'this' | 'super' | 'box' ) { '.' member-name } ;
+derivative   = "'" [ "'" ] '(' expr ')' ;                    (* f'(x), f''(x): numeric 1st/2nd derivative *)
+new-expr     = 'new' identifier [ '<' type-arg { ',' type-arg } '>' ]
+               ( call-args | '[' [ expr { ',' expr } ] ']' | (* nothing *) ) ;
+                                                            (* new Box<Int>(x), new Int[n], new Int[r, c] *)
+stack-tensor-new = 'Tensor' '<' type { ',' extent } '>' call-args ;
+extent       = int-lit | identifier ;                       (* new Tensor<...> takes the same extents *)
+lambda       = '[' [ captures ] ']' '(' [ lambda-params ] ')' '->' block
              | '(' [ lambda-params ] ')' '->' ( block | expr ) ;
                                                             (* short form: captures by value; assigning a
                                                                captured variable is an error *)
+captures     = '&' | '=' | identifier { ',' identifier } ;
 lambda-params= identifier [ ':' type ] { ',' identifier [ ':' type ] } ;
-tensor-new   = 'new' tensor-constructor [ call-args ] ;
-stack-tensor-new = tensor-constructor call-args ;
-tensor-constructor = 'Tensor' '<' type ',' extent { ',' extent } '>' ;
-extent       = int-lit | identifier ;
 array-lit    = '[' [ expr { ',' expr } ] ']' ;
 dict-lit     = '{' [ expr ':' expr { ',' expr ':' expr } [ ',' ] ] '}' ;
                                                             (* Dict<K, V>; see below *)
 set-lit      = '{' expr ',' [ expr { ',' expr } [ ',' ] ] '}' ;   (* Set<T>; at least one ',' *)
-if-expr      = 'if' '(' expr ')' block [ 'else' block ] ;
+if-expr      = if-stmt ;                                    (* its value is the value of the branch taken *)
 latex-math   = '$' … '$' | '$$' … '$$' ;                     (* inline LaTeX-math evaluated to a value *)
-dsl-entry    = ( 'molecule' | 'cfd' | 'ode' | 'protein' ) … ;
+dsl-entry    = 'molecule' [ identifier ] '{' { molecule-item [ ';' ] } '}'
+             | 'cfd' [ identifier ] '{' { cfd-item [ ';' ] } '}'
+             | 'protein' [ identifier ] '{' { protein-item [ ';' ] } '}'
+             | 'ode' 'euler' identifier 'from' '(' primary ',' primary ')' 'step' primary 'steps' primary ;
+molecule-item= 'atom' [ identifier ] [ 'at' '(' expr ',' expr ',' expr ')' ]
+             | 'lattice' int-lit 'x' int-lit [ 'spacing' primary ]
+             | 'bond' expr [ ',' ] expr | ( 'steps' | 'dt' | 'temperature' ) expr ;
+cfd-item     = 'grid' expr [ ( 'x' | ',' ) expr ] | ( 'steps' | 'dt' | 'viscosity' | 'velocity' ) expr ;
+protein-item = 'chain' string-lit | 'mcmc' 'steps' primary | 'temperature' primary ;
 ```
+
+The assignment forms (`=`, `<-`, compound) take any l-value on the left: a name, a
+member chain `a.b.c`, or an indexed element or section `t[i, j]`, `row[0:3]`.
 
 A `{` in expression position starts a `dict-lit` when its first top-level item is `key: value`
 (a `:` before any `;`, `=`, `->`, or the closing `}`), or when it is an empty `{}` used as a
 value (after `=`, `(`, `,`, `:`, `[`, `<-`, or `return`); otherwise it is a block. The literal's
 type is `Dict<K, V>`, with `K` and `V` the common types of its keys and values, or the declared
-type when it initializes an annotated declaration. In nested type arguments the closing `>>` is
-read as two `>`: `Dict<String, Dict<String, Int>>`.
+type when it initializes an annotated declaration.
 
 A `{` that is not a `dict-lit` starts a `set-lit` when its top-level items are separated by commas
 and no `:`, `;`, `=`, `<-` or `->` appears at the top level (so `{x}` is a block, `{x,}` a set). An
@@ -347,11 +447,14 @@ always means the chain.
 ### 5.1 `match`
 
 ```
-match-expr   = expr 'match' '{' { match-arm } '}' ;
-match-arm    = 'case' pattern { '|' pattern } [ 'if' expr ] '=>' ( expr | block ) ';' ;
+match-expr   = coalesce-expr 'match' '{' { match-arm } '}' ;   (* the lowest level of expr *)
+match-arm    = 'case' pattern { '|' pattern } [ 'if' pipeline-expr ] '=>' expr [ ';' ] ;
+                                                            (* a block is an expr: `=> { ... }` *)
 pattern      = '_' | [ '-' ] literal | regex-lit | identifier
              | [ identifier '.' ] identifier [ '(' pattern { ',' pattern } ')' ] ;   (* enum variants *)
 ```
+
+A `match` cannot be an operand: write `(x match { ... }) + 1`.
 
 On an enum value an identifier is a variant name or binds the value; a match on an
 enum must handle every variant (also inside nested patterns) unless it has a
@@ -390,7 +493,13 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
   (`a.b.c = …`, `a.b.c += …`, and reads of the same nest left-to-right). The one
   exception is a `this`/`super` **assignment target**, which still lowers via
   dotted-identifier handling (reads through `this`/`super` use the chain).
-- `&&` / `||` are the keywords `and` / `or`.
+- `&&` / `||` are the keywords `and` / `or`. `and` binds looser than the bitwise
+  `|`, `^`, `&`, and `xor` sits at the level of `^`.
+- `**` shares the level of `*` and groups to the left (`2 ** 3 ** 2` is 64), and a
+  prefix `-` binds tighter (`-2 ** 2` is 4). Parenthesize when the order matters.
+- A declaration carries at most one attribute; `[@A] [@B] def ...` is a parse error.
+- `val a, b = f()` is not accepted; write `a, b = f()`.
+- `inline` and `unatomic` are reserved; `unatomic { ... }` parses as a plain block.
 - A `struct` gets a `copy(field = value, ...)` method when the program calls a method named `copy` and
   the struct declares none: every field is a parameter whose default is the receiver's value. The
   receiver must be a named value (`p.copy(x = 1)`, not `make().copy(x = 1)`).
@@ -400,4 +509,3 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
   default/named arguments, enums, `match` patterns beyond literals, `?`, interfaces,
   `break`/`continue`, or `-g`. It also lacks the sugar of 2026-11: comparison chains, `is`, let-else,
   `??`, short lambdas, `**= <<= >>= &= |= ^=`, `${expr}` with format specs, and struct `copy`.
-```

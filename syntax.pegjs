@@ -10,7 +10,10 @@ Program
   = TopStatement*
 
 TopStatement
-  = EnumDeclaration
+  = MacroDefinition
+  / MacroAttribute TopStatement
+  / MacroCall StatementEnd?
+  / EnumDeclaration
   / InterfaceDeclaration
   / Attribute? TemplateDeclaration
   / Attribute? Modifier* ImportDeclaration
@@ -33,7 +36,27 @@ AttributeExpression
   / IntegerLiteral
 
 ImportDeclaration
-  = "import" __ QualifiedName (_ "=" _ Identifier)? StatementEnd?
+  = "import" __ "macro" __ (StringLiteral / QualifiedName) StatementEnd?   // procedural macro module
+  / "import" __ QualifiedName (_ "=" _ Identifier)? StatementEnd?
+
+MacroDefinition
+  = "macro" __ Identifier _ "{" _ (MacroRule _ ";"? _)* "}"   // `macro` is contextual; top level only
+
+MacroRule
+  = DelimitedTokens _ "=>" _ DelimitedTokens   // pattern => body; `$x:kind`, `$( ... ) sep? (*|+|?)`, `$$`
+
+MacroCall
+  = Identifier "!" DelimitedTokens   // declarative, procedural or built-in macro; expanded while parsing
+
+MacroAttribute
+  = "[@" _ "Derive" _ "(" _ Identifier (_ "," _ Identifier)* _ ")" _ "]" _
+  / "[@" _ Identifier _ ("(" TokenTree* ")")? _ "]" _   // an attribute macro from `import macro`
+
+DelimitedTokens
+  = "(" TokenTree* ")" / "[" TokenTree* "]" / "{" TokenTree* "}"
+
+TokenTree
+  = _ (DelimitedTokens / [^()\[\]{}]) _
 
 TemplateDeclaration
   = "template" _ "<" _ TemplateParameter (_ "," _ TemplateParameter)* _ ">" _
@@ -109,7 +132,8 @@ VariantPattern
   / Identifier _ "." _ Identifier
 
 Statement
-  = "constexpr" __ Statement
+  = MacroCall StatementEnd?
+  / "constexpr" __ Statement
   / "unsafe" _ ("{" _ Statement* _ "}" / FunctionDeclaration)
   / "unatomic" _ "{" _ Statement* _ "}"
   / VariableDeclaration StatementEnd?
@@ -230,7 +254,8 @@ IndexSuffix
   = "[" _ Expression (_ "," _ Expression)* _ "]"
 
 PrimaryExpression
-  = IfStatement
+  = MacroCall
+  / IfStatement
   / MapStatement
   / PMapStatement
   / ReduceStatement

@@ -1,0 +1,89 @@
+external def tess_ts_field_count(h: Long): Int;
+external def tess_ts_field(h: Long, i: Int, kind: Int): String;
+external def tess_ts_new(): Long;
+external def tess_ts_len(h: Long): Int;
+external def tess_ts_kind(h: Long, i: Int): Int;
+external def tess_ts_text(h: Long, i: Int): String;
+external def tess_ts_line(h: Long, i: Int): Int;
+external def tess_ts_push(h: Long, kind: Int, text: String): Void;
+external def tess_ts_push_call_site(h: Long, text: String): Void;
+external def tess_ts_push_from(h: Long, src: Long, i: Int): Void;
+external def tess_ts_append(h: Long, other: Long): Void;
+external def tess_ts_slice(h: Long, start: Int, end: Int): Long;
+external def tess_ts_parse(source: String): Long;
+external def tess_ts_split_count(h: Long, sep: String): Int;
+external def tess_ts_split_part(h: Long, sep: String, index: Int): Long;
+external def tess_ts_to_string(h: Long): String;
+external def tess_ts_error(message: String, h: Long, i: Int): Void;
+
+val TOK_KEYWORD: Int = 0;
+val TOK_IDENT: Int = 1;
+val TOK_INT: Int = 2;
+val TOK_FLOAT: Int = 3;
+val TOK_STRING: Int = 8;
+val TOK_CHAR: Int = 10;
+val TOK_BOOL: Int = 11;
+val TOK_OP: Int = 12;
+
+struct TokenStream(h: Long) {
+    def fieldCount(): Int = tess_ts_field_count(h)
+    def fieldName(i: Int): String = tess_ts_field(h, i, 0)
+    def fieldType(i: Int): String = tess_ts_field(h, i, 1)
+    def len(): Int = tess_ts_len(h)
+    def isEmpty(): Boolean = tess_ts_len(h) == 0
+    def kind(i: Int): Int = tess_ts_kind(h, i)
+    def text(i: Int): String = tess_ts_text(h, i)
+    def line(i: Int): Int = tess_ts_line(h, i)
+    def isIdent(i: Int): Boolean = tess_ts_kind(h, i) == 1
+    def isOp(i: Int, op: String): Boolean = tess_ts_kind(h, i) == 12 and tess_ts_text(h, i) == op
+    def isInt(i: Int): Boolean = tess_ts_kind(h, i) == 2
+    def isString(i: Int): Boolean = tess_ts_kind(h, i) == 8
+
+    def ident(name: String): TokenStream {
+        tess_ts_push(h, 1, name);
+        return new TokenStream(h);
+    }
+    def callSiteIdent(name: String): TokenStream {
+        tess_ts_push_call_site(h, name);
+        return new TokenStream(h);
+    }
+    def op(text: String): TokenStream {
+        tess_ts_push(h, 12, text);
+        return new TokenStream(h);
+    }
+    def keyword(text: String): TokenStream {
+        tess_ts_push(h, 0, text);
+        return new TokenStream(h);
+    }
+    def int(value: Int): TokenStream {
+        tess_ts_push(h, 2, "" + value);
+        return new TokenStream(h);
+    }
+    def str(value: String): TokenStream {
+        tess_ts_push(h, 8, value);
+        return new TokenStream(h);
+    }
+    def token(src: TokenStream, i: Int): TokenStream {
+        tess_ts_push_from(h, src.h, i);
+        return new TokenStream(h);
+    }
+    def append(other: TokenStream): TokenStream {
+        tess_ts_append(h, other.h);
+        return new TokenStream(h);
+    }
+    def code(source: String): TokenStream {
+        tess_ts_append(h, tess_ts_parse(source));
+        return new TokenStream(h);
+    }
+    def slice(start: Int, end: Int): TokenStream = new TokenStream(tess_ts_slice(h, start, end))
+    def parts(sep: String): Int = tess_ts_split_count(h, sep)
+    def part(sep: String, index: Int): TokenStream = new TokenStream(tess_ts_split_part(h, sep, index))
+    def toString(): String = tess_ts_to_string(h)
+    def error(message: String, at: Int): TokenStream {
+        tess_ts_error(message, h, at);
+        return new TokenStream(tess_ts_new());
+    }
+}
+
+def tokens(): TokenStream = new TokenStream(tess_ts_new())
+def parseTokens(source: String): TokenStream = new TokenStream(tess_ts_parse(source))

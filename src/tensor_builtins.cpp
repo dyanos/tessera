@@ -65,6 +65,7 @@ std::unique_ptr<Type> tensorBuiltinType(FunctionCallNode& node) {
     if (n == 0 || !node.arguments[0]) return nullptr;
     auto first = node.arguments[0]->getType();
     if (!isTensor(first.get())) return nullptr;
+    if (name == "addAxis" && n == 3 && !CodeGenerator::getInstance().symbolTable.lookup(name)) return first;
     const int op = reductionOp(name);
     if (op >= 0 && n == 1 && name != "sum" && name != "mean") return std::make_unique<BasicType>("Real");
     if (op >= 0 && n == 2) {
@@ -102,6 +103,14 @@ llvm::Value* codegenTensorBuiltin(FunctionCallNode& node, bool* handled) {
     const std::string& name = node.functionName;
     llvm::Value* tensor = node.arguments[0]->codegen();
     if (!tensor) return nullptr;
+    if (name == "addAxis") {
+        long long axis = 0;
+        if (!constantAxis(node.arguments[2].get(), &axis) || axis < 0 || axis > 1) return nullptr;
+        auto* bias = node.arguments[1]->codegen();
+        if (!bias) return nullptr;
+        auto* result = TensorRuntime::elementwiseTensorTensor(cg, tensor, bias, "+", static_cast<int>(axis));
+        return cg.borrowTensors({tensor, bias}, result);
+    }
     auto toDouble = [&](llvm::Value* v) { return coerceValueToLLVMType(v, f64); };
     auto borrowed = [&](llvm::Value* result) { return cg.borrowTensors({ tensor }, result); };
 

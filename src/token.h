@@ -29,4 +29,5 @@ struct Token {
     std::string value;
     int line;
     int column;
+    int expansion = 0;
 };

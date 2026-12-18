@@ -14,6 +14,7 @@ public:
     ParameterNode(const ParameterNode& other) {
         nodeType = ASTNodeType::PARAMETER;
         name = other.name;
+        externalName = other.externalName;
         type = other.type ? other.type->clone() : nullptr;
         defaultValue = other.defaultValue ? other.defaultValue->clone() : nullptr;
         line = other.line;
@@ -22,6 +23,7 @@ public:
         if (this != &other) {
             nodeType = ASTNodeType::PARAMETER;
             name = other.name;
+            externalName = other.externalName;
             type = other.type ? other.type->clone() : nullptr;
             defaultValue = other.defaultValue ? other.defaultValue->clone() : nullptr;
             line = other.line;
@@ -31,6 +33,8 @@ public:
     ~ParameterNode() = default;
 
     std::string name;
+    std::string externalName;
+    const std::string& label() const { return externalName.empty() ? name : externalName; }
     std::unique_ptr<Type> type;
     // `name: T = expr`: used for a call that omits this argument. The expression is copied to and
     // evaluated at each such call site (see default_arguments.cpp).

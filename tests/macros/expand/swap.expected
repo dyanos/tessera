@@ -1,0 +1,8 @@
+def main(): Int {
+    var x = 1;
+    var t = 2;
+    val t'1 = x;
+    x = t;
+    t = t'1;
+    return x;
+}

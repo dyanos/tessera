@@ -1,0 +1,7 @@
+def escape(): &Tensor<Double, 2> {
+    val m = new Tensor<Double, 2>(0.0);
+    val v = &m[:];
+    return v;
+}
+
+def main(): Int = 0

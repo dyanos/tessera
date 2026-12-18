@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "macro_expander.h"
 
 #include <iostream>
 #include <sstream>
@@ -32,7 +33,8 @@ const Token& Parser::previous() const {
 bool Parser::check(TokenType type, const std::string& value) const {
 	if (isAtEnd()) return false;
 	if (tokens[position].type != type) return false;
-	if (!value.empty() && tokens[position].value != value) return false;
+	if (!value.empty() && tokens[position].value != value &&
+		!(type == TokenType::IDENTIFIER && macros::baseName(tokens[position].value) == value)) return false;
 	return true;
 }
 
@@ -51,7 +53,7 @@ bool Parser::match(TokenType type, const std::string& value) {
 bool Parser::checkWord(const std::string& value) const {
 	if (isAtEnd()) return false;
 	const Token& t = tokens[position];
-	return (t.type == TokenType::IDENTIFIER || t.type == TokenType::KEYWORD) && t.value == value;
+	return (t.type == TokenType::IDENTIFIER || t.type == TokenType::KEYWORD) && macros::baseName(t.value) == value;
 }
 
 bool Parser::matchWord(const std::string& value) {
@@ -142,8 +144,11 @@ void Parser::error(const std::string& message) {
 	oss << "Parser Error: " << message;
 	if (!isAtEnd()) {
 		oss << " at line " << peek().line << ", column " << peek().column;
+		oss << macros::expansionNote(peek().expansion);
 	}
-	std::cerr << oss.str() << std::endl;
+	if (!quietErrors) {
+		std::cerr << oss.str() << std::endl;
+	}
 	throw std::runtime_error(oss.str());
 }
 

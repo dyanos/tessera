@@ -168,18 +168,23 @@ private:
         std::vector<Borrow> borrows;
         bool mutableBinding = false;
         bool addressExposed = false;
+        size_t viewRank = 0;
+        bool localTensor = false;
         const Symbol* shapeBinding = nullptr;
         std::shared_ptr<const Type> tensorShape;
         std::shared_ptr<const Type> integerValue;
         const ASTNode* tensorLifetime = nullptr;
     };
 
+    const ASTNode* viewInitializer = nullptr;
+    ArrayAccessNode* indexedUse = nullptr;
+    const ASTNode* writeTarget = nullptr;
     int errorCount = 0;
     std::set<std::string> reportedCallErrors;  // callReport(): each message (with its location) once
     int unsafeContextDepth = 0;
+    int loopDepth = 0;
     bool visitingMemberName = false;
     int undefinedNameErrors = 0;
-    int loopDepth = 0;
     int specificationDepth = 0;
     std::set<std::string> specificationFunctions;
     std::set<std::string> ghostVariables;

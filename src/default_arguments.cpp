@@ -130,7 +130,7 @@ bool bindArguments(std::vector<std::unique_ptr<ASTNode>>& args, const Signature&
             sawNamed = true;
             const std::string name = receiverName(named->left.get());
             size_t k = 0;
-            while (k < n && sig.parameters[k]->name != name) ++k;
+            while (k < n && sig.parameters[k]->label() != name) ++k;
             if (k == n) { if (why) *why = "has no parameter named '" + name + "'"; return false; }
             if (slots[k]) { if (why) *why = "got two values for parameter '" + name + "'"; return false; }
             slots[k] = named->right.get();
@@ -557,7 +557,7 @@ bool expandCallArguments(std::vector<std::unique_ptr<ASTNode>>& args, CallTarget
         size_t positional = 0;
         for (auto& a : args) {
             auto* n = dynamic_cast<AssignmentExpressionNode*>(a.get());
-            if (n && n->isNamedArgument) { if (receiverName(n->left.get()) == param->name) supplied = true; }
+            if (n && n->isNamedArgument) { if (receiverName(n->left.get()) == param->label()) supplied = true; }
             else if (positional++ == k) supplied = true;
         }
         if (supplied) continue;

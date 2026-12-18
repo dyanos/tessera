@@ -879,9 +879,6 @@ std::string csecExpandImports(
     if (source.rfind("#!", 0) == 0) {
         source.erase(0, source.find('\n') == std::string::npos ? source.size() : source.find('\n'));
     }
-    if (source.find("import") == std::string::npos) {
-        return source;
-    }
 
     // `import a.b = name;` makes `name.f` refer to the module's top-level function f in this file.
     {
@@ -894,10 +891,11 @@ std::string csecExpandImports(
                 return std::filesystem::is_regular_file(path, existsEc) ? path.string() : std::string();
             },
             [](const std::string& path) { return csecReadFileString(std::filesystem::path(path)); },
-            errors);
+            errors, canonical);
         for (const auto& error : errors) {
             std::fprintf(stderr, "Error: %s: %s\n", canonical.string().c_str(), error.c_str());
         }
+        if (!errors.empty()) return "import alias error !\n";
     }
 
     includeStack.push_back(canonical);

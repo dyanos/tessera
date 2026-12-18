@@ -1,0 +1,11 @@
+import "../data/module_a.t" = a;
+import "../data/module_b.t" = b;
+import "../data/alias_helper.csec" = helper;
+
+def main(): Int {
+    if (a.answer() != 21) { return 1; }
+    if (b.answer() != 42) { return 2; }
+    if (helper.twice(a.answer()) != b.answer()) { return 3; }
+    if (twice(21) != 42) { return 4; }
+    return 0;
+}

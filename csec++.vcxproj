@@ -167,6 +167,10 @@
     <ClCompile Include="src/LoopControlNode.cpp" />
     <ClCompile Include="src/verifier.cpp" />
     <ClCompile Include="src/sugar.cpp" />
+    <ClCompile Include="src/macro_expander.cpp" />
+    <ClCompile Include="src/macro_parser.cpp" />
+    <ClCompile Include="src/macro_hygiene.cpp" />
+    <ClCompile Include="src/macro_proc.cpp" />
     <ClCompile Include="src/AssignmentExpressionNode.cpp" />
     <ClCompile Include="src/AssignmentNode.cpp" />
     <ClCompile Include="src/ast.cpp" />

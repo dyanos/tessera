@@ -132,6 +132,17 @@ std::unique_ptr<Type> Parser::parseAllocationTypeArgument(bool tensorAxis) {
 std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 	std::unique_ptr<ASTNode> expr;
 
+	if (atMacroCall()) {
+		if (fragmentMode) {
+			skipMacroCall();
+			return std::make_unique<IdentifierNode>("__macro_call");
+		}
+		while (atMacroCall()) {
+			expandMacroCall(true);
+		}
+		return parsePrimaryExpression();
+	}
+
 	if (match(TokenType::KEYWORD, "if")) {
 		return parseIfStatement();
 	}

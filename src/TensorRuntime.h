@@ -431,10 +431,19 @@ inline void checkSameShape(CodeGenerator& cg, llvm::Value* left, llvm::Value* ri
     });
 }
 
-inline llvm::Value* elementwiseTensorTensor(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, const std::string& op) {
+inline llvm::Value* elementwiseTensorTensor(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, const std::string& op, int biasAxis = -1) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
-    checkSameShape(cg, left, right);
+    llvm::Value* width = nullptr;
+    if (biasAxis < 0) checkSameShape(cg, left, right);
+    else {
+        tensorFailIf(cg, cg.builder.CreateOr(cg.builder.CreateICmpNE(loadRank(cg, left), i64(cg, 2)),
+            cg.builder.CreateICmpNE(loadRank(cg, right), i64(cg, 1))), "addAxis requires matrix and vector");
+        auto* dims = loadDims(cg, left);
+        width = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, dims, i64(cg, 1)));
+        auto* expected = biasAxis ? width : cg.builder.CreateLoad(i64Ty, dims);
+        tensorFailIf(cg, cg.builder.CreateICmpNE(expected, loadCount(cg, right)), "addAxis bias length mismatch");
+    }
     llvm::Value* rank = loadRank(cg, left);
     llvm::Value* count = loadCount(cg, left);
     llvm::Value* result = allocateTensor(cg, rank, count);
@@ -452,7 +461,10 @@ inline llvm::Value* elementwiseTensorTensor(CodeGenerator& cg, llvm::Value* left
 
     emitCountedLoop(cg, count, "tensor.elem.data", [&](llvm::Value* index) {
         llvm::Value* leftValue = cg.builder.CreateLoad(f64Ty, cg.builder.CreateGEP(f64Ty, leftData, index, "tensor.elem.left"), "tensor.elem.l");
-        llvm::Value* rightValue = cg.builder.CreateLoad(f64Ty, cg.builder.CreateGEP(f64Ty, rightData, index, "tensor.elem.right"), "tensor.elem.r");
+        llvm::Value* rhsIndex = index;
+        if (biasAxis == 0) rhsIndex = cg.builder.CreateUDiv(index, width);
+        if (biasAxis == 1) rhsIndex = cg.builder.CreateURem(index, width);
+        llvm::Value* rightValue = cg.builder.CreateLoad(f64Ty, cg.builder.CreateGEP(f64Ty, rightData, rhsIndex, "tensor.elem.right"), "tensor.elem.r");
         cg.builder.CreateStore(
             applyElementwiseOp(cg, op, leftValue, rightValue),
             cg.builder.CreateGEP(f64Ty, dstData, index, "tensor.elem.dst"));
@@ -533,13 +545,30 @@ inline llvm::Value* elementPointer(CodeGenerator& cg, llvm::Value* tensor,
     return cg.builder.CreateGEP(f64Ty, data, index, "tensor.set.addr");
 }
 
+inline llvm::Value* readView(CodeGenerator& cg, llvm::Value* view, const std::vector<llvm::Value*>& indices) {
+    auto* ptr = llvm::PointerType::getUnqual(cg.context);
+    auto* word = llvm::Type::getInt64Ty(cg.context);
+    auto* real = llvm::Type::getDoubleTy(cg.context);
+    auto* layout = llvm::StructType::get(cg.context, {ptr, word, llvm::ArrayType::get(word, 2 * indices.size())});
+    auto* axes = cg.builder.CreateStructGEP(layout, view, 2);
+    auto* data = cg.builder.CreateLoad(ptr, cg.builder.CreateStructGEP(layout, view, 0));
+    llvm::Value* index = cg.builder.CreateLoad(word, cg.builder.CreateStructGEP(layout, view, 1));
+    for (size_t i = 0; i < indices.size(); ++i) {
+        auto* length = cg.builder.CreateLoad(word, cg.builder.CreateGEP(word, axes, i64(cg, 2 * i)));
+        tensorFailIf(cg, cg.builder.CreateICmpUGE(indices[i], length), "Tensor view index out of bounds");
+        auto* stride = cg.builder.CreateLoad(word, cg.builder.CreateGEP(word, axes, i64(cg, 2 * i + 1)));
+        index = cg.builder.CreateAdd(index, cg.builder.CreateMul(indices[i], stride));
+    }
+    return cg.builder.CreateLoad(real, cg.builder.CreateGEP(real, data, index));
+}
+
 inline llvm::Value* sliceTensor(
     CodeGenerator& cg,
     llvm::Value* source,
     const std::vector<bool>& isSlice,
     const std::vector<llvm::Value*>& starts,
     const std::vector<llvm::Value*>& ends,
-    const std::vector<llvm::Value*>& steps) {
+    const std::vector<llvm::Value*>& steps, bool createsView = false) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     llvm::Value* srcRank = loadRank(cg, source);
@@ -588,6 +617,29 @@ inline llvm::Value* sliceTensor(
         count = cg.builder.CreateMul(count, length, "tensor.slice.next.count");
     }
 
+    if (createsView) {
+        auto* ptr = llvm::PointerType::getUnqual(cg.context);
+        auto* layout = llvm::StructType::get(cg.context, {ptr, i64Ty, llvm::ArrayType::get(i64Ty, 2 * sliceRankConst)});
+        auto* view = cg.createEntryAlloca(layout, "tensor.view");
+        auto* axes = cg.builder.CreateStructGEP(layout, view, 2);
+        cg.builder.CreateStore(srcData, cg.builder.CreateStructGEP(layout, view, 0));
+        llvm::Value* offset = i64(cg, 0);
+        llvm::Value* stride = i64(cg, 1);
+        size_t out = lengths.size();
+        for (size_t i = axisCount; i-- > 0;) {
+            offset = cg.builder.CreateAdd(offset, cg.builder.CreateMul(axisStarts[i], stride));
+            if (isSlice[i]) {
+                --out;
+                cg.builder.CreateStore(lengths[out], cg.builder.CreateGEP(i64Ty, axes, i64(cg, 2 * out)));
+                cg.builder.CreateStore(cg.builder.CreateMul(stride, axisSteps[i]),
+                    cg.builder.CreateGEP(i64Ty, axes, i64(cg, 2 * out + 1)));
+            }
+            auto* dim = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, srcDims, i64(cg, i)));
+            stride = cg.builder.CreateMul(stride, dim);
+        }
+        cg.builder.CreateStore(offset, cg.builder.CreateStructGEP(layout, view, 1));
+        return view;
+    }
     llvm::Value* result = allocateTensor(cg, i64(cg, sliceRankConst), count);
     llvm::Value* dstDims = loadDims(cg, result);
     llvm::Value* dstData = loadData(cg, result);

@@ -14,6 +14,7 @@
 
 #include <cctype>
 #include <map>
+#include <filesystem>
 #include <set>
 #include <string>
 #include <vector>
@@ -143,15 +144,71 @@ inline std::set<std::string> topLevelFunctions(const std::string& src) {
     return names;
 }
 
+struct Visibility {
+    std::map<std::string, bool> functions;
+    std::set<size_t> modifiers;
+};
+
+inline Visibility visibility(const std::string& src, std::vector<std::string>& errors) {
+    Visibility result;
+    if (src.find("public") == std::string::npos && src.find("private") == std::string::npos) return result;
+    std::set<std::string> plain;
+    scanCode(src, [&](size_t i, int depth) -> size_t {
+        if (depth || !isIdentStart(src[i])) return 0;
+        auto endWord = [&](size_t pos) {
+            while (pos < src.size() && isIdentPart(src[pos])) ++pos;
+            return pos;
+        };
+        size_t end = endWord(i);
+        auto word = src.substr(i, end - i);
+        bool marked = word == "public" || word == "private";
+        if (!marked && word != "def") return end - i;
+        auto pos = src.find_first_not_of(" \t", end);
+        if (marked) {
+            if (pos == std::string::npos || src.compare(pos, 3, "def") || pos + 3 >= src.size()
+                || (src[pos + 3] != ' ' && src[pos + 3] != '\t')) return end - i;
+            result.modifiers.insert(i);
+            pos = src.find_first_not_of(" \t", pos + 3);
+        }
+        if (pos == std::string::npos || !isIdentStart(src[pos])) return end - i;
+        auto name = src.substr(pos, endWord(pos) - pos);
+        if (marked) {
+            auto entry = result.functions.emplace(name, word == "public");
+            if ((!entry.second && entry.first->second != (word == "public")) || plain.count(name))
+                errors.push_back("inconsistent visibility for function '" + name + "'");
+        } else {
+            plain.insert(name);
+            if (result.functions.count(name)) errors.push_back("inconsistent visibility for function '" + name + "'");
+        }
+        return endWord(pos) - i;
+    });
+    return result;
+}
+
+inline std::string modulePrefix(const std::filesystem::path& path) {
+    std::error_code ec;
+    auto canonical = std::filesystem::weakly_canonical(path, ec);
+    std::string prefix = "__tess_module_";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : (ec ? path : canonical).generic_u8string()) {
+        prefix += hex[c >> 4];
+        prefix += hex[c & 15];
+    }
+    return prefix + "_";
+}
+
 struct Alias {
+    Visibility api;
+    std::string prefix;
     std::string module;            // the import target, for messages
     std::set<std::string> members;  // its top-level functions
 };
 
 // Rewrite `alias.member` to `member` in `src` (import lines excluded). `alias.other`, where `other`
 // is not a function of the module, is left unchanged (it may be a member access on a variable).
-inline std::string rewriteAliases(const std::string& src, const std::map<std::string, Alias>& aliases) {
-    if (aliases.empty()) return src;
+inline std::string rewriteAliases(const std::string& src, const std::map<std::string, Alias>& aliases,
+        const Visibility& local, const std::string& prefix, std::vector<std::string>& errors) {
+    if (aliases.empty() && local.functions.empty() && src.find("__tess_module_") == std::string::npos) return src;
     // Byte ranges of import lines, which are copied verbatim.
     std::vector<std::pair<size_t, size_t>> importLines;
     for (size_t start = 0; start <= src.size();) {
@@ -167,33 +224,47 @@ inline std::string rewriteAliases(const std::string& src, const std::map<std::st
         }
         return false;
     };
-    std::vector<std::pair<size_t, size_t>> cuts;  // [start, end) to delete ("alias.")
+    struct Edit { size_t start, end; std::string replacement; };
+    std::vector<Edit> edits;
     scanCode(src, [&](size_t i, int) -> size_t {
         const unsigned char c = static_cast<unsigned char>(src[i]);
         if (!isIdentStart(c) || (i > 0 && (isIdentPart(static_cast<unsigned char>(src[i - 1])) || src[i - 1] == '.'))) return 0;
         size_t j = i;
         while (j < src.size() && isIdentPart(static_cast<unsigned char>(src[j]))) ++j;
-        if (j < src.size() && src[j] == '.' && j + 1 < src.size() && isIdentStart(static_cast<unsigned char>(src[j + 1])) && !inImportLine(i)) {
+        const auto name = src.substr(i, j - i);
+        if (name.rfind("__tess_module_", 0) == 0) errors.push_back("reserved module symbol '" + name + "'");
+        if (inImportLine(i)) return j - i;
+        if (local.modifiers.count(i)) {
+            edits.push_back({i, j, ""});
+            return j - i;
+        }
+        if (j < src.size() && src[j] == '.' && j + 1 < src.size() && isIdentStart(static_cast<unsigned char>(src[j + 1]))) {
             const auto alias = aliases.find(src.substr(i, j - i));
             if (alias != aliases.end()) {
                 size_t k = j + 1;
                 while (k < src.size() && isIdentPart(static_cast<unsigned char>(src[k]))) ++k;
                 const std::string member = src.substr(j + 1, k - j - 1);
                 if (alias->second.members.count(member)) {
-                    cuts.emplace_back(i, j + 1);
+                    const auto& api = alias->second.api.functions;
+                    const auto found = api.find(member);
+                    if (found != api.end() && !found->second)
+                        errors.push_back("private function '" + member + "' in module '" + alias->second.module + "'");
+                    edits.push_back({i, j + 1, found == api.end() ? "" : alias->second.prefix});
                     return k - i;
                 }
             }
         }
+        if (local.functions.count(name)) edits.push_back({i, i, prefix});
         return j - i;
     });
-    if (cuts.empty()) return src;
+    if (edits.empty()) return src;
     std::string out;
     out.reserve(src.size());
     size_t from = 0;
-    for (const auto& cut : cuts) {
-        out.append(src, from, cut.first - from);
-        from = cut.second;
+    for (const auto& cut : edits) {
+        out.append(src, from, cut.start - from);
+        out += cut.replacement;
+        from = cut.end;
     }
     out.append(src, from, std::string::npos);
     return out;
@@ -209,8 +280,8 @@ inline std::string importTarget(const std::string& line) {
 // Collect the aliases that `source` declares and apply them to it. `resolve(target)` returns the
 // module's path ("" if not found) and `read(path)` its text. Problems are appended to `errors`.
 template <typename Resolve, typename Read>
-std::string applyImportAliases(const std::string& source, Resolve resolve, Read read, std::vector<std::string>& errors) {
-    if (source.find('=') == std::string::npos || source.find("import") == std::string::npos) return source;
+std::string applyImportAliases(const std::string& source, Resolve resolve, Read read, std::vector<std::string>& errors, const std::filesystem::path& file) {
+    auto local = visibility(source, errors);
     std::map<std::string, Alias> aliases;
     for (size_t start = 0; start <= source.size();) {
         size_t end = source.find('\n', start);
@@ -227,14 +298,15 @@ std::string applyImportAliases(const std::string& source, Resolve resolve, Read 
                 } else if (aliases.count(spec.alias)) {
                     errors.push_back("import alias '" + spec.alias + "' is already used for '" + aliases[spec.alias].module + "'");
                 } else {
-                    aliases[spec.alias] = Alias{spec.target, topLevelFunctions(read(path))};
+                    const auto text = read(path);
+                    aliases[spec.alias] = Alias{visibility(text, errors), modulePrefix(path), spec.target, topLevelFunctions(text)};
                 }
             }
         }
         if (end == source.size()) break;
         start = end + 1;
     }
-    return rewriteAliases(source, aliases);
+    return rewriteAliases(source, aliases, local, local.functions.empty() ? "" : modulePrefix(file), errors);
 }
 
 } // namespace csec_imports

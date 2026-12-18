@@ -32,6 +32,10 @@ ignored, as before.
 A first line that starts with `#!` is ignored, so a source file can carry a shebang line
 (`#!/usr/bin/env -S tess --run`).
 
+**File-scoped functions.** A top-level `public def f` exposes `alias.f` to importing files.
+A `private def f` is local to its file. Both use unqualified calls within that file.
+The following legacy alias rules apply to unmarked functions. See [module API](docs/module-api.md).
+
 **Aliases.** `import a.b.c = name;` (also `import "path.t" = name;`) imports the module as
 usual and also gives it a local name:
 
@@ -956,6 +960,13 @@ must implement the bounds.
 
 ### 17.1 Tensor builtins
 
+The [tensor syntax guide](docs/syntax.md) specifies read-only local slice
+borrows (`val v = &m[:, 1]`) and explicit matrix/vector addition
+(`addAxis(m, bias, 1)`). Reading `m[:, 1]` by value still makes a copy.
+[Named dimensions](docs/named-runtime.md) impose equality constraints at
+direct calls. The caller checks unresolved equalities before entering the
+callee. Conflicting constants are compile errors.
+
 For a tensor `t`: `sum`/`mean`/`max`/`min`/`prod(t, axis)` reduce along a constant axis (negative
 counts from the last) to a tensor without that axis (a rank-1 tensor gives one element);
 `max(t)`, `min(t)`, `prod(t)` reduce all elements to a `Real`; `argmax(t)`/`argmin(t)` give the
@@ -1041,6 +1052,79 @@ When a program calls a method named `copy`, every `struct S(f1: T1, ...)` that d
 gets `def copy(f1: T1 = this.f1, ...): S = new S(f1, ...)`. A default that reads `this` is evaluated
 on the receiver, so the call must name its receiver; a computed receiver is rejected. Inside any
 method, a parameter shadows a field of the same name.
+
+## 20. Macros (direct compiler)
+
+The self-hosted compiler accepts none of this section. Design notes: `docs/macros-design.md`.
+
+### 20.1 Declarative macros
+
+`macro name { (pattern) => { body }; ... }` at top level defines a macro. Definitions are collected
+before parsing, so a macro may be used anywhere in the program, including before its definition and
+in files that import the defining module. Two definitions with the same name are an error.
+
+A call `name!(...)`, `name![...]` or `name!{...}` tries the rules in order and expands the first whose
+pattern matches the whole input. Metavariables `$x:kind` match one fragment (`ident`, `expr`, `ty`,
+`pat`, `stmt`, `block`, `item`, `literal`, `tt`); `$( ... ) sep? op` repeats (`*`, `+`, `?`). In the
+body, `$x` inserts the matched tokens (an `expr` of more than one token in parentheses), `$( ... )`
+repeats once per match, `$$` is a literal `$`.
+
+Where the call stands decides how the expansion is read:
+
+- in an expression, the expansion is one expression (parenthesized);
+- as a statement or at top level, it is any number of statements or declarations, unless the call
+  is followed by an operator such as `.`, in which case it is an expression.
+
+Nested expansion is limited to 128 levels (`--macro-depth=N`). `tess --expand file.t` prints the
+program after expansion; identifiers written in a macro body show their expansion marks as `name'k`.
+
+Built-ins: `stringify!(tokens)` (a string), `concat!(literals)` (a string), `line!()`, `column!()`
+(position of the outermost call), `file!()`, `compile_error!("message")`, `ident_concat!(a, b, ...)`
+(one identifier, with the hygiene of its first part), and `quote!(...)` (§20.3).
+
+### 20.2 Hygiene
+
+An identifier written in a macro body belongs to that expansion:
+
+- a variable, parameter, loop variable, pattern variable or declaration it introduces is visible only
+  to identifiers written in the same expansion; the caller cannot see it, and it never hides a
+  caller's name;
+- an identifier it uses without binding refers to a top-level name, never to a local of the caller;
+  a caller local or parameter that would hide that name is renamed;
+- a top-level function, class, struct, enum, interface or object declared by a macro body gets a
+  name of its own per expansion; to export a declaration, take its name as `$name:ident` or build it
+  with `ident_concat!`.
+
+Identifiers that reach the expansion through the call's arguments keep the caller's meaning. Member
+names (`a.f`, `a.m()`, named arguments, fields, methods, enum variants) are not hygienic. Parameters
+of a function declared by a macro keep their names, so named arguments work.
+
+### 20.3 Procedural macros
+
+`import macro module;` (or `import macro "path.t";`) loads a module of procedural macros. The
+module imports `std.macro` and marks functions:
+
+```ts
+[@Macro] def name(input: TokenStream): TokenStream                     // name!(...)
+[@AttributeMacro] def name(args: TokenStream, item: TokenStream): TokenStream   // [@name(...)] item
+[@DeriveMacro("Name")] def f(item: TokenStream): TokenStream          // [@Derive(Name)] item
+```
+
+An attribute macro's result replaces the attribute and the item; a derive macro's result is added
+after the item. The compiler builds the module once with a child `tess --proc-macro-module` process,
+caches the IR in `.tess-cache/` next to the main file (or `$CSEC_CACHE`), and runs it in-process with
+the JIT. The cache key covers the module text, `std.macro` and the compiler binary, not other
+modules the macro module imports.
+
+`std.macro`: `TokenStream` with `len`, `kind(i)`, `text(i)`, `isIdent`, `isOp`, `slice`, `parts(sep)`,
+`part(sep, i)` (split at top-level separators), `toString`, and builders `ident`, `callSiteIdent`,
+`keyword`, `op`, `int`, `str`, `token(from, i)`, `append`, `code(source)`; `tokens()`,
+`parseTokens(source)`; `error(message, at)` fails the expansion with a compile error at that token.
+`quote!(tokens #x tokens)` builds a `TokenStream` from the written tokens with `#x` replaced by the
+`TokenStream` `x`.
+
+Identifiers a procedural macro creates are hygienic as in §20.2; identifiers copied from its input keep
+their meaning; `callSiteIdent(name)` creates an identifier as if the caller had written it.
 
 ## 5. Self-hosted compiler support
 

@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "macro_expander.h"
 #include "LatexMathEqParser.h"
 #include "utils.h"
 
@@ -16,7 +17,12 @@ Parser::Parser(std::vector<Token>& tokens)
 
 std::unique_ptr<ASTNode> Parser::parse() {
 	auto program = std::make_unique<ProgramNode>();
+	collectMacroDefinitions();
 	while (!isAtEnd()) {
+		if (tokens[position].type == TokenType::COMMENT) {
+			++position;
+			continue;
+		}
 		if (check(TokenType::OPERATOR, "[%")) {
 			parseSpecificationDeclarations(program->statements);
 			continue;
@@ -67,6 +73,7 @@ std::unique_ptr<Type> Parser::parseType() {
 
 	if (match(TokenType::IDENTIFIER) || match(TokenType::KEYWORD, "mut")) {
 		std::string typeName = previous().value;
+		const std::string plainTypeName = macros::baseName(typeName);
 
 		// Check if this identifier is a template type parameter
 		for (const auto& tp : templateTypeParams) {
@@ -76,26 +83,26 @@ std::unique_ptr<Type> Parser::parseType() {
 		}
 
 		std::unique_ptr<Type> baseType;
-		if (typeName == "Int" ||
-			typeName == "Float" ||
-			typeName == "Double" ||
-			typeName == "Real" ||
-			typeName == "Unit" ||
-			typeName == "Void" ||
-			typeName == "Char" ||
-			typeName == "Boolean" ||
-			typeName == "Bool" ||
-			typeName == "Long" ||
-			typeName == "Natural" ||
-			typeName == "Integer" ||
-			typeName == "Short" ||
-			typeName == "Byte" ||
-			typeName == "String") {
+		if (plainTypeName == "Int" ||
+			plainTypeName == "Float" ||
+			plainTypeName == "Double" ||
+			plainTypeName == "Real" ||
+			plainTypeName == "Unit" ||
+			plainTypeName == "Void" ||
+			plainTypeName == "Char" ||
+			plainTypeName == "Boolean" ||
+			plainTypeName == "Bool" ||
+			plainTypeName == "Long" ||
+			plainTypeName == "Natural" ||
+			plainTypeName == "Integer" ||
+			plainTypeName == "Short" ||
+			plainTypeName == "Byte" ||
+			plainTypeName == "String") {
 			// `Real` is the math-oriented alias for a 64-bit float (getLLVMType maps it to double,
 			// and it is the declared result type of sum/mean/norm/approxEq). Without it here, a
 			// `val x: Real` was parsed as a reference ClassType and later loaded as a pointer,
 			// dereferencing the double's bit pattern as an address and crashing.
-			baseType = std::make_unique<BasicType>(typeName);
+			baseType = std::make_unique<BasicType>(plainTypeName);
 		}
 		else {
 			baseType = std::make_unique<ClassType>(typeName);
@@ -113,7 +120,7 @@ std::unique_ptr<Type> Parser::parseType() {
 		if (match(TokenType::OPERATOR, "<")) {
 			std::vector<std::unique_ptr<Type>> typeArgs;
 			do {
-				if (typeName == "Tensor" && !typeArgs.empty() && match(TokenType::OPERATOR, ":")) {
+				if (plainTypeName == "Tensor" && !typeArgs.empty() && match(TokenType::OPERATOR, ":")) {
 					if (!check(TokenType::IDENTIFIER) || peek().value.size() < 2 || peek().value.front() != '_') {
 						error("Expected a tensor dimension name beginning with '_' after ':'");
 					}
@@ -332,6 +339,22 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
     if (match(TokenType::OPERATOR, ";")) {
         return nullptr;
     }
+	if (atMacroAttribute()) {
+		if (fragmentMode) {
+			error("macro attribute inside a macro fragment");
+		}
+		expandMacroAttribute();
+		return nullptr;
+	}
+	if (atMacroCall()) {
+		if (fragmentMode) {
+			skipMacroCall();
+		}
+		else {
+			expandMacroCall(false);
+		}
+		return nullptr;
+	}
 
 	std::unique_ptr<ASTNode> attributeNode = parseAnnotationStatement();
 
@@ -537,6 +560,16 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 		if (isAtEnd()) {
 			error("Unterminated class body");
 			return nullptr;
+		}
+		if (atMacroCall()) {
+			if (fragmentMode) {
+				skipMacroCall();
+			}
+			else {
+				expandMacroCall(false);
+			}
+			match(TokenType::OPERATOR, ";");
+			continue;
 		}
 
 		if (match(TokenType::KEYWORD, "override")) {

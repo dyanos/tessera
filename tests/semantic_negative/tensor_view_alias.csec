@@ -1,0 +1,7 @@
+def main(): Int {
+    val m = new Tensor<Double, 2, 2>(1.0);
+    val alias = &m;
+    val v = &m[:, 1];
+    alias[0, 1] = 0.0;
+    return 0;
+}

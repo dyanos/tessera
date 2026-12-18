@@ -1,0 +1,8 @@
+def add(n: Int): Int {
+    val m = new Tensor<Double, 2, 3>(1.0);
+    val b = new Tensor<Double, n>(2.0);
+    val result = addAxis(m, b, 1);
+    return 0;
+}
+
+def main(): Int = add(2)

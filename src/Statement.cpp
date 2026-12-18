@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "macro_expander.h"
 #include "all_ast.h"
 #include "sugar.h"
 
@@ -136,6 +137,20 @@ void Parser::parseContractClauseList(ASTNode& node, bool functionClauses) {
 }
 
 std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
+	if (match(TokenType::OPERATOR, ";")) {
+		return nullptr;
+	}
+	if (!fragmentMode && atMacroCall()) {
+		while (atMacroCall()) {
+			expandMacroCall(false);
+		}
+		while (match(TokenType::OPERATOR, ";")) {
+		}
+		if (isAtEnd() || check(TokenType::OPERATOR, "}")) {
+			return nullptr;
+		}
+		return parseStatementWithoutLine();
+	}
 	if (check(TokenType::OPERATOR, "[%")) return parseGhostBlock();
 	bool isConstexpr = false;
 	if (check(TokenType::KEYWORD, "constexpr")) {
@@ -577,7 +592,7 @@ std::unique_ptr<ASTNode> Parser::parseForStatement() {
 			// Token-stream iteration sugar.  It preserves the ordinary range-loop
 			// representation so existing loop lowering remains the single backend.
 			if (check(TokenType::IDENTIFIER) && peek(1).type == TokenType::OPERATOR && peek(1).value == "." &&
-				peek(2).type == TokenType::IDENTIFIER && peek(2).value == "between") {
+				peek(2).type == TokenType::IDENTIFIER && macros::baseName(peek(2).value) == "between") {
 				advance();
 				forNode->tokenStream = std::make_unique<IdentifierNode>(previous().value);
 				expect(TokenType::OPERATOR, ".");
@@ -609,7 +624,7 @@ std::unique_ptr<ASTNode> Parser::parseForStatement() {
 
 			if (match(TokenType::KEYWORD, "to") || match(TokenType::KEYWORD, "until")) {
 				forNode->isRange = true;
-				forNode->isInclusive = previous().value == "to";
+				forNode->isInclusive = macros::baseName(previous().value) == "to";
 
 				auto endExpr = parseExpression();
 

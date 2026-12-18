@@ -39,6 +39,8 @@ public:
     }
     ArrayAccessNode(const ArrayAccessNode& other) {
         nodeType = ASTNodeType::ARRAY_ACCESS;
+        viewRank = other.viewRank;
+        createsView = other.createsView;
         array = other.array ? other.array->clone() : nullptr;
         index = other.index ? other.index->clone() : nullptr;
         for (const auto& spec : other.indices) {
@@ -58,6 +60,8 @@ public:
         return *this;
     }
 
+    size_t viewRank = 0;
+    bool createsView = false;
     std::unique_ptr<ASTNode> array;
     std::unique_ptr<ASTNode> index;
     std::vector<std::unique_ptr<ArrayIndexSpec>> indices;
@@ -111,7 +115,7 @@ public:
             }
             auto* tensorType = dynamic_cast<GenericType*>(resolvedArrayType.get());
             if (tensorType && !tensorType->typeArguments.empty() &&
-                indices.size() + 1 >= tensorType->typeArguments.size()) {
+                (viewRank || indices.size() + 1 >= tensorType->typeArguments.size())) {
                 return tensorType->typeArguments[0]
                     ? tensorType->typeArguments[0]->clone()
                     : std::make_unique<BasicType>("Double");
