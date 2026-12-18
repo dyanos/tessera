@@ -139,8 +139,8 @@ param        = identifier ':' type [ '=' expr ] ;           (* a default: evalua
 
 external-fn  = attribute* 'external' 'def' identifier '(' [ params ] ')' [ ':' type ] ';' ;
 
-class        = 'class' identifier [ '(' [ params ] ')' ] [ 'extends' type ] [ implements ] class-body ;
-struct       = 'struct' identifier '(' [ params ] ')' [ implements ] [ class-body ] ;   (* value type *)
+class        = 'class' identifier [ '(' [ params ] ')' ] [ 'extends' type ] [ implements ] ( class-body | [ ';' ] ) ;
+struct       = 'struct' identifier [ '(' [ params ] ')' ] [ implements ] ( class-body | [ ';' ] ) ;   (* value type *)
 implements   = 'implements' identifier { ',' identifier } ;   (* contextual word *)
 object       = 'object' identifier class-body ;
 class-body   = '{' { member } '}' ;

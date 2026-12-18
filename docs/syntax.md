@@ -356,6 +356,13 @@ def main(): Int {
 A `class`, by contrast, is a reference type with identity (see *Memory And
 Ownership*).
 
+A struct or class without methods or extra fields may leave out its body:
+
+```ts
+struct Point(x: Int, y: Int)
+class Box(value: Int);
+```
+
 ## Multiple Return Values And Destructuring
 
 A function can return several values by declaring a tuple return type and
@@ -876,6 +883,16 @@ and collection headers:
 val xs = [1, 2, 3, 4];
 for (i <- 0 to 4)     { print(i); }   // 0,1,2,3,4
 for (i <- 0 until 4)  { print(i); }   // 0,1,2,3
+```
+
+Every array knows its length, including one received as an `Array<T>` parameter:
+
+```ts
+def mean(values: &Array<Int>): Double {
+    var sum = 0;
+    for (v <- values) { sum = sum + v; }
+    return sum / values.length;
+}
 ```
 
 Mapping, filtering, and reduction syntax:

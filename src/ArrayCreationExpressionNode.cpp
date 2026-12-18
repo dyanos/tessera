@@ -23,12 +23,8 @@ llvm::Value* ArrayCreationExpressionNode::codegen() {
     // function that created it (for example by being returned). A stack `alloca` would leave the
     // caller holding a pointer into a freed frame.
     auto heapAllocate = [&](llvm::Type* elementType) -> llvm::Value* {
-        const llvm::DataLayout& dl = cg.module->getDataLayout();
-        uint64_t elementBytes = dl.getTypeAllocSize(elementType);
         llvm::Value* count = cg.builder.CreateZExtOrTrunc(array_size, i64Ty, "array.count");
-        llvm::Value* bytes = cg.builder.CreateMul(
-            count, llvm::ConstantInt::get(i64Ty, elementBytes), "array.bytes");
-        return cg.builder.CreateCall(cg.mallocFunction, bytes, typeName);
+        return cg.allocateArray(elementType, count, CodeGenerator::ArrayStorage::Heap, typeName);
     };
 
     // primitive type인지, class type인지 확인, template type인지 확인

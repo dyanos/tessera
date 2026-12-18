@@ -11,6 +11,7 @@
 #include "ArrayLiteralNode.h"
 #include "dict_support.h"
 #include "symbol.h"
+#include "type_utils.h"
 
 #include <iostream>
 
@@ -139,7 +140,7 @@ llvm::Value* ForStatementNode::codegenDictLoop() {
 // result whose element count was recorded at runtime.
 llvm::Value* ForStatementNode::codegenArrayLoop() {
     auto& cg = CodeGenerator::getInstance();
-    auto iterType = iterableExpr->getType();
+    auto iterType = stripBorrow(iterableExpr->getType());
     llvm::Value* arrayPtr = iterableExpr->codegen();
     if (!arrayPtr || !iterType) return nullptr;
     llvm::Value* srcPtr = arrayPtr;
@@ -180,6 +181,9 @@ llvm::Value* ForStatementNode::codegenArrayLoop() {
     llvm::Value* runtimeLen = nullptr;
     auto lenIt = cg.arrayRuntimeLength.find(srcPtr);
     if (lenIt != cg.arrayRuntimeLength.end()) runtimeLen = lenIt->second;
+    if (!sizeKnown && !runtimeLen && elementSourceType && arrayPtr->getType()->isPointerTy()) {
+        runtimeLen = cg.arrayLength(arrayPtr);
+    }
 
     if (!elementType || !elementSourceType || !arrayPtr->getType()->isPointerTy() || (!sizeKnown && !runtimeLen)) {
         cg.reportError("for (" + variable + " <- ...) needs an array whose length is known here (a literal, "

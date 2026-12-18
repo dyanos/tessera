@@ -282,7 +282,7 @@ std::unique_ptr<ASTNode> Parser::parseCoalesceExpression() {
     auto left = parsePipelineExpression();
     if (!match(TokenType::OPERATOR, "??")) return left;
     const int line = previous().line;
-    auto right = parseCoalesceExpression();
+    auto right = requireOperand(parseCoalesceExpression(), "??");
     auto node = std::make_unique<MatchExpressionNode>();
     node->line = line;
     node->coalesce = true;

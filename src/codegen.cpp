@@ -453,7 +453,91 @@ void CodeGenerator::emitCurrentScopeCleanups() {
     cleanups.clear();
 }
 
+llvm::Value* CodeGenerator::allocateArray(llvm::Type* elementType, llvm::Value* count, ArrayStorage storage,
+                                          const std::string& name) {
+    auto* i64Ty = llvm::Type::getInt64Ty(context);
+    auto* i8Ty = llvm::Type::getInt8Ty(context);
+    const uint64_t elementBytes = module->getDataLayout().getTypeAllocSize(elementType);
+    llvm::Value* elements64 = builder.CreateZExtOrTrunc(count, i64Ty, name + ".count");
+    llvm::Value* bytes = builder.CreateAdd(builder.CreateMul(elements64, llvm::ConstantInt::get(i64Ty, elementBytes)),
+                                           llvm::ConstantInt::get(i64Ty, arrayHeaderBytes), name + ".bytes");
+    llvm::Value* base = nullptr;
+    if (storage == ArrayStorage::Heap) {
+        base = builder.CreateCall(mallocFunction, { bytes }, name + ".base");
+    }
+    else {
+        llvm::AllocaInst* slot = nullptr;
+        if (storage == ArrayStorage::EntryStack && llvm::isa<llvm::Constant>(bytes)) {
+            slot = createEntryAlloca(i8Ty, name + ".base", bytes);
+        }
+        else {
+            slot = builder.CreateAlloca(i8Ty, bytes, name + ".base");
+        }
+        slot->setAlignment(llvm::Align(16));
+        base = slot;
+    }
+    llvm::Value* elements = builder.CreateInBoundsGEP(i8Ty, base, builder.getInt64(arrayHeaderBytes), name);
+    if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(base)) stackArrayBases[elements] = slot;
+    storeArrayLength(elements, elements64);
+    return elements;
+}
+
+llvm::AllocaInst* CodeGenerator::stackArrayBase(llvm::Value* elements) const {
+    auto found = stackArrayBases.find(elements);
+    if (found == stackArrayBases.end()) return nullptr;
+    auto* gep = llvm::dyn_cast<llvm::GetElementPtrInst>(elements);
+    if (!gep || gep->getPointerOperand() != found->second) return nullptr;
+    llvm::BasicBlock* block = builder.GetInsertBlock();
+    if (!block || found->second->getFunction() != block->getParent()) return nullptr;
+    return found->second;
+}
+
+void CodeGenerator::storeArrayLength(llvm::Value* elements, llvm::Value* count) {
+    auto* i64Ty = llvm::Type::getInt64Ty(context);
+    llvm::Value* slot = builder.CreateInBoundsGEP(llvm::Type::getInt8Ty(context), elements, builder.getInt64(-8), "array.length.slot");
+    builder.CreateStore(builder.CreateZExtOrTrunc(count, i64Ty), slot);
+}
+
+llvm::Value* CodeGenerator::arrayLength(llvm::Value* elements) {
+    auto* i64Ty = llvm::Type::getInt64Ty(context);
+    if (auto* aggregate = llvm::dyn_cast<llvm::ArrayType>(elements->getType())) {
+        return llvm::ConstantInt::get(i64Ty, aggregate->getNumElements());
+    }
+    llvm::Value* slot = builder.CreateInBoundsGEP(llvm::Type::getInt8Ty(context), elements, builder.getInt64(-8), "array.length.slot");
+    return builder.CreateLoad(i64Ty, slot, "array.length");
+}
+
+llvm::Function* CodeGenerator::arrayFreeFunction() {
+    const char* name = "__csec_array_free";
+    if (llvm::Function* fn = module->getFunction(name)) return fn;
+    auto* ptrTy = llvm::PointerType::getUnqual(context);
+    auto* fn = llvm::Function::Create(llvm::FunctionType::get(builder.getVoidTy(), { ptrTy }, false),
+                                      llvm::Function::InternalLinkage, name, module.get());
+    llvm::IRBuilderBase::InsertPointGuard guard(builder);
+    builder.SetCurrentDebugLocation(llvm::DebugLoc());
+    auto* entry = llvm::BasicBlock::Create(context, "entry", fn);
+    auto* release = llvm::BasicBlock::Create(context, "release", fn);
+    auto* done = llvm::BasicBlock::Create(context, "done", fn);
+    builder.SetInsertPoint(entry);
+    builder.CreateCondBr(builder.CreateIsNull(fn->getArg(0)), done, release);
+    builder.SetInsertPoint(release);
+    llvm::Value* base = builder.CreateInBoundsGEP(llvm::Type::getInt8Ty(context), fn->getArg(0),
+                                                  builder.getInt64(-arrayHeaderBytes), "array.base");
+    builder.CreateCall(freeFunction, { base });
+    builder.CreateBr(done);
+    builder.SetInsertPoint(done);
+    builder.CreateRetVoid();
+    return fn;
+}
+
 llvm::Value* CodeGenerator::copyStackBufferToHeap(llvm::Value* value) {
+    if (llvm::AllocaInst* stackBase = stackArrayBase(value)) {
+        auto* i64Ty = llvm::Type::getInt64Ty(context);
+        llvm::Value* bytes = builder.CreateZExtOrTrunc(stackBase->getArraySize(), i64Ty, "stack.copy.bytes");
+        llvm::Value* heap = builder.CreateCall(mallocFunction, { bytes }, "stack.copy.heap");
+        builder.CreateMemCpy(heap, llvm::MaybeAlign(16), stackBase, llvm::MaybeAlign(16), bytes);
+        return builder.CreateInBoundsGEP(llvm::Type::getInt8Ty(context), heap, builder.getInt64(arrayHeaderBytes), "stack.copy.elements");
+    }
     auto* stack = llvm::dyn_cast_or_null<llvm::AllocaInst>(value);
     if (!stack || !builder.GetInsertBlock()) return value;
     auto* i64Ty = llvm::Type::getInt64Ty(context);
@@ -541,7 +625,7 @@ llvm::Function* CodeGenerator::arrayDropFunction(const Type* type) {
     index->addIncoming(builder.CreateAdd(index, builder.getInt64(1)), bodyBB);
     builder.CreateBr(headBB);
     builder.SetInsertPoint(freeBB);
-    builder.CreateCall(freeFunction, { array });
+    builder.CreateCall(arrayFreeFunction(), { array });
     builder.CreateBr(doneBB);
     builder.SetInsertPoint(doneBB);
     builder.CreateRetVoid();
@@ -692,7 +776,11 @@ void CodeGenerator::emitOwnedValueDrop(llvm::Value* value, const Type* type) {
         builder.CreateCall(drop, { value });
         return;
     }
-    if (type->getKind() == Type::Kind::BOX || ownedArrayType(type)) {
+    if (ownedArrayType(type)) {
+        builder.CreateCall(arrayFreeFunction(), { value });
+        return;
+    }
+    if (type->getKind() == Type::Kind::BOX) {
         builder.CreateCall(freeFunction, { value });
         return;
     }
@@ -747,7 +835,11 @@ void CodeGenerator::registerOwnedValueCleanup(llvm::Value* value, const Type* ty
         return;
     }
     if (TensorRuntime::isTensorTypeName(type->getName())) registerOwned(value, CleanupKind::TensorFree);
-    else if (type->getKind() == Type::Kind::BOX || ownedArrayType(type)) registerOwned(value, CleanupKind::Free);
+    else if (ownedArrayType(type)) {
+        registerOwned(value, CleanupKind::Free);
+        dropFunctions[value] = arrayFreeFunction();
+    }
+    else if (type->getKind() == Type::Kind::BOX) registerOwned(value, CleanupKind::Free);
     else if (type->getKind() == Type::Kind::GENERIC && type->getName() == "Shared") registerOwned(value, CleanupKind::SharedRelease);
     else if (type->getKind() == Type::Kind::GENERIC && type->getName() == "Weak") registerOwned(value, CleanupKind::WeakRelease);
     else if (ownedReferenceClass(type)) registerOwned(value, CleanupKind::Free);

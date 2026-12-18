@@ -63,7 +63,7 @@ ClassDeclaration
   = "class" __ ClassRest
 
 ClassRest
-  = Identifier _ ParameterList? _ ("extends" __ Identifier _)? Implements? ClassBody?
+  = Identifier _ ParameterList? _ ("extends" __ Identifier _)? Implements? (ClassBody / StatementEnd?)
 
 ClassBody
   = "{" _ (FunctionDeclaration / VariableDeclaration StatementEnd?)* _ "}"

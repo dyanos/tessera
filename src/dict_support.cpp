@@ -141,11 +141,9 @@ llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType
     auto& cg = CodeGenerator::getInstance();
     llvm::Type* elementLLVM = slotType(elementType);
     if (!elementLLVM) return nullptr;
-    const auto& layout = cg.module->getDataLayout();
-    const uint64_t elementSize = layout.getTypeAllocSize(elementLLVM);
     const uint64_t count = literal->elements.size();
-    llvm::Value* bytes = llvm::ConstantInt::get(i64Type(), elementSize * (count > 0 ? count : 1));
-    llvm::Value* buffer = cg.builder.CreateCall(cg.mallocFunction, bytes, "dict.list");
+    llvm::Value* buffer = cg.allocateArray(elementLLVM, llvm::ConstantInt::get(i64Type(), count),
+                                           CodeGenerator::ArrayStorage::Heap, "dict.list");
     for (uint64_t i = 0; i < count; ++i) {
         ASTNode* element = literal->elements[i].get();
         llvm::Value* value = nullptr;
@@ -381,12 +379,17 @@ llvm::Value* codegenDictNew(const Type* dictType) {
         }
     }
     auto* fn = runtimeFunction("csec_dict_new", ptrType(), {i32Type(), i32Type(), i32Type(), i32Type()});
-    return cg.builder.CreateCall(fn, {
+    llvm::Value* handle = cg.builder.CreateCall(fn, {
         llvm::ConstantInt::get(i32Type(), kindOf(keyType)),
         llvm::ConstantInt::get(i32Type(), kindOf(valueType)),
         llvm::ConstantInt::get(i32Type(), elementKind),
         llvm::ConstantInt::get(i32Type(), elementBytes),
     }, "dict.new");
+    if (kindOf(valueType) == KindArray) {
+        cg.builder.CreateCall(runtimeFunction("csec_dict_set_array_header", llvm::Type::getVoidTy(cg.context), {ptrType()}),
+                              {handle});
+    }
+    return handle;
 }
 
 llvm::Value* codegenDictNewOwning(const Type* dictType) {

@@ -115,6 +115,7 @@ private:
     std::unique_ptr<ASTNode> parsePrefixExpression();
     std::unique_ptr<ASTNode> parsePipelineExpression();
     std::unique_ptr<ASTNode> parseCoalesceExpression();
+    std::unique_ptr<ASTNode> requireOperand(std::unique_ptr<ASTNode> operand, const std::string& op);
     std::unique_ptr<ASTNode> parseComparisonChain(std::vector<std::unique_ptr<ASTNode>> operands, const std::vector<std::string>& ops);
     std::unique_ptr<ASTNode> parsePatternTest(std::unique_ptr<ASTNode> value);
     bool looksLikeShortLambda() const;

@@ -271,7 +271,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
             }
         }
         if (auto* literal = dynamic_cast<ArrayLiteralNode*>(initializer.get());
-            literal && isStrictOwnership() && !borrowsValue && llvm::isa<llvm::AllocaInst>(initValue) && !literal->elements.empty() &&
+            literal && isStrictOwnership() && !borrowsValue && cg.stackArrayBase(initValue) && !literal->elements.empty() &&
             declBlock && declBlock->getParent() != cg.mainFunction && initValue->getType()->isPointerTy()) {
             auto elementType = literal->elements[0]->getType();
             if (type) {
@@ -282,7 +282,8 @@ llvm::Value* VariableDeclarationNode::codegen() {
                     if (!generic->typeArguments.empty() && generic->typeArguments[0]) elementType = generic->typeArguments[0]->clone();
                 }
             }
-            if (elementType && (llvm::cast<llvm::AllocaInst>(initValue)->getAllocatedType()->isPointerTy() ||
+            llvm::Type* elementStorage = elementType ? cg.getLLVMType(elementType.get()) : nullptr;
+            if (elementType && ((elementStorage && elementStorage->isPointerTy()) ||
                                 cg.structHoldsCounted(elementType.get()))) {
                 cg.registerArrayElementsCleanup(initValue, elementType.get(), static_cast<unsigned>(literal->elements.size()));
             }
@@ -308,7 +309,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
         else if (isStrictOwnership() && !borrowsValue && declBlock && declBlock->getParent() != cg.mainFunction &&
                  (type->getKind() == Type::Kind::ARRAY ||
                   (type->getKind() == Type::Kind::GENERIC && (type->getName() == "Array" || type->getName() == "Vector"))) &&
-                 !llvm::isa<llvm::AllocaInst>(initValue) && !readsFromDict() &&
+                 !llvm::isa<llvm::AllocaInst>(initValue) && !cg.stackArrayBase(initValue) && !readsFromDict() &&
                  (dynamic_cast<ArrayCreationExpressionNode*>(initializer.get()) ||
                   dynamic_cast<ArrayCreationNode*>(initializer.get()) ||
                   dynamic_cast<FunctionCallNode*>(initializer.get()) ||

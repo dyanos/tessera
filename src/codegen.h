@@ -110,6 +110,14 @@ public:
     void emitCurrentScopeCleanups();
     void releaseFromCurrentScope(llvm::Value* value);
     llvm::Value* copyStackBufferToHeap(llvm::Value* value);
+    enum class ArrayStorage { Stack, EntryStack, Heap };
+    static constexpr int arrayHeaderBytes = 16;
+    llvm::Value* allocateArray(llvm::Type* elementType, llvm::Value* count, ArrayStorage storage, const std::string& name);
+    void storeArrayLength(llvm::Value* elements, llvm::Value* count);
+    llvm::Value* arrayLength(llvm::Value* elements);
+    llvm::Function* arrayFreeFunction();
+    std::unordered_map<llvm::Value*, llvm::AllocaInst*> stackArrayBases;
+    llvm::AllocaInst* stackArrayBase(llvm::Value* elements) const;
     llvm::Function* classDropFunction(const Type* type);
     llvm::Function* arrayDropFunction(const Type* type);
     llvm::Function* sharedPayloadDropFunction(const Type* type, llvm::Type* payloadType);

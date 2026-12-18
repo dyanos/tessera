@@ -82,7 +82,7 @@ llvm::Value* FilterStatementNode::codegen() {
     }
 
     // Allocate all variables before the loop
-    llvm::Value* resultPtr = cg.builder.CreateAlloca(elementType, cg.builder.getInt32(arraySize), "filterresult");
+    llvm::Value* resultPtr = cg.allocateArray(elementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "filterresult");
     llvm::Value* nullElem = llvm::Constant::getNullValue(elementType);
     for (int i = 0; i < arraySize; ++i) {
         llvm::Value* initIdx = cg.builder.getInt32(i);
@@ -178,6 +178,7 @@ llvm::Value* FilterStatementNode::codegen() {
     // surviving elements rather than the padded source length.
     llvm::Value* survivingCount = cg.builder.CreateLoad(cg.builder.getInt32Ty(), countPtr, "filter_len");
     cg.arrayRuntimeLength[resultPtr] = survivingCount;
+    cg.storeArrayLength(resultPtr, survivingCount);
 
     return resultPtr;
 }

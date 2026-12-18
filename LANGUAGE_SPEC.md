@@ -433,6 +433,13 @@ dictionary literal gives its `Dict<K, V>` (§10.2), and `d[k]` gives `V`. An exp
 always wins and the initializer is converted to it (`val wide: Long = 1`). An annotation is
 required when the initializer has no type to infer, for example an empty `{}`.
 
+A local initialized with a payload-free variant of a generic enum (`var found = None`) takes its
+type arguments from the first later statement of the same function that fixes them: `return x`
+(the function's return type), passing `x` to a parameter (`f(x)`, also `&x`), assigning
+`x = Some(v)` or the result of a call, or `val y: Option<Int> = x`. Without such a use the
+declaration is an error (`cannot infer type argument 'T' of Option.None`). A name that is not
+declared anywhere is reported as `undefined name 'x'`.
+
 ### 10.2 Dictionary literals and `Dict<K, V>`
 
 ```
@@ -840,7 +847,7 @@ increment of a range loop still runs). Both drop the owned locals of the scopes 
 outside a loop is an error. `for (x <- e)` iterates an array whose length is known at that point
 (a literal, also once bound to a name, a fixed-size array, or a `map`/`filter` result), a range,
 a `Dict` or a `Set`; iterating any other value is a type error, and an array whose length is not
-known there (an `Array<T>` parameter) is a compile-time error. For the ownership checker a
+known there falls back to the array's runtime length (§14.7). For the ownership checker a
 `break` carries the body's moves past the loop.
 
 ### 14.3 Logical operators
@@ -874,18 +881,31 @@ move or `free` clears the local's drop flag, so a value moved on some paths is f
 Any other use (a lambda capture, an array element, ...) leaves the local to explicit `free`. The
 objects its fields own are not freed with it.
 
+### 14.7 Array length
+
+Every array the compiler creates (a literal, `new T[n]`, a `map`/`filter`/`pmap` result, a list
+stored in a dictionary) stores its element count in the 8 bytes before element 0; the array value
+still points at element 0, so indexing and external calls are unchanged. `a.length` (also
+`a.size`, `a.count`) reads it as a `Long`, for any array value including an `Array<T>` parameter;
+a `filter` result reports its surviving count. Arrays made outside compiled code (a pointer
+returned by an external C function) have no such header.
+
 ## 15. Enums and pattern matching
 
 ### 15.1 Declarations and values
 
-`enum E<T...> { V1(field: Type, ...), V2, ... def m(...) ... }` declares variants (with optional
-positional fields) and methods. Before type checking an enum lowers to a struct — a class when a
-variant field mentions the enum itself (a recursive enum) — whose fields are a tag and the fields
-of every variant. Values are built as `E.V(args)`, `V(args)` or `V` (when exactly one enum has a
-variant `V` and no variable, function or class of that name is in scope; otherwise `E.V` is
-required and an ambiguous bare name is an error). A generic enum's type arguments are taken from
-the expected type (an annotated declaration, a parameter, a return value, an assignment target, a
-field of an enclosing variant) or inferred from the payload, or written: `Option<Int>.None`.
+`enum E<T...> implements I, ... { V1(field: Type, ...), V2, ...; [override] def m(...) ... }`
+declares variants, optionally implemented interfaces, and methods. Each type parameter may be
+written with the optional `typename` prefix. Variant payload fields are declared by name and type,
+then supplied positionally when constructing a value; variants are separated by commas or
+semicolons. Enum methods may use `override`. Before type checking an enum lowers to a struct — a
+class when a variant field mentions the enum itself (a recursive enum) — whose fields are a tag and
+the fields of every variant. Values are built as `E.V(args)`, `V(args)` or `V` (when exactly one
+enum has a variant `V` and no variable, function or class of that name is in scope; otherwise
+`E.V` is required and an ambiguous bare name is an error). A generic enum's type arguments are
+taken from the expected type (an annotated declaration, a parameter, a return value, an
+assignment target, a field of an enclosing variant) or inferred from the payload, or written:
+`Option<Int>.None`.
 Enum values are immutable and Copy (a recursive enum shares its heap nodes). `==`/`!=` compare
 enums without fields by variant; comparing enums with fields is an error. Every enum without its
 own `toString()` gets one printing the variant and its fields (`Rect(2.000000, 3.000000)`);
