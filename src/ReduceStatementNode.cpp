@@ -112,6 +112,9 @@ llvm::Value* ReduceStatementNode::codegen() {
     if (lenIt != cg.arrayRuntimeLength.end()) {
         runtimeLen = lenIt->second;
     }
+    if (!sizeKnown && !runtimeLen && elementType && arrayPtr->getType()->isPointerTy()) {
+        runtimeLen = cg.builder.CreateTrunc(cg.arrayLength(arrayPtr), cg.builder.getInt32Ty(), "reduce.len");
+    }
 
     if (!elementType || (!sizeKnown && !runtimeLen) || arraySize < 0) {
         std::cerr << "Error: Cannot determine array element type or size for reduce" << std::endl;

@@ -14,6 +14,7 @@
 #include "all_ast.h"
 #include "ast_walk.h"
 #include "enums.h"
+#include "source_map.h"
 #include "interfaces.h"
 #include "default_arguments.h"
 
@@ -1063,6 +1064,116 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     }
 }
 
+namespace {
+
+const EnumInfo* pendingEnumDeclaration(const VariableDeclarationNode* declaration) {
+    if (!declaration || declaration->hasExplicitType || declaration->isField) return nullptr;
+    auto* construct = dynamic_cast<const EnumConstructNode*>(declaration->initializer.get());
+    if (!construct || !construct->typeArguments.empty()) return nullptr;
+    const EnumInfo* info = findEnum(construct->enumName);
+    if (!info || info->typeParameters.empty()) return nullptr;
+    const EnumVariantInfo* variant = info->variant(construct->variantName);
+    if (!variant || !construct->arguments.empty()) return nullptr;
+    return info;
+}
+
+bool namesVariable(const ASTNode* node, const std::string& name) {
+    if (auto* prefix = dynamic_cast<const PrefixExpressionNode*>(node)) {
+        if (prefix->op == "&" || prefix->op == "&mut" || prefix->op == "<-") node = prefix->expression.get();
+    }
+    auto* identifier = dynamic_cast<const IdentifierNode*>(node);
+    return identifier && identifier->value == name;
+}
+
+std::unique_ptr<Type> constructedEnumType(ASTNode* value, const EnumInfo& info) {
+    if (auto* call = dynamic_cast<FunctionCallNode*>(value)) {
+        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(call->functionName);
+        auto* signature = symbol ? dynamic_cast<const FunctionType*>(symbol->type.get()) : nullptr;
+        if (signature && signature->returnType && enumOfType(signature->returnType.get()) == &info) {
+            return signature->returnType->clone();
+        }
+        return nullptr;
+    }
+    auto* construct = dynamic_cast<EnumConstructNode*>(value);
+    if (!construct || findEnum(construct->enumName) != &info) return nullptr;
+    if (!construct->typeArguments.empty()) {
+        return std::make_unique<ClassType>(enumInstanceClass(info, construct->typeArguments));
+    }
+    const EnumVariantInfo* variant = info.variant(construct->variantName);
+    if (!variant || variant->fieldTypes.size() != construct->arguments.size()) return nullptr;
+    std::vector<std::unique_ptr<Type>> bound(info.typeParameters.size());
+    for (size_t i = 0; i < construct->arguments.size(); ++i) {
+        const Type* field = variant->fieldTypes[i].get();
+        for (size_t k = 0; k < info.typeParameters.size(); ++k) {
+            if (field && field->getName() == info.typeParameters[k] && !bound[k] && construct->arguments[i]) {
+                auto argType = construct->arguments[i]->getType();
+                if (argType && argType->getKind() != Type::Kind::UNKNOWN && argType->getName() != "Real") {
+                    bound[k] = std::move(argType);
+                }
+            }
+        }
+    }
+    for (const auto& b : bound) if (!b) return nullptr;
+    return std::make_unique<ClassType>(enumInstanceClass(info, bound));
+}
+
+std::unique_ptr<Type> constrainingType(ASTNode* node, const std::string& name, const EnumInfo& info,
+                                       const Type* returnType) {
+    auto sameEnum = [&](const Type* type) -> std::unique_ptr<Type> {
+        if (type && enumOfType(type) == &info) return const_cast<Type*>(type)->clone();
+        return nullptr;
+    };
+    if (auto* ret = dynamic_cast<ReturnStatementNode*>(node)) {
+        if (namesVariable(ret->expression.get(), name)) return sameEnum(returnType);
+    }
+    if (auto* call = dynamic_cast<FunctionCallNode*>(node)) {
+        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(call->functionName);
+        auto* signature = symbol ? dynamic_cast<const FunctionType*>(symbol->type.get()) : nullptr;
+        for (size_t i = 0; signature && i < call->arguments.size() && i < signature->parameterTypes.size(); ++i) {
+            if (namesVariable(call->arguments[i].get(), name)) return sameEnum(signature->parameterTypes[i].get());
+        }
+    }
+    if (auto* assignment = dynamic_cast<AssignmentExpressionNode*>(node)) {
+        if (namesVariable(assignment->left.get(), name)) return constructedEnumType(assignment->right.get(), info);
+    }
+    if (auto* assignment = dynamic_cast<AssignmentNode*>(node)) {
+        if (assignment->name == name) return constructedEnumType(assignment->expression.get(), info);
+    }
+    if (auto* declaration = dynamic_cast<VariableDeclarationNode*>(node)) {
+        if (declaration->hasExplicitType && namesVariable(declaration->initializer.get(), name)) {
+            return sameEnum(declaration->type.get());
+        }
+    }
+    return nullptr;
+}
+
+void inferPendingEnumDeclarations(ASTNode* body, const Type* returnType) {
+    struct Pending { VariableDeclarationNode* declaration; const EnumInfo* info; };
+    std::vector<Pending> pending;
+    auto walk = [&](auto& self, ASTNode* node) -> void {
+        if (!node || dynamic_cast<LambdaExpressionNode*>(node)) return;
+        for (auto it = pending.begin(); it != pending.end();) {
+            if (auto type = constrainingType(node, it->declaration->name, *it->info, returnType)) {
+                it->declaration->type = std::move(type);
+                it->declaration->hasExplicitType = true;
+                it = pending.erase(it);
+            }
+            else {
+                ++it;
+            }
+        }
+        auto* declaration = dynamic_cast<VariableDeclarationNode*>(node);
+        ast_walk::forEachChild(node, [&](ASTNode* child, std::unique_ptr<ASTNode>*) { self(self, child); });
+        if (const EnumInfo* info = pendingEnumDeclaration(declaration)) {
+            pending.erase(std::remove_if(pending.begin(), pending.end(), [&](const Pending& p) { return p.declaration->name == declaration->name; }), pending.end());
+            pending.push_back({declaration, info});
+        }
+    };
+    walk(walk, body);
+}
+
+}
+
 void TypeChecker::visit(FunctionDeclarationNode& node) {
     auto& cg = CodeGenerator::getInstance();
     if (node.isSpecification) ++specificationDepth;
@@ -1152,6 +1263,8 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
     currentReturnType = node.returnType.get();
 
     if (node.body) {
+        inferPendingEnumDeclarations(node.body.get(), node.returnType.get());
+        const int undefinedNamesBefore = undefinedNameErrors;
         blockResultExpected = node.returnType.get();
         node.body->accept(*this);
         blockResultExpected = nullptr;
@@ -1166,7 +1279,8 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
         if (!statementDiverges(node.body.get())) checkTensorReturn(node.body.get());
 
         if (node.returnType) {
-            if (isResolvedType(node.returnType) && isResolvedType(bodyType) &&
+            if (undefinedNameErrors == undefinedNamesBefore &&
+                isResolvedType(node.returnType) && isResolvedType(bodyType) &&
                 !node.returnType->isVoidTy() &&
                 !node.returnType->equals(bodyType) &&
                 !(node.returnType->getName() == "Future" && bodyType->getName() == "Future" &&
@@ -1718,7 +1832,7 @@ void TypeChecker::visit(ForStatementNode& node) {
     }
     cg.symbolTable.enterScope();
     enterOwnershipScope();
-    auto iterableType = (node.iterableExpr && !node.isRange) ? node.iterableExpr->getType() : nullptr;
+    auto iterableType = (node.iterableExpr && !node.isRange) ? stripBorrow(node.iterableExpr->getType()) : nullptr;
     if (isSetType(iterableType.get())) {
         // `for (x <- s)` binds each element in insertion order.
         if (!node.tokenValue.empty()) {
@@ -2222,6 +2336,7 @@ std::unique_ptr<PatternNode> TypeChecker::resolvePattern(ASTNode* raw, const Typ
         return pattern;
     }
     if (!info) {
+        if (!valueType || valueType->getKind() == Type::Kind::UNKNOWN) return pattern;
         reportError("Type error: pattern '" + variantName + "' needs an enum value, but the matched value is '" +
                     typeDisplayName(valueType) + "'");
         return pattern;
@@ -2663,6 +2778,16 @@ void TypeChecker::visit(IdentifierNode& node) {
         if (isIntegerLiteralText(node.value) || node.value == "true" || node.value == "false") {
             return;
         }
+        if (!visitingMemberName && node.value.find('.') == std::string::npos && node.value != "super" &&
+            node.value != "this") {
+            std::string where;
+            const SourceLocation location = sourceLocationOf(currentLine);
+            if (location.line > 0) where = " at line " + std::to_string(location.line);
+            reportError("Type error: undefined name '" + node.value + "'" + where);
+            ++undefinedNameErrors;
+            node.type = std::make_unique<UnknownType>();
+            return;
+        }
         node.type = std::make_unique<BasicType>("Real");
         return;
     }
@@ -2997,7 +3122,10 @@ void TypeChecker::visit(AccessFieldNode& node) {
         node.base->accept(*this);
     }
     if (node.field) {
+        const bool savedMemberName = visitingMemberName;
+        visitingMemberName = true;
         node.field->accept(*this);
+        visitingMemberName = savedMemberName;
     }
     checkTypeResolved(node.getType(), "field access");
 }

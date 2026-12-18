@@ -21,14 +21,8 @@ llvm::Value* ArrayCreationNode::codegen() {
     // 배열 크기 결정
     llvm::Value* arraySize = CodeGenerator::getInstance().builder.getInt32(elements.size());
 
-    // 메모리 할당 (malloc 등 사용)
-    llvm::Value* totalSize = CodeGenerator::getInstance().builder.CreateMul(
-        CodeGenerator::getInstance().builder.CreateZExt(arraySize, llvm::Type::getInt64Ty(CodeGenerator::getInstance().context)),
-        llvm::ConstantInt::get(llvm::Type::getInt64Ty(CodeGenerator::getInstance().context), CodeGenerator::getInstance().module->getDataLayout().getTypeAllocSize(elementType))
-    );
-
-    llvm::Value* rawPtr = CodeGenerator::getInstance().builder.CreateCall(CodeGenerator::getInstance().mallocFunction, { totalSize }, "malloccall");
-    llvm::Value* arrayPtr = CodeGenerator::getInstance().builder.CreateBitCast(rawPtr, llvm::PointerType::getUnqual(elementType->getContext()));
+    llvm::Value* arrayPtr = CodeGenerator::getInstance().allocateArray(
+        elementType, arraySize, CodeGenerator::ArrayStorage::Heap, "malloccall");
 
     // 배열 요소 초기화
     for (size_t i = 0; i < elements.size(); ++i) {

@@ -177,6 +177,8 @@ private:
     int errorCount = 0;
     std::set<std::string> reportedCallErrors;  // callReport(): each message (with its location) once
     int unsafeContextDepth = 0;
+    bool visitingMemberName = false;
+    int undefinedNameErrors = 0;
     int loopDepth = 0;
     int specificationDepth = 0;
     std::set<std::string> specificationFunctions;

@@ -539,7 +539,7 @@ std::unique_ptr<ASTNode> Parser::parseMulDivExpression() {
             break;
         }
 		std::string op = previous().value;
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -561,7 +561,7 @@ std::unique_ptr<ASTNode> Parser::parseAddSubExpression() {
             break;
         }
 		std::string op = previous().value;
-		auto rightCopy = parseMulDivExpression();
+		auto rightCopy = requireOperand(parseMulDivExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -573,7 +573,7 @@ std::unique_ptr<ASTNode> Parser::parseComparisonExpression() {
 	std::vector<std::string> chainOps;
 	while (isOrderingOperatorToken()) {
 		chainOps.push_back(advance().value);
-		chainOperands.push_back(parseShiftExpression());
+		chainOperands.push_back(requireOperand(parseShiftExpression(), chainOps.back()));
 	}
 	if (chainOps.size() >= 2) {
 		chainOperands.insert(chainOperands.begin(), std::move(expr));
@@ -599,7 +599,7 @@ std::unique_ptr<ASTNode> Parser::parseComparisonExpression() {
             break;
         }
 		std::string op = previous().value;
-		auto rightCopy = parseShiftExpression();
+		auto rightCopy = requireOperand(parseShiftExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -609,7 +609,7 @@ std::unique_ptr<ASTNode> Parser::parseShiftExpression() {
 	std::unique_ptr<ASTNode> expr = parseAddSubExpression();
 	while (match(TokenType::OPERATOR, "<<") || match(TokenType::OPERATOR, ">>")) {
 		std::string op = previous().value;
-		auto rightCopy = parseAddSubExpression();
+		auto rightCopy = requireOperand(parseAddSubExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -667,7 +667,7 @@ std::unique_ptr<ASTNode> Parser::parseEqualityExpression() {
             advance();
         }
 		std::string op = previous().value;
-		auto rightCopy = parseComparisonExpression();
+		auto rightCopy = requireOperand(parseComparisonExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -677,7 +677,7 @@ std::unique_ptr<ASTNode> Parser::parseConditionExpression() {
 	auto expr = parseEqualityExpression();
 	while (match(TokenType::KEYWORD, "and") || match(TokenType::KEYWORD, "or") || match(TokenType::KEYWORD, "xor")) {
 		std::string op = previous().value;
-		auto rightCopy = parseEqualityExpression();
+		auto rightCopy = requireOperand(parseEqualityExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -690,7 +690,7 @@ std::unique_ptr<ASTNode> Parser::parseOrExpression() {
             advance();
         }
 		std::string op = previous().value;
-		auto rightCopy = parseAndExpression();
+		auto rightCopy = requireOperand(parseAndExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -700,7 +700,7 @@ std::unique_ptr<ASTNode> Parser::parseAndExpression() {
 	std::unique_ptr<ASTNode> expr = parseBitwiseOrExpression();
 	while (match(TokenType::KEYWORD, "and")) {
 		std::string op = previous().value;
-		auto rightCopy = parseBitwiseOrExpression();
+		auto rightCopy = requireOperand(parseBitwiseOrExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -710,7 +710,7 @@ std::unique_ptr<ASTNode> Parser::parseXorExpression() {
 	std::unique_ptr<ASTNode> expr = parseBitwiseAndExpression();
 	while (match(TokenType::KEYWORD, "xor") || match(TokenType::OPERATOR, "^")) {
 		std::string op = previous().value;
-		auto rightCopy = parseBitwiseAndExpression();
+		auto rightCopy = requireOperand(parseBitwiseAndExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -720,7 +720,7 @@ std::unique_ptr<ASTNode> Parser::parseBitwiseOrExpression() {
 	std::unique_ptr<ASTNode> expr = parseXorExpression();
 	while (match(TokenType::OPERATOR, "|")) {
 		std::string op = previous().value;
-		auto rightCopy = parseXorExpression();
+		auto rightCopy = requireOperand(parseXorExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -730,7 +730,7 @@ std::unique_ptr<ASTNode> Parser::parseBitwiseAndExpression() {
 	std::unique_ptr<ASTNode> expr = parseEqualityExpression();
 	while (match(TokenType::OPERATOR, "&")) {
 		std::string op = previous().value;
-		auto rightCopy = parseEqualityExpression();
+		auto rightCopy = requireOperand(parseEqualityExpression(), op);
 		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
 	}
 	return expr;
@@ -745,7 +745,7 @@ std::unique_ptr<ASTNode> Parser::parseUnaryExpression() {
 		std::string op = previous().value;
 		// The operand includes its postfix chain: `!s.contains(x)` is `!(s.contains(x))`, and
 		// `-a[i]` is `-(a[i])` (postfix binds tighter than prefix, as in C).
-		auto rightCopy = parsePostfixExpression();
+		auto rightCopy = requireOperand(parsePostfixExpression(), op);
 		return std::make_unique<UnaryExpressionNode>(op, std::move(rightCopy));
 	}
 	else {
@@ -854,38 +854,45 @@ std::unique_ptr<ASTNode> Parser::parsePrefixExpression()
 {
 	if (match(TokenType::OPERATOR, "++") || match(TokenType::OPERATOR, "--")) {
 		std::string op = previous().value;
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), op);
 		return std::make_unique<PrefixExpressionNode>(op, std::move(rightCopy));
 	}
 	else if (match(TokenType::OPERATOR, "<-")) {
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), "<-");
 		return std::make_unique<PrefixExpressionNode>("<-", std::move(rightCopy));
 	}
 	else if (match(TokenType::KEYWORD, "async")) {
 		// `async f(args)` runs the call in a new microthread and yields a Future<T> for `await`.
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), "async");
 		return std::make_unique<PrefixExpressionNode>("async", std::move(rightCopy));
 	}
 	else if (match(TokenType::KEYWORD, "go")) {
 		// `go f(args)` runs the call in a new microthread, discarding its result; yields the pid.
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), "go");
 		return std::make_unique<PrefixExpressionNode>("go", std::move(rightCopy));
 	}
 	else if (match(TokenType::KEYWORD, "await")) {
 		// `await expr` suspends until expr's async result is ready. Modelled as a prefix op so no new
 		// AST node is needed; the type checker enforces async-context + the no-borrow-across-await
 		// rule (M8), and codegen lowers it to the operand value (sequential evaluation for now).
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), "await");
 		return std::make_unique<PrefixExpressionNode>("await", std::move(rightCopy));
 	}
 	else if (match(TokenType::OPERATOR, "&")) {
 		std::string op = match(TokenType::KEYWORD, "mut") ? "&mut" : "&";
-		auto rightCopy = parsePrefixExpression();
+		auto rightCopy = requireOperand(parsePrefixExpression(), op);
 		return std::make_unique<PrefixExpressionNode>(op, std::move(rightCopy));
 	}
 	else {
 		return parsePostfixExpression();
 	}
+}
+
+std::unique_ptr<ASTNode> Parser::requireOperand(std::unique_ptr<ASTNode> operand, const std::string& op) {
+	if (!operand) {
+		error("Expected expression after '" + op + "'");
+	}
+	return operand;
 }
 
 std::unique_ptr<ASTNode> Parser::parseStringBuildExpression() {
@@ -940,7 +947,7 @@ std::unique_ptr<ASTNode> Parser::parsePipelineExpression() {
     auto expr = parseOrExpression();
     while (match(TokenType::OPERATOR, ">>|") || match(TokenType::OPERATOR, "<<|")) {
         const std::string op = previous().value;
-        auto other = parseOrExpression();
+        auto other = requireOperand(parseOrExpression(), op);
         auto piped = op == ">>|"
             ? applyPipeline(std::move(other), std::move(expr))
             : applyPipeline(std::move(expr), std::move(other));

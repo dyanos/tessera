@@ -272,7 +272,7 @@ llvm::Value* codegenOutlinedParallelPMap(
     auto* voidTy = llvm::Type::getVoidTy(cg.context);
     auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
 
-    llvm::Value* resultPtr = cg.builder.CreateAlloca(resultElementType, cg.builder.getInt32(arraySize), "pmapresult");
+    llvm::Value* resultPtr = cg.allocateArray(resultElementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "pmapresult");
 
     std::vector<std::string> captureNames;
     std::set<std::string> seenCaptures;
@@ -487,7 +487,7 @@ llvm::Value* PMapStatementNode::codegen() {
     cg.symbolTable.addSymbol(variable, std::make_unique<Symbol>(
         variable, std::move(varType), varPtr, false, SymbolType::VARIABLE));
 
-    llvm::Value* resultPtr = cg.builder.CreateAlloca(resultElementType, cg.builder.getInt32(arraySize), "pmapresult");
+    llvm::Value* resultPtr = cg.allocateArray(resultElementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "pmapresult");
 
     llvm::BasicBlock* condBB = llvm::BasicBlock::Create(cg.context, "pmapcond", function);
     llvm::BasicBlock* bodyBB = llvm::BasicBlock::Create(cg.context, "pmapbody", function);

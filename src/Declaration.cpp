@@ -80,7 +80,8 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 				expect(TokenType::OPERATOR, "}");
 			}
 			else {
-				error("Expected '{' after class declaration");
+				classBody = std::make_unique<ClassBodyNode>();
+				match(TokenType::OPERATOR, ";");
 			}
 		}
 

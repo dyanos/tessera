@@ -45,17 +45,20 @@ struct Entry {
     bool live = true;
 };
 
-inline void releaseValue(int valueKind, const Entry& entry, void (*valueDrop)(void*) = nullptr) {
+constexpr long long arrayHeaderBytes = 16;
+
+inline void releaseValue(int valueKind, const Entry& entry, void (*valueDrop)(void*) = nullptr, bool arrayHeader = false) {
     if (entry.value == 0) return;
     void* value = reinterpret_cast<void*>(static_cast<intptr_t>(entry.value));
     if (countedValue(valueKind)) csec_rc_release(value);
     else if (valueKind == KindDict) csec_dict_free(value);
     else if (valueDrop) valueDrop(value);
-    else if (valueKind == KindArray) csecFree(value);
+    else if (valueKind == KindArray) csecFree(arrayHeader ? static_cast<char*>(value) - arrayHeaderBytes : value);
 }
 
 struct Dict {
     void (*valueDrop)(void*) = nullptr;
+    bool arrayHeader = false;
     int keyKind = KindInt;
     int valueKind = KindInt;
     int elementKind = KindInt;  // for KindArray values
@@ -103,7 +106,7 @@ struct Dict {
         long long at = find(key);
         if (at >= 0) {
             Entry& existing = entries[static_cast<size_t>(at)];
-            if (existing.value != value || countedValue(valueKind)) releaseValue(valueKind, existing, valueDrop);
+            if (existing.value != value || countedValue(valueKind)) releaseValue(valueKind, existing, valueDrop, arrayHeader);
             existing.value = value;
             existing.length = length;
             return;
@@ -132,7 +135,7 @@ struct Dict {
         long long at = find(key);
         if (at < 0) return false;
         Entry& entry = entries[static_cast<size_t>(at)];
-        releaseValue(valueKind, entry, valueDrop);
+        releaseValue(valueKind, entry, valueDrop, arrayHeader);
         if (textKeys()) {
             textIndex.erase(text(entry.key));
             csecFree(reinterpret_cast<void*>(static_cast<intptr_t>(entry.key)));
@@ -315,6 +318,10 @@ void* csec_dict_new(int keyKind, int valueKind, int elementKind, int elementByte
     return dict;
 }
 
+void csec_dict_set_array_header(void* handle) {
+    if (auto* dict = csec_dict::asDict(handle)) dict->arrayHeader = true;
+}
+
 void csec_dict_set_value_drop(void* handle, void* drop) {
     if (auto* dict = csec_dict::asDict(handle)) dict->valueDrop = reinterpret_cast<void (*)(void*)>(drop);
 }
@@ -323,7 +330,7 @@ void csec_dict_free(void* handle) {
     auto* dict = csec_dict::asDict(handle);
     if (!dict) return;
     for (const auto& entry : dict->entries) {
-        if (entry.live) csec_dict::releaseValue(dict->valueKind, entry, dict->valueDrop);
+        if (entry.live) csec_dict::releaseValue(dict->valueKind, entry, dict->valueDrop, dict->arrayHeader);
     }
     if (dict->textKeys()) {
         for (const auto& entry : dict->entries) {
@@ -405,7 +412,7 @@ void csec_dict_clear(void* handle) {
     auto* dict = csec_dict::asDict(handle);
     if (!dict) return;
     for (const auto& entry : dict->entries) {
-        if (entry.live) csec_dict::releaseValue(dict->valueKind, entry, dict->valueDrop);
+        if (entry.live) csec_dict::releaseValue(dict->valueKind, entry, dict->valueDrop, dict->arrayHeader);
     }
     if (dict->textKeys()) {
         for (const auto& entry : dict->entries) {
@@ -433,6 +440,7 @@ void* csec_dict_copy(void* handle) {
     if (!dict) return copy;
     dict->compact();
     copy->isSet = dict->isSet;
+    copy->arrayHeader = dict->arrayHeader;
     for (const auto& entry : dict->entries) {
         long long value = entry.value;
         if (csec_dict::countedValue(dict->valueKind)) {
@@ -444,7 +452,13 @@ void* csec_dict_copy(void* handle) {
         else if (dict->valueKind == csec_dict::KindArray && value) {
             if (entry.length >= 0) {
                 const size_t bytes = static_cast<size_t>(entry.length) * static_cast<size_t>(dict->elementBytes);
-                void* buffer = csecAlloc(bytes);
+                const size_t header = dict->arrayHeader ? static_cast<size_t>(csec_dict::arrayHeaderBytes) : 0;
+                char* block = static_cast<char*>(csecAlloc(bytes + header));
+                char* buffer = block ? block + header : nullptr;
+                if (block && header) {
+                    const long long length = entry.length;
+                    std::memcpy(buffer - sizeof(long long), &length, sizeof(length));
+                }
                 if (buffer) std::memcpy(buffer, reinterpret_cast<void*>(static_cast<intptr_t>(value)), bytes);
                 value = static_cast<long long>(reinterpret_cast<intptr_t>(buffer));
             }

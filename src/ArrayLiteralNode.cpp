@@ -36,9 +36,10 @@ llvm::Value* ArrayLiteralNode::codegen() {
 	firstElem = coerceValueToLLVMType(firstElem, elementType);
 
 	// Allocate array on stack
-	llvm::Value* arraySize = cg.builder.getInt32(elements.size());
-	llvm::Value* arrayPtr = hoistable ? cg.createEntryAlloca(elementType, "arrlit", arraySize)
-	                                  : cg.builder.CreateAlloca(elementType, arraySize, "arrlit");
+	llvm::Value* arraySize = cg.builder.getInt64(elements.size());
+	llvm::Value* arrayPtr = cg.allocateArray(elementType, arraySize,
+	                                         hoistable ? CodeGenerator::ArrayStorage::EntryStack : CodeGenerator::ArrayStorage::Stack,
+	                                         "arrlit");
 
 	// Store first element
 	llvm::Value* idx0 = llvm::ConstantInt::get(cg.builder.getInt32Ty(), 0);

@@ -102,7 +102,7 @@ llvm::Value* MapStatementNode::codegen() {
         return nullptr;
     }
 
-    llvm::Value* resultPtr = cg.builder.CreateAlloca(resultElementType, cg.builder.getInt32(arraySize), "mapresult");
+    llvm::Value* resultPtr = cg.allocateArray(resultElementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "mapresult");
 
     llvm::BasicBlock* condBB = llvm::BasicBlock::Create(cg.context, "mapcond", function);
     llvm::BasicBlock* bodyBB = llvm::BasicBlock::Create(cg.context, "mapbody", function);

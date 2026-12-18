@@ -12,6 +12,16 @@
 #include <iostream>
 
 namespace {
+
+bool isArrayValueType(const Type* type) {
+    if (!type) return false;
+    if (type->getKind() == Type::Kind::ARRAY) return true;
+    return type->getKind() == Type::Kind::GENERIC && (type->getName() == "Array" || type->getName() == "Vector");
+}
+
+bool isArrayLengthName(const std::string& name) {
+    return name == "length" || name == "size" || name == "count";
+}
 llvm::Function* getOrCreateRuntimeFunction(const std::string& name, llvm::Type* returnType, const std::vector<llvm::Type*>& paramTypes) {
     auto& cg = CodeGenerator::getInstance();
     if (auto* function = cg.module->getFunction(name)) return function;
@@ -124,6 +134,12 @@ llvm::Value* AccessFieldNode::codegen() {
         }
         std::cerr << "Error: String property '" << targetName << "' not found" << std::endl;
         return nullptr;
+    }
+
+    if (isArrayValueType(baseType.get()) && isArrayLengthName(targetName)) {
+        llvm::Value* arrayValue = baseIdentifier->codegen();
+        if (!arrayValue) return nullptr;
+        return CodeGenerator::getInstance().arrayLength(arrayValue);
     }
 
     // Named component of a vector (rank-1 tensor): v.x / v.y / v.z / v.w -> element 0..3.
@@ -302,6 +318,9 @@ std::unique_ptr<Type> AccessFieldNode::getType() {
     }
     if (baseType && fieldIdentifier && builtinValueStructFieldIndex(baseType->getName(), fieldIdentifier->value) >= 0) {
         return std::make_unique<BasicType>(builtinValueStructFieldType(baseType->getName()));
+    }
+    if (fieldIdentifier && isArrayValueType(baseType.get()) && isArrayLengthName(fieldIdentifier->value)) {
+        return std::make_unique<BasicType>("Long");
     }
     if (baseType && baseType->isStringTy() && fieldIdentifier) {
         const std::string& targetName = fieldIdentifier->value;
