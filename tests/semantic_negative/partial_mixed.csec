@@ -1,0 +1,4 @@
+partial class A {}
+class A {}
+
+def main(): Int = 0

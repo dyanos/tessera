@@ -324,6 +324,9 @@ mod tests {
 
     #[test]
     fn contextual_words() {
+        assert_eq!(class_of("partial class A {}", "partial"), Some(Class::Keyword));
+        assert_eq!(class_of("partial /* part */ struct B {}", "partial"), Some(Class::Keyword));
+        assert_eq!(class_of("val partial = 1;", "partial"), None);
         assert_eq!(class_of("val p = preduce(cpu|simd, a, x <- xs, 0) { a + x };", "simd"), Some(Class::Keyword));
         assert_eq!(class_of("val cpu = 1;", "cpu"), None);
         assert_eq!(class_of("val c = a inner b;", "inner"), Some(Class::Keyword));

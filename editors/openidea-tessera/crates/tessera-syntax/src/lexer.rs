@@ -269,6 +269,13 @@ pub fn tokenize(src: &str) -> Vec<Tok> {
                 pos += c.len_utf8();
             }
             let word = &src[start..pos];
+            if matches!(word, "class" | "struct") {
+                if let Some(prev) = toks.iter_mut().rev().find(|t| !t.is_trivia()) {
+                    if prev.kind == TokKind::Ident && prev.text(src) == "partial" {
+                        prev.kind = TokKind::Keyword;
+                    }
+                }
+            }
             let kind = if word == "true" || word == "false" {
                 TokKind::Bool
             } else if is_keyword(word) {

@@ -24,6 +24,7 @@ syn match   tesseraTypeName     /\<\u\w*\>/ display
 syn keyword tesseraConditional  if else match case
 syn keyword tesseraRepeat       for while break continue
 syn keyword tesseraStatement    return import build
+syn match   tesseraDeclaration  /\<partial\>\ze\_s\+\%(class\|struct\)\>/
 syn keyword tesseraDeclaration  def val var class struct object enum interface implements extends override operator
 syn keyword tesseraDeclaration  template typename external inline constexpr
 syn keyword tesseraModifier     mut box unsafe unatomic

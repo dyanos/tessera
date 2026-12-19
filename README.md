@@ -50,6 +50,7 @@ grammar see [docs/grammar.md](docs/grammar.md).
   no-borrow-across-await rule.
 - **Standard library** in `lib/std`, found by `import` (`std.microthread`,
   `std.thread`, `std.process`, `std.pipe`, `std.shared`, `std.mail`, `std.io`,
+  [`std.tui`](docs/tui.md) (ANSI terminal controls, menus and progress bars),
   `std.dataframe` (Polars-style DataFrame/LazyFrame/expressions over Parquet and CSV),
   `std.math.natural`/`real`/`complex`, `std.symbolic`, `std.json`, `std.net`,
   `std.http` (HTTP(S) client, streaming, Server-Sent Events, HTML/URL helpers for

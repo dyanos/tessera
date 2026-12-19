@@ -215,6 +215,7 @@ def compileSource(source: String, mode: String): String {
 
 def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
+    if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
         val tokens: String = tokenize(source);
         val feature: String = nativeOnlyFeature(tokens);

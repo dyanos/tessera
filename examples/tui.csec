@@ -1,0 +1,18 @@
+import std.tui
+
+def main(): Int {
+    var level = 50;
+    while (true) {
+        print(tuiClear());
+        println(tuiColor("Volume", 45));
+        println(tuiProgress(level, 20) + " " + level + "%");
+        println(tuiItem("Mute", level == 0));
+        println(tuiItem("Listening", level > 0));
+        println("Enter + or - to adjust, q to quit.");
+        val command = readLine();
+        if (command == "q" or command == "") { break; }
+        if (command == "+" and level < 100) { level = level + 10; }
+        if (command == "-" and level > 0) { level = level - 10; }
+    }
+    return 0;
+}

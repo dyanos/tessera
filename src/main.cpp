@@ -25,6 +25,7 @@
 #include "utils.h"
 #include "NativeRuntime.h"
 #include "import_alias.h"
+#include "partial_types.h"
 #include "macro_expander.h"
 #include "macro_hygiene.h"
 #include "macro_proc.h"
@@ -1930,6 +1931,12 @@ int main(int argc, char** argv) {
             std::cerr << "Unable to read input file: " << inputFile << std::endl;
             return 1;
         }
+    }
+
+    std::string partialError;
+    if (!csec_imports::mergePartialTypes(code, partialError, &expandedLineMap())) {
+        std::cerr << "Error: " << partialError << std::endl;
+        return 1;
     }
 
     if (procMacroModule) {

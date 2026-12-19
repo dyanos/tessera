@@ -130,7 +130,7 @@ fi
 
 # ---- 3. self-host ----
 passed=0; failed=0
-for f in tests/selfhost_concurrency/*.csec; do
+for f in tests/selfhost_concurrency/*.csec tests/positive/14_language/244_partial_types.csec; do
   out="$work/selfhost.ll"
   rm -f "$out"
   run_limited 300 "$compiler" --run-ir selfhost/nativeflow_stage5_current.ll -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
@@ -140,6 +140,18 @@ for f in tests/selfhost_concurrency/*.csec; do
     code=$?
   fi
   if [ "$code" = "42" ]; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "self-host: FAIL $f (exit $code)"; fi
+done
+for f in tests/semantic_negative/partial_*.csec; do
+  out="$work/selfhost.ll"
+  rm -f "$out"
+  run_limited 300 "$compiler" --run-ir selfhost/nativeflow_stage5_current.ll -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
+  code=$?
+  if [ "$code" -gt 0 ] && [ "$code" -lt 124 ] && [ ! -s "$out" ]; then
+    passed=$((passed + 1))
+  else
+    failed=$((failed + 1))
+    echo "self-host: expected rejection of $f (exit $code)"
+  fi
 done
 git checkout -- selfhost/last_llvm_helper.txt 2>/dev/null || true
 echo "self-host: $passed passed, $failed failed"
