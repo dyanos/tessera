@@ -1,0 +1,4 @@
+struct A() extends B {}
+struct B() extends A {}
+
+def main(): Int = 0

@@ -15,6 +15,7 @@
 #include "ast_walk.h"
 #include "enums.h"
 #include "source_map.h"
+#include "sugar.h"
 #include "interfaces.h"
 #include "default_arguments.h"
 
@@ -2137,6 +2138,11 @@ void TypeChecker::visitExpecting(ASTNode* node, const Type* expected) {
     expectedType = expected;
     node->accept(*this);
     expectedType = saved;
+    if (isStructClassType(expected) && !isInterfaceType(expected)) {
+        auto actual = node->getType();
+        if (isStructClassType(actual.get()) && actual->getName() != expected->getName())
+            reportError("Type error: cannot implicitly convert struct " + actual->getName() + " to " + expected->getName());
+    }
 }
 
 void TypeChecker::visit(EnumDeclarationNode& node) {
@@ -3262,6 +3268,19 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
         node.left->accept(*this);
     }
     writeTarget = previous;
+    if (auto* id = dynamic_cast<IdentifierNode*>(node.left.get())) {
+        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto* cls = table.getEnclosingClassSymbol();
+        auto* target = table.lookup(id->value);
+        if (cls && cls->isStruct && target && target->symbolType == SymbolType::FIELD && isBoundParentField(cls->name, id->value))
+            reportError("Type error: cannot assign to read-only field " + id->value);
+    }
+    if (auto* access = dynamic_cast<AccessFieldNode*>(node.left.get())) {
+        auto type = access->base->getType();
+        auto* field = dynamic_cast<IdentifierNode*>(access->field.get());
+        if (type && field && isBoundParentField(type->getName(), field->value))
+            reportError("Type error: cannot assign to read-only field " + field->value);
+    }
     if (const auto reference = tensorLifetimeUses.find(node.left.get()); reference != tensorLifetimeUses.end()) {
         const auto* original = dynamic_cast<const ClassInstanceCreationNode*>(reference->second);
         auto* replacement = dynamic_cast<ClassInstanceCreationNode*>(node.right.get());

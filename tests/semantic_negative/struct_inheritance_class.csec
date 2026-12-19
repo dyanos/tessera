@@ -1,0 +1,4 @@
+class Base(x: Int) {}
+struct Child(x: Int) extends Base {}
+
+def main(): Int = 0

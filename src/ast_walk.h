@@ -35,7 +35,7 @@ void forEachChild(ASTNode* node, F&& f) {
     if (auto* n = dynamic_cast<ProgramNode*>(node)) { many(n->statements); return; }
     if (auto* n = dynamic_cast<BlockNode*>(node)) { many(n->statements); return; }
     if (auto* n = dynamic_cast<AttributeNode*>(node)) { one(n->expr); one(n->target); return; }
-    if (auto* n = dynamic_cast<ClassDeclarationNode*>(node)) { many(n->constructorParams); one(n->body); return; }
+    if (auto* n = dynamic_cast<ClassDeclarationNode*>(node)) { many(n->constructorParams); one(n->parentArguments); one(n->body); return; }
     if (auto* n = dynamic_cast<ClassBodyNode*>(node)) { many(n->fields); many(n->methods); return; }
     if (auto* n = dynamic_cast<ObjectDeclarationNode*>(node)) { one(n->body); return; }
     if (auto* n = dynamic_cast<FunctionDeclarationNode*>(node)) {

@@ -1,0 +1,9 @@
+struct Base(x: Int) {
+    def get(): Int = x
+}
+
+struct Child(x: Int) extends Base {
+    override def get(): Int = 0
+}
+
+def main(): Int = 0

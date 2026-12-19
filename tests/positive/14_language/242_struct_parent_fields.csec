@@ -1,0 +1,26 @@
+enum ObjectType { Other, User }
+
+struct Object(type: ObjectType);
+struct User extends Object(type = ObjectType.User) {}
+
+struct Base(x: Int) {
+    val first: Int = x + 1;
+    def get(): Int = first
+}
+
+struct Middle(y: Int) extends Base(x = y) {
+    var second: Int = first + 1;
+}
+
+struct Leaf(z: Int) extends Middle(y = z) {}
+
+def main(): Int {
+    val user = new User();
+    val other = user.copy();
+    if (other.type != ObjectType.User) { return 1; }
+    var leaf = new Leaf(4);
+    if (leaf.get() != 5 || leaf.second != 6) { return 2; }
+    leaf.second = 7;
+    if (leaf.second != 7) { return 3; }
+    return 0;
+}

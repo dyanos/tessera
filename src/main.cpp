@@ -445,7 +445,8 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile) {
         const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro", nullptr).string());
         std::ostringstream key;
         key << std::hex << std::hash<std::string>{}(module + "|" + text + "|" + libText + "|" +
-                                                     std::to_string(compilerSize) + ":" + std::to_string(compilerTime));
+                                                     std::to_string(compilerSize) + ":" +
+                                                     std::to_string(static_cast<long long>(compilerTime)));
         const std::filesystem::path stem = std::filesystem::u8path(module).stem();
         const std::filesystem::path irPath = cacheDir / (stem.string() + "-" + key.str() + ".ll");
         if (!std::filesystem::is_regular_file(irPath, ec)) {

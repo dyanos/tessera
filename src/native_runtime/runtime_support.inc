@@ -522,7 +522,7 @@ int csec_digit_value(char ch) {
 int csec_is_keyword(const char* text) {
     if (!text) return 0;
     static const char* const keywords[] = {
-        "import", "class", "extends", "object", "external", "def", "operator", "override", "return",
+        "import", "class", "struct", "extends", "object", "external", "def", "operator", "override", "return",
         "val", "var", "if", "else", "for", "while", "match", "case", "map", "pmap", "filter",
         "reduce", "preduce", "template", "typename", "new", "this", "super", "unsafe", "unatomic",
         "constexpr", "box", "mut", "null", "inner", "outer", "tensor", "to", "until", "and", "or",

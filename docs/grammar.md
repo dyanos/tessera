@@ -160,7 +160,10 @@ param        = identifier ':' type [ '=' expr ] ;           (* a default: evalua
 external-fn  = attribute* 'external' 'def' identifier '(' [ params ] ')' [ ':' type ] ';' ;
 
 class        = 'class' identifier [ '(' [ params ] ')' ] [ 'extends' type ] [ implements ] ( class-body | [ ';' ] ) ;
-struct       = 'struct' identifier [ '(' [ params ] ')' ] [ implements ] ( class-body | [ ';' ] ) ;   (* value type *)
+struct       = 'struct' identifier [ '(' [ params ] ')' ] [ struct-base ] [ implements ] ( class-body | [ ';' ] ) ;
+                                                            (* 'external class' / 'external struct' have no body *)
+struct-base  = 'extends' identifier [ '(' [ parent-arg { ',' parent-arg } ] ')' ] ;
+parent-arg   = identifier '=' expr ;
 implements   = 'implements' identifier { ',' identifier } ;   (* contextual word *)
 object       = 'object' identifier ( block | '=' ( block | expr ) ) ;
                                                             (* the body is a block of statements *)
@@ -501,7 +504,7 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
 - `val a, b = f()` is not accepted; write `a, b = f()`.
 - `inline` and `unatomic` are reserved; `unatomic { ... }` parses as a plain block.
 - A `struct` gets a `copy(field = value, ...)` method when the program calls a method named `copy` and
-  the struct declares none: every field is a parameter whose default is the receiver's value. The
+  the struct declares none: each constructor parameter defaults to the receiver's value. The
   receiver must be a named value (`p.copy(x = 1)`, not `make().copy(x = 1)`).
 - A parameter shadows a field of the same name inside a method.
 - The self-hosted compiler (`selfhost/`) lexes the same words and operators (`break`,

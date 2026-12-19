@@ -1,0 +1,7 @@
+struct Base(tag: Int);
+struct Child(id: Int) extends Base(tag = 1) {}
+
+def main(): Int {
+    val c = new Child(4);
+    return c.copy(tag = 2).tag;
+}

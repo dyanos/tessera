@@ -956,6 +956,32 @@ values are Copy. `template<typename T: I + J>` bounds a type parameter: the argu
 `new C<...>` and of calls of template functions (explicit or inferred from a parameter of type `T`)
 must implement the bounds.
 
+### 16.1. Struct inheritance
+
+`struct S(params) extends B(name = value, ...) implements I` declares a value type
+with one parent struct. The `implements` clause is optional. A class and a struct
+cannot extend one another. Cyclic inheritance is an error.
+
+```ts
+enum ObjectType { Other, User }
+struct Object(type: ObjectType);
+struct User(id: Int) extends Object(type = ObjectType.User) {}
+```
+
+Parent arguments are named. Each value must be a constant or a child constructor
+parameter of the appropriate type. Omitted arguments use the parent's defaults.
+Without parentheses after the parent name, the compiler first forwards child
+parameters of the same name and type, independently of declaration order.
+Unknown names, duplicate arguments and missing required arguments are errors.
+
+The parent is initialized before the child's body fields. Parent fields and
+methods are accessible directly on the child. A same-name forwarded parameter
+denotes one field. Other field shadowing and method overrides are errors.
+An inherited field bound to a constant is read-only. In the example, `new User(7)`
+sets `type` to `ObjectType.User`. The generated `copy` (§19) takes only `id`,
+so copying cannot change the tag. There is no implicit conversion to the parent
+value type. Use an interface for calls that accept several concrete types.
+
 ## 17. Numerics
 
 ### 17.1 Tensor builtins

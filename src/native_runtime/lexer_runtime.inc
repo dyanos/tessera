@@ -737,7 +737,7 @@ static bool csec_lex_is_identifier_part(char ch) {
 
 static bool csec_lex_is_keyword(const std::string& text) {
     static const char* const keywords[] = {
-        "as", "break", "case", "class", "constexpr", "continue", "def", "else",
+        "as", "break", "case", "class", "struct", "constexpr", "continue", "def", "else",
         "external", "false", "filter", "for", "if", "import", "in", "map",
         "match", "new", "object", "operator", "override", "pmap", "preduce",
         "reduce", "return", "super", "template", "this", "true", "typename",
