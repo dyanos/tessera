@@ -1,0 +1,18 @@
+import std.tui
+
+def main(): Int {
+    val clear = tuiClear();
+    if (clear.length() != 7 or clear[0] != 27) { return 1; }
+    val esc = clear.substring(0, 1);
+    if (clear != esc + "[2J" + esc + "[H") { return 2; }
+    if (tuiMove(2, 13) != esc + "[2;13H" or tuiMove(0, 2) != "") { return 3; }
+    if (tuiEraseLine() != esc + "[2K\r") { return 4; }
+    if (tuiColor("ok", 42) != esc + "[38;5;42mok" + esc + "[39m") { return 5; }
+    if (tuiColor("ok", 256) != "ok") { return 6; }
+    if (tuiItem("go", true) != esc + "[7m> go" + esc + "[27m") { return 7; }
+    if (tuiItem("go", false) != "  go") { return 8; }
+    if (tuiProgress(49, 5) != "[##---]") { return 9; }
+    if (tuiProgress(-1, 2) != "[--]" or tuiProgress(120, 2) != "[##]") { return 10; }
+    if (tuiProgress(0, 0) != "" or tuiProgress(50, 4097) != "") { return 11; }
+    return 0;
+}

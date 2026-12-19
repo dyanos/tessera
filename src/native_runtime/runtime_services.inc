@@ -942,6 +942,11 @@ char* csec_expand_imports(const char* path) {
     std::vector<std::filesystem::path> includeStack;
     std::vector<std::filesystem::path> includedFiles;
     std::string expanded = csecExpandImports(std::filesystem::path(path ? path : ""), includeStack, includedFiles);
+    std::string partialError;
+    if (!csec_imports::mergePartialTypes(expanded, partialError)) {
+        std::fprintf(stderr, "Error: %s\n", partialError.c_str());
+        return csec_owned_string("__tess_partial_error !\n");
+    }
     char* result = static_cast<char*>(csecAlloc(expanded.size() + 1));
     if (!result) return nullptr;
     std::memcpy(result, expanded.data(), expanded.size());

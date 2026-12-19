@@ -90,7 +90,7 @@ inline bool isImportLine(const std::string& line) {
 // comment, string, or char literal); it returns how many characters it consumed (0 = one). String
 // contents, including "${...}" (which interpolates a plain variable), are never code.
 template <typename OnCode>
-void scanCode(const std::string& src, OnCode onCode) {
+void scanCode(const std::string& src, OnCode onCode, bool includeBraces = false) {
     int depth = 0;
     size_t i = 0;
     const size_t n = src.size();
@@ -115,10 +115,12 @@ void scanCode(const std::string& src, OnCode onCode) {
             j += (j < n && src[j] == '\\') ? 2 : 1;
             i = (j < n && src[j] == '\'') ? j + 1 : i + 1;
         } else if (c == '{') {
+            if (includeBraces) onCode(i, depth);
             ++depth;
             ++i;
         } else if (c == '}') {
             if (depth > 0) --depth;
+            if (includeBraces) onCode(i, depth);
             ++i;
         } else {
             const size_t used = onCode(i, depth);

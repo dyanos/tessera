@@ -1,0 +1,4 @@
+partial class A {}
+partial struct A {}
+
+def main(): Int = 0

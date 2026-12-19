@@ -34,6 +34,7 @@ pub fn keyword_doc(word: &str) -> Option<&'static str> {
         "def" => "Function declaration.\n\n```tessera\ndef name(a: Int, b: Int): Int { return a + b; }\ndef sq(x: Double): Double = x * x;\n```",
         "val" => "Immutable binding or read-only field. Constructor fields default to `val`. Destructuring uses `val a, b = f();`.",
         "var" => "Mutable binding or field. Use `var i: Int = 0;` in a body or `class Counter(var i: Int = 0)` in a constructor.",
+        "partial" => "Split a class or struct across declarations. Mark every part with `partial` and keep fields, constructor parameters and inheritance together in one part.",
         "class" => "Reference class (owned, move-checked).\n\n```tessera\nclass Point(x: Double, y: Double) extends Base { ... }\n```",
         "struct" => "Value type (Copy).\n\n```tessera\nstruct Pair(a: Int, b: Int);\n```",
         "object" => "Singleton object: `object Config { val n: Int = 3; }`",

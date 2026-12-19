@@ -1,0 +1,4 @@
+partial struct A(x: Int) {}
+partial struct A(y: Int) {}
+
+def main(): Int = 0

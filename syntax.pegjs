@@ -60,7 +60,7 @@ TokenTree
 
 TemplateDeclaration
   = "template" _ "<" _ TemplateParameter (_ "," _ TemplateParameter)* _ ">" _
-    ("def" __ FunctionRest / "class" __ ClassRest / "struct" __ StructRest)
+    ("def" __ FunctionRest / ("partial" __)? "class" __ ClassRest / ("partial" __)? "struct" __ StructRest)
 
 TemplateParameter
   = ("typename" / "class") __ Identifier (_ ":" _ Identifier (_ "+" _ Identifier)*)?   // interface bounds
@@ -83,8 +83,8 @@ Implements
   = "implements" __ Identifier (_ "," _ Identifier)* _
 
 ClassDeclaration
-  = "class" __ ClassRest
-  / "struct" __ StructRest
+  = ("partial" __)? "class" __ ClassRest
+  / ("partial" __)? "struct" __ StructRest
 
 ParameterList
   = "(" _ Parameters? _ ")"

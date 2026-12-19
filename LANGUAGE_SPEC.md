@@ -1247,3 +1247,30 @@ Narrower than the native compiler:
 
 `tests/run_selfhost_concurrency.ps1` runs every fixture in `tests/selfhost_concurrency`
 through both compilers and requires the same exit code (42) from each.
+
+## Partial types
+
+A top-level `partial class` or `partial struct` contributes to one type in the
+compilation unit formed by the entry file and its transitive imports.
+Import each contributing file as usual. The compiler merges the declarations
+before type checking. The word `partial` remains an identifier elsewhere.
+
+```tessera
+partial class Counter(value: Int) {}
+partial class Counter {
+    def score(): Int = value + 1
+}
+
+partial struct Pair {
+    def total(): Int = left + right
+}
+partial struct Pair(left: Int, right: Int) {}
+```
+
+Every part must use `partial`, the same name and kind, a braced body and
+the same template parameter list, if any. Put `template<typename T>`
+before `partial`. External declarations cannot be partial. A single part
+may specify the constructor, inheritance, implemented interfaces and fields.
+The remaining parts contribute methods. Parts can occur in either order.
+Method signatures must be unique across the type, regardless of parameter
+names and return types. Existing rules for member access still apply.

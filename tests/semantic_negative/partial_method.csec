@@ -1,0 +1,4 @@
+partial class A { def f(x: Int): Int = x }
+partial class A { def f(y: Int): Int = y + 1 }
+
+def main(): Int = 0

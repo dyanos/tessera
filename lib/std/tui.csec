@@ -1,0 +1,43 @@
+external def csec_to_string_char(value: Char): String;
+
+private def tuiCsi(): String = csec_to_string_char(27) + "["
+
+def tuiClear(): String = tuiCsi() + "2J" + tuiCsi() + "H"
+
+private def tuiRepeat(mark: String, count: Int): String {
+    var result = "";
+    var chunk = mark;
+    var remaining = count;
+    while (remaining > 0) {
+        if (remaining % 2 == 1) { result = result + chunk; }
+        remaining = remaining / 2;
+        if (remaining > 0) { chunk = chunk + chunk; }
+    }
+    return result;
+}
+
+def tuiMove(row: Int, column: Int): String {
+    if (row < 1 or column < 1) { return ""; }
+    return tuiCsi() + row + ";" + column + "H";
+}
+
+def tuiEraseLine(): String = tuiCsi() + "2K" + "\r"
+
+def tuiColor(text: String, color: Int): String {
+    if (color < 0 or color > 255) { return text; }
+    return tuiCsi() + "38;5;" + color + "m" + text + tuiCsi() + "39m";
+}
+
+def tuiItem(label: String, selected: Boolean): String {
+    if (selected) { return tuiCsi() + "7m> " + label + tuiCsi() + "27m"; }
+    return "  " + label;
+}
+
+def tuiProgress(percent: Int, width: Int): String {
+    if (width < 1 or width > 4096) { return ""; }
+    var level = percent;
+    if (level < 0) { level = 0; }
+    if (level > 100) { level = 100; }
+    val filled = width * level / 100;
+    return "[" + tuiRepeat("#", filled) + tuiRepeat("-", width - filled) + "]";
+}

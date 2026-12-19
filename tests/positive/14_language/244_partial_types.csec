@@ -1,0 +1,13 @@
+import "partial_types.t";
+
+partial class Counter {
+    def score(): Int = value + 1
+}
+
+partial struct Pair(left: Int, right: Int) {}
+
+def main(): Int {
+    val counter = new Counter(20);
+    val pair = new Pair(10, 11);
+    return counter.score() + pair.total();
+}

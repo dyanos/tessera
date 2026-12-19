@@ -597,6 +597,7 @@ static bool csec_check_field_writes(const char* tokens) {
 }
 
 int csec_generate_llvm_module_into(const char* tokens, long long builder) {
+    if (tokens && std::string_view(tokens).find("I:__tess_partial_error\n") == 0) return 1;
     std::string lowered;
     if (tokens && std::strstr(tokens, "K:struct\n")) {
         if (!csec_lower_structs(tokens, lowered)) return -1;

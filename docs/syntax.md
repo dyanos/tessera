@@ -311,6 +311,8 @@ text.toString();
 
 ## Classes, Overloading, And Overriding
 
+Use `partial class` or `partial struct` to split methods across imported files. Mark every declaration and keep constructor, bases and fields together in one part. See [partial types](../LANGUAGE_SPEC.md#partial-types).
+
 Classes and structs store constructor parameters as fields. Use `var` for
 fields you will update. An omitted modifier means `val`. A default value can
 be supplied for either kind of constructor field. Body fields require both a
