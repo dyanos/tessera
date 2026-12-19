@@ -175,7 +175,7 @@ llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType
         { auto elemType = element ? element->getType() : nullptr; value = cg.takeOwned(value, elemType.get()); }
         cg.builder.CreateStore(value, slot);
     }
-    if (cg.isRefcountedType(elementType) || cg.structHoldsCounted(elementType)) {
+    if (cg.isRefcountedType(elementType) || cg.structHoldsCounted(elementType) || !typeIsCopy(elementType)) {
         cg.trackArrayElements(buffer, llvm::ConstantInt::get(i64Type(), count));
     }
     return buffer;
@@ -344,7 +344,12 @@ llvm::Value* codegenDictPayload(ASTNode* expr, const Type* targetType, long long
     value = loadHandleSlot(value, sourceType.get());
     if (!value) return nullptr;
     if (consume && value->getType()->isPointerTy() && unborrow(targetType)->getName() != "String") {
-        value = CodeGenerator::getInstance().takeOwned(value, targetType);
+        auto& cg = CodeGenerator::getInstance();
+        if (arrayElementType(targetType) && cg.stackArrayBase(value)) {
+            value = cg.copyStackBufferToHeap(value);
+            if (cg.arrayDropFunction(targetType)) cg.trackArrayElements(value, cg.arrayLength(value));
+        }
+        value = cg.takeOwned(value, targetType);
     }
     llvm::Type* target = slotType(targetType);
     if (target && (target->isIntegerTy() || target->isFloatingPointTy())) {

@@ -207,13 +207,8 @@ bool isCopyType(const Type* type) {
     if (!type) return true;
     switch (type->getKind()) {
         case Type::Kind::CLASS:
-            // A `struct` is a value type (copied field-by-field, like a C struct), so it is Copy; a
-            // reference `class` owns identity/resources and moves. isStructClassType consults the
-            // class symbol's `isStruct` flag. Nat is an immutable arbitrary-precision number whose
-            // handle is a shared value (like String), so it is Copy too -- `b = a` needs no `<-`.
-            // The built-in number structs Complex/Rational/Quaternion are plain value aggregates too.
-            // Enum values are immutable, so sharing one (even a heap-allocated recursive enum) is a copy.
-            return isStructClassType(type) || enumOfType(type) != nullptr || isInterfaceType(type) ||
+            if (isStructClassType(type)) return !isMoveOnlyStruct(type->getName());
+            return enumOfType(type) != nullptr || isInterfaceType(type) ||
                    type->getName() == "Nat" || type->getName() == "Complex" ||
                    type->getName() == "Rational" || type->getName() == "Quaternion";
         case Type::Kind::ARRAY:
@@ -572,11 +567,29 @@ static std::string fieldPathText(ASTNode* node) {
     return identifierName(node);
 }
 
+static bool dictionaryRead(ASTNode* node) {
+    if (auto* access = dynamic_cast<ArrayAccessNode*>(node))
+        return access->array && isDictType(access->array->getType().get());
+    auto* call = dynamic_cast<MethodCallNode*>(node);
+    return call && call->object && (call->methodName == "get" || call->methodName == "getOr" ||
+        call->methodName == "valueAt") && isDictType(call->object->getType().get());
+}
+
 void TypeChecker::checkOwnedValueUse(ASTNode* node, const std::string& context) {
     if (!node || !isStrictOwnership()) return;
     if (isMoveExpression(node) || isBorrowExpression(node, nullptr)) return;
     auto type = node->getType();
     if (!type || !isMoveCheckedType(type.get())) return;
+    if (dictionaryRead(node)) {
+        reportError("Type error: " + context + " cannot take ownership of a dictionary entry");
+        return;
+    }
+    if (auto* indexed = dynamic_cast<ArrayAccessNode*>(node)) {
+        auto container = indexed->array ? indexed->array->getType() : nullptr;
+        if (container && container->getName() == "Tensor") return;
+        reportError("Type error: " + context + " cannot take ownership of an indexed element");
+        return;
+    }
     if (isFieldPath(node)) {
         reportError("Type error: " + context + " cannot take the owned field '" + fieldPathText(node) +
                     "' by value; borrow it with '&' or copy it with clone(...)");
@@ -592,6 +605,10 @@ void TypeChecker::markMoved(const std::string& name) {
     if (specificationDepth > 0) return;
     auto* state = findOwnership(name);
     if (!state) return;
+    if (state->dictView) {
+        reportError("Type error: cannot move a value owned by a dictionary");
+        return;
+    }
     if (!state->borrows.empty()) {
         reportError("Type error: cannot move '" + name + "' while it is borrowed");
     }
@@ -668,7 +685,7 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
                 reportError("Type error: argument " + std::to_string(i + 1) + " to '" + callName +
                             "' takes ownership of an array it does not own; pass a new array or move a local with '<-'");
             }
-            else if (!argIsMove && argIsNamedValue && isFieldPath(arg)) {
+            else if (!argIsMove && (isFieldPath(arg) || dynamic_cast<ArrayAccessNode*>(arg) || dictionaryRead(arg))) {
                 checkOwnedValueUse(arg, "the call to '" + callName + "'");
             }
             else if (!argIsMove && !argIsBorrow && argIsNamedValue) {
@@ -1045,7 +1062,8 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
         }
     }
 
-    if (node.initializer && !node.isField) {
+    const bool dictView = dictionaryRead(node.initializer.get()) && isMoveCheckedType(node.type.get()) && !node.isField;
+    if (node.initializer && !dictView) {
         checkOwnedValueUse(node.initializer.get(), "initializing '" + node.name + "'");
         std::vector<ASTNode*> branches;
         if (auto* ifNode = dynamic_cast<IfStatementNode*>(node.initializer.get())) {
@@ -1068,6 +1086,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     bindVariable(node.name, node.type, node.isMutable, node.isField ? SymbolType::FIELD : SymbolType::VARIABLE);
     declareOwnership(node.name, node.type);
     auto* local = findOwnership(node.name);
+    local->dictView = dictView;
     local->localTensor = currentReturnType && !node.isField && !node.isMutable &&
         dynamic_cast<ClassInstanceCreationNode*>(node.initializer.get()) && TensorShape::tensor(node.type.get());
     if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node.initializer.get())) {
@@ -1290,7 +1309,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
         // An expression-bodied `def f(): Float = 0.5` returns its last expression.
         if (node.returnType && !node.body->statements.empty()) {
             narrowToFloatTarget(node.returnType.get(), node.body->statements.back().get());
-            if (isFieldPath(node.body->statements.back().get())) {
+            if (isFieldPath(node.body->statements.back().get()) || dictionaryRead(node.body->statements.back().get())) {
                 checkOwnedValueUse(node.body->statements.back().get(), "the result of '" + node.name + "'");
             }
         }
@@ -1610,7 +1629,23 @@ void TypeChecker::visit(ProgramNode& node) {
             }
         }
         else if (auto* classNode = dynamic_cast<ClassDeclarationNode*>(stmtNode)) {
-            ensureClassSymbol(*classNode);
+            auto* owner = ensureClassSymbol(*classNode);
+            auto registerField = [](auto& fields, const auto& field) {
+                fields[field.name] = std::make_unique<Symbol>(field.name,
+                    field.type ? field.type->clone() : std::make_unique<UnknownType>(),
+                    nullptr, field.isMutable, SymbolType::FIELD);
+            };
+            for (const auto& param : classNode->constructorParams) {
+                if (auto* p = dynamic_cast<ParameterNode*>(param.get())) {
+                    registerField(owner->constructorParams, *p);
+                    owner->constructorParamOrder.push_back(p->name);
+                }
+            }
+            if (auto* body = dynamic_cast<ClassBodyNode*>(classNode->body.get())) {
+                for (const auto& field : body->fields) {
+                    if (auto* f = dynamic_cast<VariableDeclarationNode*>(field.get())) registerField(owner->fields, *f);
+                }
+            }
         }
         else if (auto* objectNode = dynamic_cast<ObjectDeclarationNode*>(stmtNode)) {
             auto& cg = CodeGenerator::getInstance();
@@ -1648,23 +1683,13 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
         std::unique_ptr<Type> thisType = std::make_unique<ClassType>(node.name);
         bindVariable("this", thisType, false);
     }
-    if (node.isStruct && isStrictOwnership()) {
-        auto rejectOwned = [&](const std::string& fieldName, const Type* fieldType) {
-            if (fieldType && fieldType->getKind() != Type::Kind::UNKNOWN && isMoveCheckedType(fieldType)) {
-                reportError("Type error: struct '" + node.name + "' cannot hold the owned field '" + fieldName + "' of type '" +
-                            fieldType->getName() + "'; structs are copied, so declare '" + node.name + "' as a class");
-            }
-        };
-        for (auto& param : node.constructorParams) {
-            if (auto* p = dynamic_cast<ParameterNode*>(param.get())) rejectOwned(p->name, p->type.get());
-        }
-        if (auto* body = dynamic_cast<ClassBodyNode*>(node.body.get())) {
-            for (auto& field : body->fields) {
-                if (auto* f = dynamic_cast<VariableDeclarationNode*>(field.get())) rejectOwned(f->name, f->type.get());
-            }
-        }
-    }
-
+    auto validateField = [&](const std::string& name, const Type* type) {
+        if (!type || !isStrictOwnership()) return;
+        if (type->getKind() == Type::Kind::TUPLE && !typeIsCopy(type))
+            reportError("Type error: owned tuple field '" + name + "' requires a named struct");
+        if (node.isStruct && !isMoveOnlyStruct(node.name) && !typeIsCopy(type))
+            reportError("Type error: declare the owned field '" + name + "' with an explicit supported type");
+    };
     for (auto& param : node.constructorParams) {
         if (param) {
             param->accept(*this);
@@ -1672,12 +1697,9 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
             if (!parameterNode) {
                 continue;
             }
-            bindVariable(parameterNode->name, parameterNode->type, false);
+            validateField(parameterNode->name, parameterNode->type.get());
+            bindVariable(parameterNode->name, parameterNode->type, parameterNode->isMutable, SymbolType::FIELD);
             declareOwnership(parameterNode->name, parameterNode->type);
-            if (classSymbol && classSymbol->constructorParams.count(parameterNode->name) == 0) {
-                classSymbol->constructorParams[parameterNode->name] =
-                    std::make_unique<Symbol>(parameterNode->name, parameterNode->type ? parameterNode->type->clone() : std::make_unique<UnknownType>(), nullptr, false, SymbolType::FIELD);
-            }
         }
     }
     auto* classBody = dynamic_cast<ClassBodyNode*>(node.body.get());
@@ -1690,11 +1712,9 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
             if (!fieldNode) {
                 continue;
             }
+            classSymbol->fields.erase(fieldNode->name);
             fieldNode->accept(*this);
-            if (classSymbol && classSymbol->fields.count(fieldNode->name) == 0) {
-                classSymbol->fields[fieldNode->name] =
-                    std::make_unique<Symbol>(fieldNode->name, fieldNode->type ? fieldNode->type->clone() : std::make_unique<UnknownType>(), nullptr, fieldNode->isMutable, SymbolType::FIELD);
-            }
+            validateField(fieldNode->name, fieldNode->type.get());
         }
         for (auto& method : classBody->methods) {
             if (!method) {
@@ -1918,8 +1938,11 @@ void TypeChecker::visit(ReturnStatementNode& node) {
                         "' escapes its function; return the value itself (move it with '<-' at the "
                         "call site) or return an owned copy with clone(" + name + ")");
         }
-        if (isFieldPath(node.expression.get())) checkOwnedValueUse(node.expression.get(), "return");
+        if (isFieldPath(node.expression.get()) || dynamic_cast<ArrayAccessNode*>(node.expression.get()) ||
+            dictionaryRead(node.expression.get())) checkOwnedValueUse(node.expression.get(), "return");
         if (auto* id = dynamic_cast<IdentifierNode*>(node.expression.get())) {
+            if (auto* state = findOwnership(id->value); state && state->dictView)
+                reportError("Type error: cannot return an entry owned by a dictionary");
             Symbol* source = CodeGenerator::getInstance().symbolTable.lookup(id->value);
             const bool returnsBorrow = currentReturnType && (currentReturnType->getKind() == Type::Kind::BORROW ||
                                                               currentReturnType->getKind() == Type::Kind::MUTABLE_BORROW);
@@ -2682,6 +2705,10 @@ void TypeChecker::visit(MethodCallNode& node) {
                 owner = isInterfaceType(receiverType.get()) ? receiverType->getName() : declaredClassName(receiverType->getName());
             }
         }
+        if (node.methodName == "copy" && isMoveOnlyStruct(owner) && table.lookupClass(owner) && !table.lookupClass(owner)->methods.count("copy")) {
+            reportError("Type error: cannot copy a move-only struct '" + owner + "'");
+            return;
+        }
         if (!expandArguments(node.arguments, kind, owner, node.methodName, node.line, node.object.get())) return;
     }
     {
@@ -2717,6 +2744,8 @@ void TypeChecker::visit(MethodCallNode& node) {
             const Type* expectedArg = candidates.size() == 1 ? candidates[0][i] : nullptr;
             visitExpecting(node.arguments[i].get(), expectedArg);
             coerceToInterface(node.arguments[i], expectedArg);
+            if (expectedArg && isMoveCheckedType(expectedArg))
+                checkOwnedValueUse(node.arguments[i].get(), "method '" + node.methodName + "'");
         }
     }
     if (node.object) {
@@ -2786,7 +2815,7 @@ void TypeChecker::visit(IdentifierNode& node) {
         reportError("Type error: the ghost variable '" + node.value + "' exists only in specifications; compiled code cannot use it");
     }
     rememberTensor(&node, nullptr);
-    checkIdentifierUse(node.value);
+    if (!visitingMemberName) checkIdentifierUse(node.value);
     const auto base = node.value.substr(0, node.value.find('.'));
     if (auto* state = findOwnership(base)) {
         const bool frozen = std::any_of(state->borrows.begin(), state->borrows.end(),
@@ -3164,7 +3193,10 @@ void TypeChecker::visit(DictLiteralNode& node) {
             }
         }
         if (node.keys[i]) node.keys[i]->accept(*this);
-        if (node.values[i]) node.values[i]->accept(*this);
+        if (node.values[i]) {
+            node.values[i]->accept(*this);
+            checkOwnedValueUse(node.values[i].get(), "dictionary literal");
+        }
     }
     if (expected) {
         for (size_t i = 0; i < node.keys.size(); ++i) {
@@ -3233,7 +3265,13 @@ void TypeChecker::visit(ClassInstanceCreationNode& node) {
         for (size_t i = 0; i < node.arguments.size(); ++i) {
             if (!node.arguments[i]) continue;
             visitExpecting(node.arguments[i].get(), candidates.size() == 1 ? candidates[0][i] : nullptr);
-            coerceToInterface(node.arguments[i], candidates.size() == 1 ? candidates[0][i] : nullptr);
+            const Type* expected = candidates.size() == 1 ? candidates[0][i] : nullptr;
+            coerceToInterface(node.arguments[i], expected);
+            if (expected && isMoveCheckedType(expected)) {
+                if (isBorrowExpression(node.arguments[i].get()))
+                    reportError("Type error: cannot store a borrow in an owning constructor field");
+                else checkOwnedValueUse(node.arguments[i].get(), "constructor of '" + node.className + "'");
+            }
         }
     }
     {
@@ -3254,6 +3292,36 @@ void TypeChecker::visit(ArrayCreationExpressionNode& node) {
     checkTypeResolved(node.getType(), "array creation expression");
 }
 
+void TypeChecker::checkFieldWrite(ASTNode* target) {
+    const auto* original = target;
+    auto& table = CodeGenerator::getInstance().symbolTable;
+    while (target) {
+        auto* access = dynamic_cast<AccessFieldNode*>(target);
+        auto type = access && access->base ? stripBorrow(access->base->getType()) : nullptr;
+        const Symbol* field = nullptr;
+        if (type && type->getKind() == Type::Kind::CLASS) {
+            const auto name = identifierName(access->field.get());
+            std::set<std::string> seen;
+            for (auto* owner = table.lookupClass(type->getName()); owner && seen.insert(owner->name).second;) {
+                if (owner->fields.count(name)) field = owner->fields.at(name).get();
+                else if (owner->constructorParams.count(name)) field = owner->constructorParams.at(name).get();
+                if (field || owner->superClassName.empty()) break;
+                owner = table.lookupClass(owner->superClassName);
+            }
+        } else if (auto* id = dynamic_cast<IdentifierNode*>(target)) {
+            field = table.lookup(id->value);
+            if (field && field->symbolType == SymbolType::VARIABLE && !field->isMutable && target == original)
+                reportError("Type error: cannot reassign immutable binding '" + id->value + "'");
+        }
+        if (field && field->symbolType == SymbolType::FIELD && !field->isMutable) {
+            reportError("Type error: cannot assign to read-only field " + field->name);
+            return;
+        }
+        if (!type || !isStructClassType(type.get())) break;
+        target = access->base.get();
+    }
+}
+
 void TypeChecker::visit(AssignmentExpressionNode& node) {
     auto* previous = writeTarget;
     writeTarget = node.left.get();
@@ -3268,19 +3336,8 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
         node.left->accept(*this);
     }
     writeTarget = previous;
-    if (auto* id = dynamic_cast<IdentifierNode*>(node.left.get())) {
-        auto& table = CodeGenerator::getInstance().symbolTable;
-        auto* cls = table.getEnclosingClassSymbol();
-        auto* target = table.lookup(id->value);
-        if (cls && cls->isStruct && target && target->symbolType == SymbolType::FIELD && isBoundParentField(cls->name, id->value))
-            reportError("Type error: cannot assign to read-only field " + id->value);
-    }
-    if (auto* access = dynamic_cast<AccessFieldNode*>(node.left.get())) {
-        auto type = access->base->getType();
-        auto* field = dynamic_cast<IdentifierNode*>(access->field.get());
-        if (type && field && isBoundParentField(type->getName(), field->value))
-            reportError("Type error: cannot assign to read-only field " + field->value);
-    }
+    checkFieldWrite(node.left.get());
+
     if (const auto reference = tensorLifetimeUses.find(node.left.get()); reference != tensorLifetimeUses.end()) {
         const auto* original = dynamic_cast<const ClassInstanceCreationNode*>(reference->second);
         auto* replacement = dynamic_cast<ClassInstanceCreationNode*>(node.right.get());
@@ -3328,6 +3385,11 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
     const std::string leftName = identifierName(node.left.get());
     const std::string rightName = movedOrBorrowedIdentifier(node.right.get());
     const bool rightIsMoveChecked = rightType && isMoveCheckedType(rightType.get());
+    if (rightIsMoveChecked && (isFieldPath(node.right.get()) || dynamic_cast<ArrayAccessNode*>(node.right.get()) ||
+        dictionaryRead(node.right.get())))
+        checkOwnedValueUse(node.right.get(), "assignment");
+    if (rightIsMoveChecked && !leftName.empty() && leftName == rightName)
+        reportError("Type error: cannot move '" + leftName + "' into itself");
     if (isBorrowType(rightType.get()) && (node.op == "=" || node.op == "<-")) {
         auto leftType = node.left ? node.left->getType() : nullptr;
         if (isBorrowType(leftType.get()) &&
@@ -3393,6 +3455,7 @@ void TypeChecker::visit(PostfixExpressionNode& node) {
     if (node.expression) {
         node.expression->accept(*this);
     }
+    if (node.op == "++" || node.op == "--") checkFieldWrite(node.expression.get());
     writeTarget = savedTarget;
     if (node.op == "++" || node.op == "--") changeShapeBinding(identifierName(node.expression.get()), nullptr);
     node.type = node.expression ? node.expression->getType() : std::make_unique<UnknownType>();
@@ -3407,6 +3470,7 @@ void TypeChecker::visit(PrefixExpressionNode& node) {
     if (node.expression) {
         node.expression->accept(*this);
     }
+    if (node.op == "++" || node.op == "--" || node.op == "&mut") checkFieldWrite(node.expression.get());
     writeTarget = savedTarget;
     if (slice && slice->hasSlice() && (node.op == "&" || node.op == "&mut")) {
         auto* access = slice;
@@ -3445,7 +3509,8 @@ void TypeChecker::visit(PrefixExpressionNode& node) {
                             "'; pass it on with '&' or copy it with clone(...)");
             }
         }
-        if (isStrictOwnership() && isFieldPath(node.expression.get())) {
+        if (isStrictOwnership() && (isFieldPath(node.expression.get()) || dynamic_cast<ArrayAccessNode*>(node.expression.get()) ||
+            dictionaryRead(node.expression.get()))) {
             auto movedType = node.expression->getType();
             if (movedType && isMoveCheckedType(movedType.get())) {
                 reportError("Type error: cannot move out of the field '" + fieldPathText(node.expression.get()) +
@@ -3770,6 +3835,7 @@ void TypeChecker::visit(ArrayLiteralNode& node) {
         if (element) {
             visitExpecting(element.get(), expectedElement);
             coerceToInterface(element, expectedElement);
+            checkOwnedValueUse(element.get(), "array literal");
         }
     }
     if (isInterfaceType(expectedElement) && !node.elements.empty()) {

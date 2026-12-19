@@ -796,9 +796,7 @@ std::string expandImports(
         std::string line = source.substr(lineStart, lineEnd - lineStart);
         const std::string trimmedLine = trimAscii(line);
         if (trimmedLine.rfind("import macro ", 0) == 0) {
-            std::string target = trimAscii(trimmedLine.substr(13));
-            if (!target.empty() && target.back() == ';') target = trimAscii(target.substr(0, target.size() - 1));
-            if (target.size() >= 2 && target.front() == '"' && target.back() == '"') target = target.substr(1, target.size() - 2);
+            std::string target = csec_imports::splitImport(trimmedLine.substr(13)).target;
             const auto modulePath = resolveImportPath(canonicalPath, target, workingDirectory);
             std::error_code moduleEc;
             const bool foundModule = std::filesystem::is_regular_file(modulePath, moduleEc);
@@ -1915,7 +1913,7 @@ int main(int argc, char** argv) {
             Lexer scanLexer(code);
             std::vector<Token> scanTokens = scanLexer.tokenize();
             Parser scanParser(scanTokens);
-            auto scanned = scanParser.parse();
+            auto scanned = scanParser.parse(true);
             std::string error;
             wrappers = macros::procWrapperSource(scanned.get(), error);
             if (!error.empty()) {
@@ -1937,18 +1935,20 @@ int main(int argc, char** argv) {
     // 肄붾뱶 ?앹꽦
     Lexer lexer(code);
     std::vector<Token> tokens = lexer.tokenize();
+    bool lexFailed = false;
     for (const auto& token : tokens) {
         if (token.type == TokenType::UNKNOWN) {
             std::cerr << "Lexing failed: unknown token '" << token.value
                       << "' at line " << token.line << ", column " << token.column << std::endl;
-            return 1;
+            lexFailed = true;
         }
     }
+    if (lexFailed) return 1;
 
     std::unique_ptr<ASTNode> ast;
     try {
         Parser parser(tokens);
-        ast = parser.parse();
+        ast = parser.parse(true);
     }
     catch (const std::exception& e) {
         std::cerr << "Parsing failed: " << e.what() << std::endl;

@@ -1,0 +1,21 @@
+class Counter(var count: Int = 1, val id: Int = 2) {
+    var total: Int = 0;
+    val limit: Int = 10;
+}
+
+struct Score(val id: Int, var points: Int) {
+    var bonus: Int = 1;
+}
+
+def main(): Int {
+    var counter = new Counter();
+    if (counter.count != 1 || counter.id != 2) { return 1; }
+    counter.count = 4;
+    counter.total = 7;
+    var score = new Score(2, 3);
+    score.points = 6;
+    score.bonus = 2;
+    if (counter.count != 4 || counter.total != 7) { return 2; }
+    if (score.points != 6 || score.bonus != 2) { return 3; }
+    return 0;
+}

@@ -1,8 +1,8 @@
-struct Point(x: Int, y: Int) {
+struct Point(var x: Int, y: Int) {
     def sum(): Int { return x + y; }
 }
 
-class Segment(start: Point, end: Point) {
+class Segment(start: Point, var end: Point) {
     def delta(): Int { return end.sum() - start.sum(); }
 }
 

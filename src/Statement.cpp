@@ -527,7 +527,7 @@ std::unique_ptr<BlockNode> Parser::parseBlock() {
 				", column " + std::to_string(openingBrace.column));
 			return nullptr;
 		}
-		auto stmt = parseStatement();
+		auto stmt = parseNextStatement(false);
 		if (stmt) {
 			block->statements.push_back(std::move(stmt));
 		}

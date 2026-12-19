@@ -44,13 +44,13 @@ lower learning cost, which is the stated goal.
 
 | Category | Examples | Assignment | Passed to fn | Destroyed |
 |---|---|---|---|---|
-| **Copy** | `Int Long Float Double Bool Char Byte Short`, structs | implicit copy (a struct retains the shared values it holds) | by value (copy) | a struct releases the shared values it holds |
+| **Copy** | `Int Long Float Double Bool Char Byte Short`, structs with only copyable fields | implicit copy (a struct retains the shared values it holds) | by value (copy) | a struct releases the shared values it holds |
 | **Owned (move)** | `box T`, reference classes, arrays/vectors, `Tensor`, `Dict`, `Set`, `Map`, `List`, `Shared<T>`, `Weak<T>` | **move** (`<-`) | move (`<-`, callee drops it) or `&`/`&mut` (borrow) | scope exit, reassignment, or the owner's drop |
 | **Shared immutable** | `String`, heap enums (recursive or with non-scalar payloads, e.g. `Option<String>`), escaping closures, interface values | implicit copy (reference count +1) | borrowed (+0) | when the last reference goes |
 | **Borrow** | `&T`, `&mut T` | copy of the reference (still lexically bound) | by value | nothing (non-owning) |
 
-One rule covers the two owned categories: a value that can change has exactly one owner and moves;
-a value that cannot change is copied freely. Shared immutable values are reference counted by the
+An owned resource has one owner. A binding's mutability controls reassignment independently of
+whether its value can be copied. Shared immutable values are reference counted by the
 runtime (`csec_rc_*`, keyed by address); values the runtime does not track (literals, borrowed
 runtime pointers, foreign externals) are never freed. Reference cycles cannot form: shared
 immutable values cannot point back at themselves, and a `Shared<T>` payload must be a Copy or shared
@@ -69,8 +69,9 @@ this treatment.
 
 A `struct` may hold numbers, other structs and shared immutable values (`String`, enums, closures,
 interface values); every copy of the struct retains them and every struct storage that goes away
-(local, field, temporary, boxed interface value) releases them. A struct cannot hold an owned
-(move) value; declare it as a class instead.
+(local, field, temporary, boxed interface value) releases them. A struct containing an owned
+field moves as a unit. This rule propagates through nested structs. Passing a named array
+to a constructor requires `new Bag(<- items)`. The owner releases its fields recursively.
 
 Rules the type checker enforces for owned values: binding or passing a named owned value needs `<-`
 (or `&`, or `clone(...)`); an owned field cannot be taken by value or moved out (borrow it with

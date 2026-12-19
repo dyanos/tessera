@@ -66,6 +66,16 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     }
 
     llvm::Value* targetPtr = leftValue;
+    if (op == "<-") {
+        auto& cg = CodeGenerator::getInstance();
+        auto sourceType = right->getType();
+        if (sourceType && !typeIsCopy(sourceType.get()) && sourceType->getKind() != Type::Kind::BOX) {
+            cg.noteMoved(rightValue);
+            if (auto* id = dynamic_cast<IdentifierNode*>(right.get())) {
+                if (auto* symbol = cg.symbolTable.lookup(id->value)) cg.noteMoved(symbol->value);
+            }
+        }
+    }
     if (auto* id = dynamic_cast<IdentifierNode*>(left.get())) {
         auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(id->value);
         if (!symbolOpt || !symbolOpt->value) {
@@ -152,6 +162,9 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     }
 
     llvm::Type* targetType = CodeGenerator::getInstance().getLLVMType(left->getType().get());
+    if (auto leftType = left->getType(); leftType && leftType->getKind() == Type::Kind::ARRAY) {
+        targetType = llvm::PointerType::getUnqual(CodeGenerator::getInstance().context);
+    }
     if (auto leftType = left->getType(); leftType && leftType->getKind() == Type::Kind::CLASS && !isStructClassType(leftType.get())) {
         targetType = getABIStorageType(leftType.get());
     }
@@ -210,6 +223,26 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
         auto fieldType = left->getType();
         if (!fieldType || !cg.isRefcountedType(fieldType.get())) rightValue = cg.takeOwned(rightValue, fieldType.get());
+        const bool arrayTarget = fieldType && (fieldType->getKind() == Type::Kind::ARRAY ||
+            (fieldType->getKind() == Type::Kind::GENERIC && (fieldType->getName() == "Array" || fieldType->getName() == "Vector")));
+        if (arrayTarget && cg.stackArrayBase(rightValue)) {
+            rightValue = cg.copyStackBufferToHeap(rightValue);
+            if (cg.arrayDropFunction(fieldType.get())) cg.trackArrayElements(rightValue, cg.arrayLength(rightValue));
+        }
+        if (arrayTarget && dynamic_cast<IdentifierNode*>(left.get()) && !fieldTarget) {
+            auto* slot = llvm::dyn_cast<llvm::AllocaInst>(targetPtr);
+            if (!slot || !slot->getAllocatedType()->isPointerTy() || !cg.hasDropFlag(slot)) {
+                cg.reportError("Cannot rebind an array without an owning slot");
+                return nullptr;
+            }
+            auto* previous = cg.builder.CreateLoad(targetType, targetPtr, "array.previous");
+            auto* flag = cg.dropFlagInCurrentFunction(slot);
+            auto* live = cg.builder.CreateLoad(cg.builder.getInt1Ty(), flag);
+            cg.builder.CreateStore(rightValue, targetPtr);
+            cg.builder.CreateStore(cg.builder.getTrue(), flag);
+            cg.emitOwnedValueDrop(cg.builder.CreateSelect(live, previous, llvm::Constant::getNullValue(targetType)), fieldType.get());
+            return rightValue;
+        }
         if (stringLocal && fieldType && fieldType->getKind() == Type::Kind::GENERIC &&
             (fieldType->getName() == "Dict" || fieldType->getName() == "Set") && isStrictOwnership()) {
             llvm::Value* previous = cg.builder.CreateLoad(targetType, targetPtr, "dict.previous");
@@ -250,7 +283,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
             cg.builder.CreateStore(rightValue, targetPtr);
             return rightValue;
         }
-        if (fieldTarget && fieldType && !typeIsCopy(fieldType.get())) {
+        if ((fieldTarget || arrayElementTarget) && fieldType && !typeIsCopy(fieldType.get())) {
             rightValue = cg.copyStackBufferToHeap(rightValue);
             llvm::Value* previous = cg.builder.CreateLoad(targetType, targetPtr, "field.previous");
             cg.builder.CreateStore(rightValue, targetPtr);

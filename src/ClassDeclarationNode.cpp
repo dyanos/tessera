@@ -101,7 +101,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
             return nullptr;
         }
 
-        classSymbol->constructorParams[f->name] = std::make_unique<Symbol>(f->name, f->type->clone(), nullptr, false, SymbolType::FIELD);
+        classSymbol->constructorParams[f->name] = std::make_unique<Symbol>(f->name, f->type->clone(), nullptr, f->isMutable, SymbolType::FIELD);
         classSymbol->constructorParamOrder.push_back(f->name);
     }
 
@@ -254,7 +254,7 @@ bool ClassDeclarationNode::predeclareLayout() {
     if (classSymbol->constructorParamOrder.empty()) {
         for (auto& field : constructorParams) {
             auto* f = dynamic_cast<ParameterNode*>(field.get());
-            classSymbol->constructorParams[f->name] = std::make_unique<Symbol>(f->name, f->type->clone(), nullptr, false, SymbolType::FIELD);
+            classSymbol->constructorParams[f->name] = std::make_unique<Symbol>(f->name, f->type->clone(), nullptr, f->isMutable, SymbolType::FIELD);
             classSymbol->constructorParamOrder.push_back(f->name);
         }
     }
@@ -414,7 +414,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         if (!param) {
             continue;
         }
-        bindField(param->name, param->type, false);
+        bindField(param->name, param->type, param->isMutable);
     }
 
     // Body fields in the same order as the struct layout, including inherited fields, so a method
@@ -442,7 +442,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
             cg.builder.CreateStore(argValue, paramSlot);
             argValue = paramSlot;
         }
-        if (isStrictOwnership() && !isStructClassType(paramNode->type.get()) && !typeIsCopy(paramNode->type.get())) {
+        if (isStrictOwnership() && !typeIsCopy(paramNode->type.get())) {
             ownedParameters.emplace_back(argValue, paramNode->type->clone());
         }
         cg.symbolTable.addSymbol(

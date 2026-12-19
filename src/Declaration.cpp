@@ -53,7 +53,7 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 
 		std::vector<std::unique_ptr<ParameterNode>> constructorParams;
 		if (match(TokenType::OPERATOR, "(")) {
-			constructorParams = parseParameterList();
+			constructorParams = parseParameterList(true);
 			expect(TokenType::OPERATOR, ")");
 		}
 

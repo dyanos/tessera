@@ -262,7 +262,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         return nullptr;
     }
 
-    llvm::Value* basePtr = thisSymbol->value;
+    llvm::Value* basePtr = isStructClassType(baseType.get()) ? thisSymbol->value : baseIdentifier->codegen();
     if (!basePtr || !basePtr->getType()->isPointerTy()) {
         std::cerr << "Error: Base object value is not a pointer" << std::endl;
         return nullptr;

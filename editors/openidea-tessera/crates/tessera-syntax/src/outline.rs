@@ -281,7 +281,8 @@ impl<'a> Scanner<'a> {
                 _ => {}
             }
             if depth == 0 && self.is_ident(i) && self.text(i + 1) == ":" {
-                let start = self.t(i).range.start;
+                let explicit = kind == DeclKind::Field && matches!(self.text(i - 1), "val" | "var");
+                let start = self.t(if explicit { i - 1 } else { i }).range.start;
                 let d = self.push_decl(i, kind, start, parent);
                 // Signature: `name: Type` up to the next top-level `,` or the `)`.
                 let mut j = i + 2;
@@ -299,7 +300,9 @@ impl<'a> Scanner<'a> {
                 let end = self.t(j.saturating_sub(1).max(i)).range.end;
                 self.decls[d].range = start..end;
                 self.decls[d].signature = collapse_ws(&self.src[start..end]);
-                if kind == DeclKind::Field {
+                if explicit {
+                    self.decls[d].mutable = self.text(i - 1) == "var";
+                } else if kind == DeclKind::Field {
                     self.decls[d].signature = format!("val {}", self.decls[d].signature);
                 }
             }

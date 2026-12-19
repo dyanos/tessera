@@ -232,6 +232,9 @@ llvm::Value* PrefixExpressionNode::codegen() {
             auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(id->value);
             if (symbol && symbol->value) {
                 if (symbol->type && TensorRuntime::isTensorTypeName(symbol->type->getName())) return value;
+                if (symbol->type && (symbol->type->getKind() == Type::Kind::ARRAY ||
+                    (symbol->type->getKind() == Type::Kind::GENERIC &&
+                     (symbol->type->getName() == "Array" || symbol->type->getName() == "Vector")))) return value;
                 // An immutable borrow of a pointer-valued local kept in a slot (String, array, …)
                 // yields the loaded pointer, so the reference is the underlying object — matching how
                 // class objects (bound as direct pointers) already behave, and letting member access

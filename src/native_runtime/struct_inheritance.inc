@@ -60,6 +60,7 @@ static bool csec_lower_structs(const char* tokens, std::string& output) {
             if (!op(j, "(")) return true;
             ++j;
             while (!op(j, ")")) {
+                if (!args && (kw(j, "var") || kw(j, "val"))) ++j;
                 if (kind(j) != 'I') return false;
                 auto field = text(j++);
                 if (!args) {

@@ -167,7 +167,7 @@ llvm::Value* ArrayAccessNode::codegen() {
 
         llvm::Type* elementType = elementIsArrayLike(elementTypeInfo.get())
             ? static_cast<llvm::Type*>(llvm::PointerType::getUnqual(cg.context))
-            : cg.getLLVMType(elementTypeInfo.get());
+            : getABIStorageType(elementTypeInfo.get());
         if (!elementType) {
             std::cerr << "Error: Invalid array element type" << std::endl;
             return nullptr;
@@ -286,7 +286,7 @@ llvm::Value* ArrayAccessNode::codegenElementPointer() {
         if (!elementTypeInfo) return nullptr;
         llvm::Type* elementType = elementIsArrayLike(elementTypeInfo.get())
             ? static_cast<llvm::Type*>(llvm::PointerType::getUnqual(cg.context))
-            : cg.getLLVMType(elementTypeInfo.get());
+            : getABIStorageType(elementTypeInfo.get());
         llvm::Value* indexValue = spec->index->codegen();
         if (!elementType || !indexValue) return nullptr;
         llvm::Value* element = cg.builder.CreateGEP(elementType, currentValue, indexValue, "arrayelem.addr");

@@ -4,6 +4,7 @@
 #include "utils.h"
 
 #include <iostream>
+#include <algorithm>
 
 #include "all_ast.h"
 #include "enum_nodes.h"
@@ -15,24 +16,64 @@
 Parser::Parser(std::vector<Token>& tokens)
 	: tokens(tokens), position(0) {}
 
-std::unique_ptr<ASTNode> Parser::parse() {
+std::unique_ptr<ASTNode> Parser::parse(bool recover) {
+	recoverErrors = recover;
+	tokens.erase(std::remove_if(tokens.begin(), tokens.end(), [](const Token& token) {
+		return token.type == TokenType::COMMENT;
+	}), tokens.end());
 	auto program = std::make_unique<ProgramNode>();
 	collectMacroDefinitions();
 	while (!isAtEnd()) {
-		if (tokens[position].type == TokenType::COMMENT) {
-			++position;
-			continue;
-		}
 		if (check(TokenType::OPERATOR, "[%")) {
 			parseSpecificationDeclarations(program->statements);
 			continue;
 		}
-		auto stmt = parseTopStatement();
+		auto stmt = parseNextStatement(true);
 		if (stmt) {
 			program->statements.push_back(std::move(stmt));
 		}
 	}
+	if (syntaxErrors) throw std::runtime_error(std::to_string(syntaxErrors) + " syntax error(s)");
 	return program;
+}
+
+std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
+	const size_t start = position;
+	const size_t savedStack = positionStack.size();
+	const int savedDepth = specificationParseDepth;
+	try {
+		return topLevel ? parseTopStatement() : parseStatement();
+	}
+	catch (const SyntaxError&) {
+		if (!recoverErrors) throw;
+		++syntaxErrors;
+		positionStack.resize(savedStack);
+		specificationParseDepth = savedDepth;
+		if (topLevel) templateTypeParams.clear();
+		int braces = 0;
+		for (size_t i = start; i < position; ++i) {
+			if (tokens[i].type != TokenType::OPERATOR) continue;
+			if (tokens[i].value == "{") ++braces;
+			if (tokens[i].value == "}" && braces) --braces;
+		}
+		while (!isAtEnd()) {
+			if (!braces && position > start && (check(TokenType::KEYWORD, "def") ||
+				check(TokenType::KEYWORD, "var") || check(TokenType::KEYWORD, "val") ||
+				check(TokenType::KEYWORD, "return") || check(TokenType::KEYWORD, "class") ||
+				check(TokenType::KEYWORD, "struct"))) break;
+			if (check(TokenType::OPERATOR, "}")) {
+				if (!braces && !topLevel) break;
+				advance();
+				if (!braces || --braces == 0) break;
+				continue;
+			}
+			if (check(TokenType::OPERATOR, "{")) ++braces;
+			const bool end = !braces && check(TokenType::OPERATOR, ";");
+			advance();
+			if (end) break;
+		}
+		return nullptr;
+	}
 }
 
 std::unique_ptr<Type> Parser::parseType() {
@@ -587,7 +628,9 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 		}
 		else if (match(TokenType::KEYWORD, "val") || match(TokenType::KEYWORD, "var")) {
 			bool isMutable = previous().value == "var";
-			classBody->fields.push_back(parseVariableDeclaration(isMutable));
+			auto field = parseVariableDeclaration(isMutable);
+			field->isField = true;
+			classBody->fields.push_back(std::move(field));
             match(TokenType::OPERATOR, ";");
 		}
 		else {
@@ -635,11 +678,13 @@ std::vector<std::unique_ptr<ASTNode>> Parser::parseCallParameterList()
 	return arguments;
 }
 
-std::vector<std::unique_ptr<ParameterNode>> Parser::parseParameterList() {
+std::vector<std::unique_ptr<ParameterNode>> Parser::parseParameterList(bool constructor) {
 	std::vector<std::unique_ptr<ParameterNode>> parameters;
 
 	if (!check(TokenType::OPERATOR, ")")) {
 		do {
+			const bool mutableField = constructor && match(TokenType::KEYWORD, "var");
+			if (constructor && !mutableField) match(TokenType::KEYWORD, "val");
 			expect(TokenType::IDENTIFIER);
 			std::string paramName = previous().value;
 
@@ -649,6 +694,7 @@ std::vector<std::unique_ptr<ParameterNode>> Parser::parseParameterList() {
 
 			auto parameter = std::make_unique<ParameterNode>(paramName, paramType->clone());
 			parameter->line = paramLine;
+			parameter->isMutable = mutableField;
 			if (match(TokenType::OPERATOR, "=")) {
 				parameter->defaultValue = parseExpression();
 			}

@@ -639,7 +639,11 @@ int csec_find_decl_body_start(const char* tokens, int ordinal) {
            csec_native_token_is(tokens, ordinal, 'K', "unatomic") || csec_native_token_is(tokens, ordinal, 'K', "constexpr")) {
         ++ordinal;
     }
+    int parens = 0;
     for (int cursor = ordinal; cursor < tokenCount; ++cursor) {
+        if (csec_native_token_is(tokens, cursor, 'O', "(")) ++parens;
+        if (csec_native_token_is(tokens, cursor, 'O', ")") && parens) --parens;
+        if (parens) continue;
         if (cursor > ordinal && csec_native_starts_top_level_declaration(tokens, cursor)) return -1;
         if (csec_native_token_is(tokens, cursor, 'O', "{")) return cursor + 1;
         if (csec_native_token_is(tokens, cursor, 'O', ";")) return -1;

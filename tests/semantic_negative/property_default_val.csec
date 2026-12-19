@@ -1,0 +1,7 @@
+struct Point(x: Int) {}
+
+def main(): Int {
+    var point = new Point(0);
+    point.x = 1;
+    return 0;
+}

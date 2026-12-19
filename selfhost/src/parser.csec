@@ -232,14 +232,17 @@ def findDeclBodyStart(tokens: String, ordinal: Int): Int {
 
 def findDeclBodyStartSlow(tokens: String, ordinal: Int): Int {
     var cursor: Int = ordinal;
+    var parens: Int = 0;
     while (tokenKindAt(tokens, cursor) != kindEof()) {
-        if (cursor > ordinal and startsTopLevelDeclaration(tokens, cursor)) {
+        if (tokenIs(tokens, cursor, kindOperator(), "(")) { parens = parens + 1; }
+        if (tokenIs(tokens, cursor, kindOperator(), ")") and parens > 0) { parens = parens - 1; }
+        if (parens == 0 and cursor > ordinal and startsTopLevelDeclaration(tokens, cursor)) {
             return -1;
         }
-        if (tokenIs(tokens, cursor, kindOperator(), "{")) {
+        if (parens == 0 and tokenIs(tokens, cursor, kindOperator(), "{")) {
             return cursor + 1;
         }
-        if (tokenIs(tokens, cursor, kindOperator(), ";")) {
+        if (parens == 0 and tokenIs(tokens, cursor, kindOperator(), ";")) {
             return -1;
         }
         cursor = cursor + 1;

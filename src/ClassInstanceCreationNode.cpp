@@ -620,7 +620,11 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         if (!value) {
             value = llvm::Constant::getNullValue(targetType);
         }
-        if (targetType->isPointerTy()) value = cg.copyStackBufferToHeap(value);
+        if (targetType->isPointerTy()) {
+            const bool stackArray = cg.stackArrayBase(value) != nullptr;
+            value = cg.copyStackBufferToHeap(value);
+            if (stackArray && cg.arrayDropFunction(fieldType.get())) cg.trackArrayElements(value, cg.arrayLength(value));
+        }
         value = cg.takeOwned(value, fieldType.get());
         value = coerceForStore(value, targetType);
         if (!value || value->getType() != targetType) {

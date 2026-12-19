@@ -12,6 +12,7 @@
 // variable that happens to share the alias name keeps working (`df.length`). The rewrite skips
 // comments, string and char literals (string contents are never rewritten), and the import lines.
 
+#include <algorithm>
 #include <cctype>
 #include <map>
 #include <filesystem>
@@ -52,14 +53,15 @@ struct ImportSpec {
 inline ImportSpec splitImport(std::string rest) {
     ImportSpec spec;
     rest = trimAscii(rest);
-    if (!rest.empty() && rest.back() == ';') rest = trimAscii(rest.substr(0, rest.size() - 1));
-    size_t equals = std::string::npos;
-    if (!rest.empty() && (rest[0] == '"' || rest[0] == '\'')) {
-        const auto close = rest.find(rest[0], 1);
-        if (close != std::string::npos) equals = rest.find('=', close + 1);
-    } else {
-        equals = rest.find('=');
+    size_t search = 0;
+    if (!rest.empty() && (rest.front() == '"' || rest.front() == '\'')) {
+        const auto close = rest.find(rest.front(), 1);
+        search = close == std::string::npos ? rest.size() : close + 1;
     }
+    const auto comment = (std::min)(rest.find("//", search), rest.find("/*", search));
+    if (comment != std::string::npos) rest = trimAscii(rest.substr(0, comment));
+    if (!rest.empty() && rest.back() == ';') rest = trimAscii(rest.substr(0, rest.size() - 1));
+    const size_t equals = rest.find('=', search);
     std::string target = equals == std::string::npos ? rest : trimAscii(rest.substr(0, equals));
     if (equals != std::string::npos) {
         spec.alias = trimAscii(rest.substr(equals + 1));
