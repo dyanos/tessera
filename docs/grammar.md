@@ -157,11 +157,11 @@ params       = param { ',' param } ;
 param        = identifier ':' type [ '=' expr ] ;           (* a default: evaluated at each call that omits it;
                                                                parameters after one with a default need one too *)
 
-external-fn  = attribute* 'external' 'def' identifier '(' [ params ] ')' [ ':' type ] ';' ;
-
-class        = 'class' identifier [ '(' [ params ] ')' ] [ 'extends' type ] [ implements ] ( class-body | [ ';' ] ) ;
-struct       = 'struct' identifier [ '(' [ params ] ')' ] [ struct-base ] [ implements ] ( class-body | [ ';' ] ) ;
+class        = 'class' identifier [ ctor ] [ 'extends' identifier ] [ implements ] ( class-body | [ ';' ] ) ;
+struct       = 'struct' identifier [ ctor ] [ struct-base ] [ implements ] ( class-body | [ ';' ] ) ;
                                                             (* 'external class' / 'external struct' have no body *)
+ctor         = '(' [ ctor-field { ',' ctor-field } ] ')' ;
+ctor-field   = [ 'val' | 'var' ] param ;
 struct-base  = 'extends' identifier [ '(' [ parent-arg { ',' parent-arg } ] ')' ] ;
 parent-arg   = identifier '=' expr ;
 implements   = 'implements' identifier { ',' identifier } ;   (* contextual word *)

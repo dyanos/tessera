@@ -222,38 +222,42 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
                     output += "  %" + storage + " = alloca ptr\n";
                     output += "  store ptr %" + object + ", ptr %" + storage + "\n";
                     int fieldIndex = 0;
-                    int parameterIndex = 0;
-                    const auto parameters = csec_class_constructor_params(tokens, classStart);
-                    int argumentStart = initializer + 4;
-                    for (int position = argumentStart; position <= constructorClose; ++position) {
-                        if (position == constructorClose || csec_is_argument_separator(tokens, constructorClose, position)) {
-                            if (position > argumentStart && parameterIndex < static_cast<int>(parameters.size())) {
-                                const char* fieldType = csec_llvm_type_for_name(parameters[parameterIndex].second);
-                                const std::string value = "%" + name + ".ctor." + std::to_string(fieldIndex);
-                                const std::string field = "%" + name + ".field." + std::to_string(fieldIndex);
-                                if (std::strcmp(fieldType, "i1") == 0) {
-                                    output += csec_emit_i1_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "ptr") == 0) {
-                                    output += csec_emit_ptr_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "i64") == 0) {
-                                    output += csec_emit_i64_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "double") == 0) {
-                                    output += csec_emit_f64_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "float") == 0) {
-                                    output += csec_emit_f32_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "i16") == 0) {
-                                    output += csec_emit_i16_expression(tokens, argumentStart, position, value);
-                                } else if (std::strcmp(fieldType, "i8") == 0) {
-                                    output += csec_emit_i8_expression(tokens, argumentStart, position, value);
-                                } else {
-                                    output += csec_emit_i32_expression(tokens, argumentStart, position, value);
-                                }
-                                output += "  " + field + " = getelementptr inbounds %class." + std::string(className) + ", ptr %" + object + ", i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-                                output += "  store " + std::string(fieldType) + " " + value + ", ptr " + field + "\n";
-                            }
-                            argumentStart = position + 1;
-                            ++parameterIndex;
+                    std::vector<CsecConstructorField> fields;
+                    const auto parameters = csec_class_constructor_params(tokens, classStart, &fields);
+                    int argumentCursor = initializer + 4;
+                    for (size_t parameterIndex = 0; parameterIndex < parameters.size(); ++parameterIndex) {
+                        int argumentStart = argumentCursor;
+                        int position = argumentCursor;
+                        if (argumentCursor < constructorClose) {
+                            while (position < constructorClose && !csec_is_argument_separator(tokens, constructorClose, position)) ++position;
+                            argumentCursor = position + 1;
+                        } else {
+                            argumentStart = fields[parameterIndex].defaultStart;
+                            position = fields[parameterIndex].end;
+                            if (argumentStart < 0) break;
                         }
+                        const char* fieldType = csec_llvm_type_for_name(parameters[parameterIndex].second);
+                        const std::string value = "%" + name + ".ctor." + std::to_string(fieldIndex);
+                        const std::string field = "%" + name + ".field." + std::to_string(fieldIndex);
+                        if (std::strcmp(fieldType, "i1") == 0) {
+                            output += csec_emit_i1_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "ptr") == 0) {
+                            output += csec_emit_ptr_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "i64") == 0) {
+                            output += csec_emit_i64_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "double") == 0) {
+                            output += csec_emit_f64_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "float") == 0) {
+                            output += csec_emit_f32_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "i16") == 0) {
+                            output += csec_emit_i16_expression(tokens, argumentStart, position, value);
+                        } else if (std::strcmp(fieldType, "i8") == 0) {
+                            output += csec_emit_i8_expression(tokens, argumentStart, position, value);
+                        } else {
+                            output += csec_emit_i32_expression(tokens, argumentStart, position, value);
+                        }
+                        output += "  " + field + " = getelementptr inbounds %class." + std::string(className) + ", ptr %" + object + ", i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
+                        output += "  store " + std::string(fieldType) + " " + value + ", ptr " + field + "\n";
                     }
                     output += csec_emit_class_field_initializers(tokens, classStart, className, object, name, fieldIndex);
                 } else {
@@ -542,6 +546,56 @@ char* csec_generate_llvm_string_literal_globals(const char* tokens) {
 
 #include "struct_inheritance.inc"
 
+static bool csec_check_field_writes(const char* tokens) {
+    auto op = [&](int i, const char* value) { return csec_native_token_is(tokens, i, 'O', value); };
+    auto kw = [&](int i, const char* value) { return csec_native_token_is(tokens, i, 'K', value); };
+    auto text = [&](int i) { return csec_token_text_at(tokens, i); };
+    std::unordered_map<int, std::unordered_map<std::string, bool>> fields;
+    for (int i = 0; csec_token_kind_at(tokens, i) != 'E'; ++i) {
+        if (!kw(i, "class") && !kw(i, "struct")) continue;
+        auto& members = fields[i];
+        std::vector<CsecConstructorField> info;
+        const auto params = csec_class_constructor_params(tokens, i, &info);
+        for (size_t j = 0; j < params.size(); ++j) members[params[j].first] = info[j].writable;
+        const int start = csec_find_decl_body_start(tokens, i);
+        const int end = csec_find_decl_body_end(tokens, start);
+        int depth = 0;
+        for (int j = start; j >= 0 && j < end; ++j) {
+            if (op(j, "{")) ++depth;
+            if (op(j, "}")) --depth;
+            if (!depth && (kw(j, "var") || kw(j, "val"))) members[text(j + 1)] = kw(j, "var");
+        }
+    }
+    if (fields.empty()) return true;
+    for (int i = 1; csec_token_kind_at(tokens, i) != 'E'; ++i) {
+        if (csec_token_kind_at(tokens, i) != 'I') continue;
+        if (!op(i + 1, "=") && !op(i + 1, "+=") && !op(i + 1, "-=") && !op(i + 1, "*=") &&
+            !op(i + 1, "/=") && !op(i + 1, "%=") && !op(i + 1, "++") && !op(i + 1, "--") &&
+            !op(i - 1, "++") && !op(i - 1, "--")) continue;
+        int owner = -1;
+        if (i >= 2 && op(i - 1, ".")) {
+            owner = std::strcmp(text(i - 2), "this") == 0 ? csec_enclosing_class_declaration(tokens, i)
+                : csec_local_instance_class(tokens, i, text(i - 2));
+        } else {
+            if (kw(i - 1, "val") || kw(i - 1, "var") || op(i - 1, "(") || op(i - 1, ",") || op(i - 1, ":")) continue;
+            owner = csec_enclosing_class_declaration(tokens, i);
+            if (owner < 0) continue;
+            const int fn = csec_enclosing_function_declaration(tokens, i);
+            if (fn < 0 || csec_find_visible_local(tokens, i, text(i)) > fn) continue;
+            bool shadowed = false;
+            for (const auto& param : csec_function_params(tokens, fn)) if (param.first == text(i)) shadowed = true;
+            if (shadowed) continue;
+        }
+        if (owner < 0 || !fields.count(owner)) continue;
+        const auto& members = fields.at(owner);
+        if (members.count(text(i)) && !members.at(text(i))) {
+            std::fprintf(stderr, "Type error: cannot assign to read-only field '%s.%s'\n", text(owner + 1), text(i));
+            return false;
+        }
+    }
+    return true;
+}
+
 int csec_generate_llvm_module_into(const char* tokens, long long builder) {
     std::string lowered;
     if (tokens && std::strstr(tokens, "K:struct\n")) {
@@ -552,6 +606,7 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
         const char* buffer;
         ~TokenScope() { if (buffer) clearTokenCachesFor(buffer); }
     } scope{lowered.empty() ? nullptr : tokens};
+    if (tokens && !csec_check_field_writes(tokens)) return -1;
     static constexpr const char* header =
         "; ModuleID = 'csec.selfhost'\n"
         "source_filename = \"csec.selfhost\"\n\n"

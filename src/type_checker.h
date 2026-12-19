@@ -164,6 +164,7 @@ private:
 
     struct OwnershipState {
         bool moved = false;
+        bool dictView = false;
         bool owned = false;
         std::vector<Borrow> borrows;
         bool mutableBinding = false;
@@ -179,6 +180,7 @@ private:
     const ASTNode* viewInitializer = nullptr;
     ArrayAccessNode* indexedUse = nullptr;
     const ASTNode* writeTarget = nullptr;
+    void checkFieldWrite(ASTNode* target);
     int errorCount = 0;
     std::set<std::string> reportedCallErrors;  // callReport(): each message (with its location) once
     int unsafeContextDepth = 0;

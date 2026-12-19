@@ -149,7 +149,7 @@ void Parser::error(const std::string& message) {
 	if (!quietErrors) {
 		std::cerr << oss.str() << std::endl;
 	}
-	throw std::runtime_error(oss.str());
+	throw SyntaxError(oss.str());
 }
 
 std::string Parser::tokenTypeToString(TokenType type) const {

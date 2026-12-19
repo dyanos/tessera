@@ -243,6 +243,30 @@ llvm::Value* VariableDeclarationNode::codegen() {
         initValue && initValue->getType()->isPointerTy() && ownsTensorResult &&
         declBlock && declBlock->getParent() != cg.mainFunction;
 
+    const bool arrayLocal = type && (type->getKind() == Type::Kind::ARRAY ||
+        (type->getKind() == Type::Kind::GENERIC && (type->getName() == "Array" || type->getName() == "Vector")));
+    const bool movedArray = arrayLocal && prefixInitializer && prefixInitializer->op == "<-";
+    if (arrayLocal && isStrictOwnership() && !borrowsValue && declBlock && declBlock->getParent() != cg.mainFunction &&
+        initValue && initValue->getType()->isPointerTy() &&
+        (movedArray || (isMutable && (dynamic_cast<ArrayCreationExpressionNode*>(initializer.get()) ||
+            dynamic_cast<ArrayLiteralNode*>(initializer.get()) || (arrayVectorFromCall && !readsFromDict()))))) {
+        auto* drop = cg.arrayDropFunction(type.get());
+        if (cg.stackArrayBase(initValue)) {
+            initValue = cg.copyStackBufferToHeap(initValue);
+            if (drop) cg.trackArrayElements(initValue, cg.arrayLength(initValue));
+        }
+        if (isMutable) {
+            auto* slot = cg.createEntryAlloca(initValue->getType(), name + ".array.slot");
+            cg.builder.CreateStore(initValue, slot);
+            cg.registerOwnedSlotCleanup(slot, drop ? drop : cg.arrayFreeFunction());
+            cg.symbolTable.addSymbol(name, std::make_unique<Symbol>(name, type->clone(), slot, true, SymbolType::VARIABLE));
+            return slot;
+        }
+        cg.registerOwnedValueCleanup(initValue, type.get());
+        cg.symbolTable.addSymbol(name, std::make_unique<Symbol>(name, type->clone(), initValue, false, SymbolType::VARIABLE));
+        return initValue;
+    }
+
     const bool bindPointerBackedValueDirectly =
         initValue &&
         initValue->getType()->isPointerTy() &&
@@ -282,8 +306,8 @@ llvm::Value* VariableDeclarationNode::codegen() {
                     if (!generic->typeArguments.empty() && generic->typeArguments[0]) elementType = generic->typeArguments[0]->clone();
                 }
             }
-            llvm::Type* elementStorage = elementType ? cg.getLLVMType(elementType.get()) : nullptr;
-            if (elementType && ((elementStorage && elementStorage->isPointerTy()) ||
+            llvm::Type* elementStorage = elementType ? getABIStorageType(elementType.get()) : nullptr;
+            if (elementType && (elementType->getKind() == Type::Kind::ARRAY || (elementStorage && elementStorage->isPointerTy()) ||
                                 cg.structHoldsCounted(elementType.get()))) {
                 cg.registerArrayElementsCleanup(initValue, elementType.get(), static_cast<unsigned>(literal->elements.size()));
             }

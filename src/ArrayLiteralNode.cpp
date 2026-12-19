@@ -18,6 +18,14 @@ llvm::Value* ArrayLiteralNode::codegen() {
 	if (elements.empty()) return nullptr;
 
 	auto& cg = CodeGenerator::getInstance();
+	auto takeElement = [&](llvm::Value* value, ASTNode* node) {
+		auto element = node->getType();
+		if (cg.stackArrayBase(value)) {
+			value = cg.copyStackBufferToHeap(value);
+			if (cg.arrayDropFunction(element.get())) cg.trackArrayElements(value, cg.arrayLength(value));
+		}
+		return cg.takeOwned(value, element.get());
+	};
 
 	// Get element type from first element
 	llvm::Value* firstElem = elements[0]->codegen();
@@ -44,7 +52,7 @@ llvm::Value* ArrayLiteralNode::codegen() {
 	// Store first element
 	llvm::Value* idx0 = llvm::ConstantInt::get(cg.builder.getInt32Ty(), 0);
 	llvm::Value* elemPtr0 = cg.builder.CreateGEP(elementType, arrayPtr, idx0);
-	{ auto firstType = elements[0]->getType(); firstElem = cg.takeOwned(firstElem, firstType.get()); }
+	firstElem = takeElement(firstElem, elements[0].get());
 	cg.builder.CreateStore(firstElem, elemPtr0);
 
 	// Store remaining elements
@@ -58,7 +66,7 @@ llvm::Value* ArrayLiteralNode::codegen() {
 		}
 		llvm::Value* index = llvm::ConstantInt::get(cg.builder.getInt32Ty(), i);
 		llvm::Value* elemPtr = cg.builder.CreateGEP(elementType, arrayPtr, index);
-		{ auto elemType = elements[i]->getType(); elemValue = cg.takeOwned(elemValue, elemType.get()); }
+		elemValue = takeElement(elemValue, elements[i].get());
 		cg.builder.CreateStore(elemValue, elemPtr);
 	}
 

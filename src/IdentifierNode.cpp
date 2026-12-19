@@ -174,10 +174,14 @@ llvm::Value* IdentifierNode::codegen() {
         if (symbol->type && (symbol->type->getName() == "Array" ||
             symbol->type->getName() == "Vector" ||
             dynamic_cast<ArrayType*>(symbol->type.get()) != nullptr)) {
+            auto& cg = CodeGenerator::getInstance();
+            if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(symbol->value);
+                slot && slot->getAllocatedType()->isPointerTy() && symbol->isMutable && cg.hasDropFlag(slot)) {
+                return cg.builder.CreateLoad(slot->getAllocatedType(), slot, value + ".array");
+            }
             auto* fieldSlot = llvm::dyn_cast<llvm::GetElementPtrInst>(symbol->value);
             if (fieldSlot && fieldSlot->getSourceElementType()->isStructTy() &&
                 fieldSlot->getResultElementType()->isPointerTy()) {
-                auto& cg = CodeGenerator::getInstance();
                 return cg.builder.CreateLoad(llvm::PointerType::getUnqual(cg.context), symbol->value, value + ".buffer");
             }
             return symbol->value;

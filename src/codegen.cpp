@@ -552,7 +552,7 @@ llvm::Value* CodeGenerator::copyStackBufferToHeap(llvm::Value* value) {
 
 namespace {
 bool ownedReferenceClass(const Type* type) {
-    return type && type->getKind() == Type::Kind::CLASS && !typeIsCopy(type);
+    return type && type->getKind() == Type::Kind::CLASS && !isStructClassType(type) && !typeIsCopy(type);
 }
 
 bool ownedArrayType(const Type* type) {
@@ -587,10 +587,14 @@ llvm::Function* CodeGenerator::arrayDropFunction(const Type* type) {
     if (!element) return nullptr;
     const bool counted = isRefcountedType(element);
     llvm::Function* structDrop = counted ? nullptr : structCountFunction(element, false);
-    if (!counted && !structDrop) return nullptr;
-    llvm::Type* elementType = getABIStorageType(element);
-    if (!elementType) return nullptr;
-    const std::string name = "__csec_array_drop." + element->getName();
+    if (!counted && !structDrop && typeIsCopy(element)) return nullptr;
+    llvm::Type* elementType = ownedArrayType(element) ? builder.getPtrTy() : getABIStorageType(element);
+    if (!elementType || (!structDrop && !elementType->isPointerTy())) return nullptr;
+    std::string name = "__csec_array_drop." + element->getName();
+    if (ownedArrayType(element)) {
+        auto* inner = arrayDropFunction(element);
+        name += "." + (inner ? inner->getName().str() : std::string("plain"));
+    }
     if (llvm::Function* existing = module->getFunction(name)) return existing;
     auto* ptrTy = llvm::PointerType::getUnqual(context);
     auto* i64Ty = llvm::Type::getInt64Ty(context);
@@ -621,8 +625,8 @@ llvm::Function* CodeGenerator::arrayDropFunction(const Type* type) {
     builder.SetInsertPoint(bodyBB);
     llvm::Value* slot = builder.CreateGEP(elementType, array, index);
     if (structDrop) builder.CreateCall(structDrop, { slot });
-    else builder.CreateCall(rcReleaseFunction(), { builder.CreateLoad(ptrTy, slot, "element") });
-    index->addIncoming(builder.CreateAdd(index, builder.getInt64(1)), bodyBB);
+    else emitOwnedValueDrop(builder.CreateLoad(ptrTy, slot, "element"), element);
+    index->addIncoming(builder.CreateAdd(index, builder.getInt64(1)), builder.GetInsertBlock());
     builder.CreateBr(headBB);
     builder.SetInsertPoint(freeBB);
     builder.CreateCall(arrayFreeFunction(), { array });
@@ -814,6 +818,10 @@ void CodeGenerator::emitOwnedValueDrop(llvm::Value* value, const Type* type) {
 
 void CodeGenerator::registerOwnedValueCleanup(llvm::Value* value, const Type* type) {
     if (!value || !type) return;
+    if (isStructClassType(type) && !typeIsCopy(type)) {
+        registerStructCleanup(value, structCountFunction(type, false));
+        return;
+    }
     if (isRefcountedType(type)) {
         registerOwned(value, CleanupKind::Free);
         dropFunctions[value] = rcReleaseFunction();
@@ -1004,6 +1012,10 @@ void CodeGenerator::onInstructionInserted(llvm::Instruction* inst) {
         llvm::AllocaInst* spill = createEntryAlloca(call->getType(), "tmp.struct");
         builder.CreateStore(call, spill);
         registerOwnedTemporary(spill, counted->second);
+        auto& owners = temporaryFrames.back().strings;
+        auto slot = owners.at(spill);
+        owners.erase(spill);
+        owners[call] = slot;
         --stringHookDepth;
         return;
     }
@@ -1078,6 +1090,9 @@ llvm::Value* CodeGenerator::takeOwnedString(llvm::Value* value) {
 bool CodeGenerator::transferTemporary(llvm::Value* value) {
     llvm::BasicBlock* block = builder.GetInsertBlock();
     if (!value || !block) return false;
+    if (value->getType()->isStructTy()) {
+        if (auto* load = llvm::dyn_cast<llvm::LoadInst>(value)) value = load->getPointerOperand();
+    }
     llvm::Function* fn = block->getParent();
     for (auto frameIt = temporaryFrames.rbegin(); frameIt != temporaryFrames.rend(); ++frameIt) {
         if (frameIt->function != fn) continue;
@@ -1155,6 +1170,7 @@ std::vector<std::unique_ptr<Type>> CodeGenerator::structFieldTypes(const Type* t
 
 bool CodeGenerator::structHoldsCounted(const Type* type, int depth) {
     if (!isStrictOwnership() || depth > 8 || !type || !isStructClassType(type)) return false;
+    if (!typeIsCopy(type)) return true;
     for (const auto& field : structFieldTypes(type)) {
         if (!field) continue;
         if (isRefcountedType(field.get())) return true;
@@ -1192,6 +1208,9 @@ llvm::Function* CodeGenerator::structCountFunction(const Type* type, bool retain
             }
             else if (isStructClassType(field)) {
                 if (llvm::Function* nested = structCountFunction(field, retain)) builder.CreateCall(nested, { fieldPtr });
+            }
+            else if (!retain && !typeIsCopy(field) && layout->getElementType(i)->isPointerTy()) {
+                emitOwnedValueDrop(builder.CreateLoad(ptrTy, fieldPtr, "struct.owner"), field);
             }
         }
     }
@@ -1258,7 +1277,6 @@ void CodeGenerator::registerArrayElementsCleanup(llvm::Value* array, const Type*
     const bool counted = isRefcountedType(elementType);
     llvm::Function* structRelease = counted ? nullptr : structCountFunction(elementType, false);
     if (!counted && !structRelease && typeIsCopy(elementType)) return;
-    if (ownedArrayType(elementType)) return;
     auto* ptrTy = llvm::PointerType::getUnqual(context);
     static int arrayReleaseCount = 0;
     llvm::Function* fn = llvm::Function::Create(llvm::FunctionType::get(llvm::Type::getVoidTy(context), { ptrTy }, false),
@@ -1364,7 +1382,11 @@ llvm::Function* CodeGenerator::ownedValueDropFunction(const Type* type) {
 
 llvm::Value* CodeGenerator::takeOwned(llvm::Value* value, const Type* type) {
     if (value && builder.GetInsertBlock() && structHoldsCounted(type)) {
-        emitStructCount(value, type, true);
+        if (typeIsCopy(type)) emitStructCount(value, type, true);
+        else if (!transferTemporary(value)) {
+            auto* load = llvm::dyn_cast<llvm::LoadInst>(value);
+            noteMoved(load ? load->getPointerOperand() : value);
+        }
         return value;
     }
     if (!value || !value->getType()->isPointerTy() || !builder.GetInsertBlock()) return value;

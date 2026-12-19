@@ -1,0 +1,7 @@
+def main(): Int {
+    val item = new Item(1);
+    item.id = 2;
+    return 0;
+}
+
+class Item(val id: Int) {}

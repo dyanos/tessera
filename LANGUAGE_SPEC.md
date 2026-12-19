@@ -883,7 +883,7 @@ method that does not return, store or capture `this` or one of its fields (direc
 methods it calls on `this`, or in an override of a subclass), a field read, a borrow `&`/`&mut`, a move `<-`, `free`, `return`, `==`/`!=`, or printing. A
 move or `free` clears the local's drop flag, so a value moved on some paths is freed exactly once.
 Any other use (a lambda capture, an array element, ...) leaves the local to explicit `free`. The
-objects its fields own are not freed with it.
+objects its fields own are released when the owner is dropped.
 
 ### 14.7 Array length
 
@@ -982,6 +982,28 @@ sets `type` to `ObjectType.User`. The generated `copy` (§19) takes only `id`,
 so copying cannot change the tag. There is no implicit conversion to the parent
 value type. Use an interface for calls that accept several concrete types.
 
+### 16.2. Class and struct fields
+
+Every constructor parameter declares a field. An unmarked parameter such as
+`id: Int` is equivalent to `val id: Int`. Use `var` to permit reassignment.
+Both forms accept default arguments. In the body, a field requires an explicit
+`val` or `var` and an initializer.
+
+```ts
+class Player(val id: Int, var level: Int = 1) {
+    val maxHealth: Int = 100;
+    var health: Int = 100;
+}
+
+struct Position(var x: Int, var y: Int, zone: Int = 0);
+```
+
+After construction, `player.level = 2` and `player.health = 90` are valid.
+Assignments to `player.id`, `player.maxHealth` or `position.zone` are errors.
+Code that previously assigned to an unmarked constructor field must declare
+that field with `var`. The modifiers apply only to fields. Function and method
+parameters and enum payloads keep their existing syntax.
+
 ## 17. Numerics
 
 ### 17.1 Tensor builtins
@@ -1074,7 +1096,24 @@ Unicode code points.
 
 ### 19.8 Struct `copy`
 
-When a program calls a method named `copy`, every `struct S(f1: T1, ...)` that declares no `copy`
+Under strict ownership, a struct containing an owned field is move-only. This
+also applies when the owner is nested in another struct. The rule is independent
+of `val` and `var`. A `val` binding cannot be reassigned, but an array element
+or a `var` field reached through it can be updated.
+
+```ts
+struct Inventory(var items: Array[Int]);
+val items = new Int[4];
+val bag = new Inventory(<- items);
+bag.items[0] = 42;
+val next = <- bag;
+```
+
+Moving a named owner consumes the source. A temporary such as `new Int[4]`
+can be passed directly. Assigning an owned field to itself or another owner
+is rejected. Replacing it with a fresh value releases its previous contents.
+
+When a program calls a method named `copy`, every copyable `struct S(f1: T1, ...)` that declares no `copy`
 gets `def copy(f1: T1 = this.f1, ...): S = new S(f1, ...)`. A default that reads `this` is evaluated
 on the receiver, so the call must name its receiver; a computed receiver is rejected. Inside any
 method, a parameter shadows a field of the same name.

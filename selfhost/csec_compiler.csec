@@ -13,6 +13,7 @@ external def csec_expand_imports(path: String): String;
 external def csec_string_builder_new_file(path: String): Long;
 external def csec_lex_quoted(source: String, index: Int): Int;
 external def csec_lex_number(source: String, index: Int): Int;
+external def csec_lex_float_text(text: String): String;
 external def csec_lex_identifier(source: String, index: Int): Int;
 external def csec_digit_value(ch: Char): Int;
 external def csec_lex_line_comment(source: String, index: Int): Int;
@@ -70,7 +71,7 @@ def strEq(left: String, right: String): Boolean {
 }
 
 def isKeyword(text: String): Boolean {
-    return strEq(text, "import") or strEq(text, "class") or strEq(text, "extends") or
+    return strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "extends") or
         strEq(text, "object") or strEq(text, "external") or strEq(text, "def") or
         strEq(text, "operator") or strEq(text, "override") or strEq(text, "return") or
         strEq(text, "val") or strEq(text, "var") or strEq(text, "if") or strEq(text, "else") or
@@ -85,7 +86,8 @@ def isKeyword(text: String): Boolean {
         strEq(text, "xor") or strEq(text, "ode") or strEq(text, "molecule") or strEq(text, "cfd") or
         strEq(text, "protein") or strEq(text, "cpu") or strEq(text, "openmp") or
         strEq(text, "gpu") or strEq(text, "simd") or strEq(text, "build") or
-        strEq(text, "async") or strEq(text, "await") or strEq(text, "go");
+        strEq(text, "async") or strEq(text, "await") or strEq(text, "go") or
+        strEq(text, "break") or strEq(text, "continue") or strEq(text, "enum");
 }
 
 def appendToken(tokens: String, kind: Char, text: String): String {
@@ -242,7 +244,14 @@ def tokenizeSlow(source: String): String {
         else if (isDigit(ch)) {
             end = lexNumber(source, cursor);
             text = slice(source, cursor, end);
-            if (text.contains(".") or text.contains("e") or text.contains("E")) {
+            // A hexadecimal literal is an integer even when its digits include E (`0xEF`).
+            if (!(text.startsWith("0x") or text.startsWith("0X")) and
+                (text.contains(".") or text.contains("e") or text.contains("E"))) {
+                // `1.5f`: a Float literal (the number scan includes the suffix). The token is the value
+                // rounded to float precision, the value csec++ gives the literal.
+                if (text.endsWith("f") or text.endsWith("F")) {
+                    text = csec_lex_float_text(text.substring(0, text.length - 1));
+                }
                 appendTokenTo(builder, kindFloat(), text);
             }
             else {
@@ -273,7 +282,17 @@ def tokenizeSlow(source: String): String {
         }
         else {
             width = operatorLength(source, cursor);
-            appendTokenTo(builder, kindOperator(), slice(source, cursor, cursor + width));
+            text = slice(source, cursor, cursor + width);
+            // `&&` and `||` are the keywords `and` and `or`.
+            if (strEq(text, "&&")) {
+                appendTokenTo(builder, kindKeyword(), "and");
+            }
+            else if (strEq(text, "||")) {
+                appendTokenTo(builder, kindKeyword(), "or");
+            }
+            else {
+                appendTokenTo(builder, kindOperator(), text);
+            }
             cursor = cursor + width;
         }
     }
@@ -379,7 +398,7 @@ def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
         return true;
     }
     return kind == kindKeyword() and
-        (strEq(text, "import") or strEq(text, "class") or strEq(text, "object") or
+        (strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "object") or
          strEq(text, "external") or strEq(text, "def") or strEq(text, "template") or
          strEq(text, "val") or strEq(text, "var") or strEq(text, "unsafe") or
          strEq(text, "unatomic") or strEq(text, "constexpr"));
@@ -459,7 +478,7 @@ def topLevelDeclKind(tokens: String, ordinal: Int): String {
     }
     if (strEq(text, "template")) { return "template"; }
     if (strEq(text, "import")) { return "import"; }
-    if (strEq(text, "class")) { return "class"; }
+    if (strEq(text, "class") or strEq(text, "struct")) { return "class"; }
     if (strEq(text, "object")) { return "object"; }
     if (strEq(text, "def")) { return "function"; }
     if (strEq(text, "val")) { return "value"; }
@@ -556,14 +575,17 @@ def findDeclBodyStart(tokens: String, ordinal: Int): Int {
 
 def findDeclBodyStartSlow(tokens: String, ordinal: Int): Int {
     var cursor: Int = ordinal;
+    var parens: Int = 0;
     while (tokenKindAt(tokens, cursor) != kindEof()) {
-        if (cursor > ordinal and startsTopLevelDeclaration(tokens, cursor)) {
+        if (tokenIs(tokens, cursor, kindOperator(), "(")) { parens = parens + 1; }
+        if (tokenIs(tokens, cursor, kindOperator(), ")") and parens > 0) { parens = parens - 1; }
+        if (parens == 0 and cursor > ordinal and startsTopLevelDeclaration(tokens, cursor)) {
             return -1;
         }
-        if (tokenIs(tokens, cursor, kindOperator(), "{")) {
+        if (parens == 0 and tokenIs(tokens, cursor, kindOperator(), "{")) {
             return cursor + 1;
         }
-        if (tokenIs(tokens, cursor, kindOperator(), ";")) {
+        if (parens == 0 and tokenIs(tokens, cursor, kindOperator(), ";")) {
             return -1;
         }
         cursor = cursor + 1;
@@ -1765,6 +1787,7 @@ def generateAST(tokens: String): String {
 }
 
 // ---- selfhost/src/ir_generator.csec ----
+external def csec_generate_llvm_module_into(tokens: String, builder: Long): Int;
 external def csec_string_builder_new(): Long;
 external def csec_string_builder_append(builder: Long, text: String): Int;
 external def csec_string_builder_finish(builder: Long): String;
@@ -5414,6 +5437,13 @@ def generateLLVMFunctionDefinitionRaw(tokens: String, declStart: Int): String {
 }
 
 def generateLLVMModuleInto(tokens: String, builder: Long): Int {
+    var decl: Int = 0;
+    while (tokenKindAt(tokens, decl) != kindEof()) {
+        if (tokenIs(tokens, decl, kindKeyword(), "struct") or tokenIs(tokens, decl, kindKeyword(), "class")) {
+            return csec_generate_llvm_module_into(tokens, builder);
+        }
+        decl = decl + 1;
+    }
     val appendHeader0: Int = csec_string_builder_append(builder, "; ModuleID = 'csec.selfhost'\n");
     val appendHeader1: Int = csec_string_builder_append(builder, "source_filename = \"csec.selfhost\"\n\n");
     val appendHeader2: Int = csec_string_builder_append(builder, "declare i64 @csec_string_length(ptr)\n");

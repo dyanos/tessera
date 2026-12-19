@@ -89,8 +89,14 @@ ClassDeclaration
 ParameterList
   = "(" _ Parameters? _ ")"
 
+Constructor
+  = "(" _ (ConstructorField (_ "," _ ConstructorField)*)? _ ")"
+
+ConstructorField
+  = (("val" / "var") __)? Parameter
+
 StructRest
-  = Identifier _ ParameterList? _ ("extends" __ Identifier _ ParentArguments? _)? Implements? (ClassBody / StatementEnd?)
+  = Identifier _ Constructor? _ ("extends" __ Identifier _ ParentArguments? _)? Implements? (ClassBody / ";")?
 
 ParentArguments
   = "(" _ (ParentArgument (_ "," _ ParentArgument)*)? _ ")"
@@ -99,7 +105,7 @@ ParentArgument
   = Identifier _ "=" !"=" _ Expression
 
 ClassRest
-  = Identifier _ ParameterList? _ ("extends" __ Identifier _)? Implements? (ClassBody / StatementEnd?)
+  = Identifier _ Constructor? _ ("extends" __ Identifier _)? Implements? (ClassBody / ";")?
 
 ClassBody
   = "{" _ (FunctionDeclaration / VariableDeclaration StatementEnd?)* _ "}"

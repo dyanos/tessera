@@ -1,0 +1,9 @@
+struct Stats {
+    val limit: Int = 5;
+}
+
+def main(): Int {
+    var stats = new Stats();
+    stats.limit = 6;
+    return 0;
+}

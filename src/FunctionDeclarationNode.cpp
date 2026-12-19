@@ -268,7 +268,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
             cg.builder.CreateStore(paramValue, paramSlot);
             paramValue = paramSlot;
         }
-        if (isStrictOwnership() && paramType && !isStructClassType(paramType.get()) && !typeIsCopy(paramType.get())) {
+        if (isStrictOwnership() && paramType && !typeIsCopy(paramType.get())) {
             ownedParameters.emplace_back(paramValue, paramType->clone());
         }
         auto paramSymbol = std::make_unique<Symbol>(paramNode->name, std::move(paramType), paramValue, false, SymbolType::VARIABLE);

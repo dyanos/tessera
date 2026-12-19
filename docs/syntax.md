@@ -311,8 +311,25 @@ text.toString();
 
 ## Classes, Overloading, And Overriding
 
-Classes can declare fields and methods. Methods can be overloaded by parameter
-types:
+Classes and structs store constructor parameters as fields. Use `var` for
+fields you will update. An omitted modifier means `val`. A default value can
+be supplied for either kind of constructor field. Body fields require both a
+modifier and an initializer.
+
+```ts
+class Player(val id: Int, var level: Int = 1) {
+    var health: Int = 100;
+    val maxHealth: Int = 100;
+}
+
+struct Position(var x: Int, var y: Int, zone: Int = 0);
+```
+
+For a player created with `new Player(7)`, you can assign to `level` and
+`health`. The fields `id` and `maxHealth` are read-only. The same rule makes
+`zone` read-only in `Position`.
+
+Methods can be overloaded by parameter types.
 
 ```ts
 class Formatter() {

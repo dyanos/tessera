@@ -4,6 +4,7 @@
 
 #include <iostream>
 #include "utils.h"
+#include "type_utils.h"
 
 void ArrayCreationExpressionNode::accept(ASTVisitor& visitor) {
     visitor.visit(*this);
@@ -51,34 +52,21 @@ llvm::Value* ArrayCreationExpressionNode::codegen() {
         return nullptr;
     }
 
-    auto* classSymbol = classSymbolOpt;
-
-    // 클래스 타입 가져오기
-    auto* classType = static_cast<llvm::StructType*>(classSymbol->classType);
-
-    // 메모리 할당 (heap, so the array can escape via return)
-    llvm::Value* allocatedMemory = heapAllocate(classType);
-
-    // 객체 초기화 (생성자 호출)
-    std::string constructorName = typeName + "_constructor";
-    llvm::Function* constructorFunc = CodeGenerator::getInstance().module->getFunction(constructorName);
-    if (constructorFunc) {
-        std::vector<llvm::Value*> constructorArgs = { allocatedMemory };
-        for (auto& arg : sizes) {
-            constructorArgs.push_back(arg->codegen());
-        }
-        CodeGenerator::getInstance().builder.CreateCall(constructorFunc, constructorArgs);
-    }
-    else {
-        std::cerr << "Warning: Constructor for class '" << typeName << "' not found" << std::endl;
-    }
-
+    ClassType element(typeName);
+    auto* storage = getABIStorageType(&element);
+    if (!storage || !storage->isSized()) return nullptr;
+    auto* allocatedMemory = heapAllocate(storage);
+    auto* count = cg.builder.CreateZExtOrTrunc(array_size, i64Ty, "array.count");
+    auto* bytes = cg.builder.CreateMul(count, cg.builder.getInt64(cg.module->getDataLayout().getTypeAllocSize(storage)));
+    cg.builder.CreateMemSet(allocatedMemory, cg.builder.getInt8(0), bytes, llvm::MaybeAlign(8));
+    if (cg.arrayDropFunction(getType().get())) cg.trackArrayElements(allocatedMemory, count);
     return allocatedMemory;
 }
 
 std::unique_ptr<Type> ArrayCreationExpressionNode::getType() {
     std::vector<std::unique_ptr<Type>> typeArgs;
-    typeArgs.push_back(std::make_unique<BasicType>(typeName));
+    if (isPrimitiveType(typeName)) typeArgs.push_back(std::make_unique<BasicType>(typeName));
+    else typeArgs.push_back(std::make_unique<ClassType>(typeName));
     std::unique_ptr<Type> baseType = std::make_unique<ClassType>("Array");
     return std::make_unique<GenericType>(baseType, typeArgs);
 }

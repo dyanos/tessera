@@ -114,11 +114,8 @@ static std::unique_ptr<ASTNode> buildFieldChain(const std::vector<std::string>& 
     return node;
 }
 
-// A dotted path is a member-access l-value/expression (build a field chain) rather than a namespaced
-// name when it has >= 2 components and does not start with `this`/`super` (those keep their special
-// dotted-identifier handling).
 static bool isFieldChainPath(const std::vector<std::string>& comps) {
-    return comps.size() >= 2 && comps[0] != "this" && comps[0] != "super";
+    return comps.size() >= 2 && comps[0] != "super";
 }
 
 std::unique_ptr<Type> Parser::parseAllocationTypeArgument(bool tensorAxis) {
@@ -319,9 +316,6 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
             std::string op = previous().value;
 			auto assignNode = std::make_unique<AssignmentExpressionNode>();
             assignNode->op = op;
-			// `base.member = ...` (any depth) targets a field/vector-component chain; build an
-			// AccessFieldNode l-value so the assignment resolves the element address. `this`/`super`
-			// member writes keep their existing dotted-identifier handling.
 			if (isFieldChainPath(pathComponents)) {
 				assignNode->left = buildFieldChain(pathComponents);
 			}
@@ -344,9 +338,6 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
             match(TokenType::OPERATOR, "^=")) {
             std::string op = previous().value.substr(0, previous().value.size() - 1);
             auto assignNode = std::make_unique<AssignmentExpressionNode>();
-            // `base.member OP= x` desugars to `base.member = base.member OP x`; build the target and the
-            // read-back as AccessFieldNode l-values (matching plain `=`) rather than a dotted identifier,
-            // so the field/component address resolves. `this`/`super` keep dotted-identifier handling.
             auto makeTarget = [&]() -> std::unique_ptr<ASTNode> {
                 if (isFieldChainPath(pathComponents)) {
                     return buildFieldChain(pathComponents);
@@ -361,9 +352,6 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
             return assignNode;
         }
 
-        // Read-back of a dotted path: build an AccessFieldNode chain for any depth >= 2, including
-        // `this`/`super` member reads (e.g. `return this.value`). Unlike the assignment LHS, reads have
-        // no special dotted-identifier handling for this/super, so they must resolve via the chain too.
         if (pathComponents.size() >= 2) {
             return buildFieldChain(pathComponents);
         }

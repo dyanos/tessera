@@ -14,6 +14,7 @@ public:
     ParameterNode(const ParameterNode& other) {
         nodeType = ASTNodeType::PARAMETER;
         name = other.name;
+        isMutable = other.isMutable;
         externalName = other.externalName;
         type = other.type ? other.type->clone() : nullptr;
         defaultValue = other.defaultValue ? other.defaultValue->clone() : nullptr;
@@ -23,6 +24,7 @@ public:
         if (this != &other) {
             nodeType = ASTNodeType::PARAMETER;
             name = other.name;
+            isMutable = other.isMutable;
             externalName = other.externalName;
             type = other.type ? other.type->clone() : nullptr;
             defaultValue = other.defaultValue ? other.defaultValue->clone() : nullptr;
@@ -33,6 +35,7 @@ public:
     ~ParameterNode() = default;
 
     std::string name;
+    bool isMutable = false;
     std::string externalName;
     const std::string& label() const { return externalName.empty() ? name : externalName; }
     std::unique_ptr<Type> type;

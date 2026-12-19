@@ -32,8 +32,8 @@ pub const BUILTIN_METHODS: &[&str] = &[
 pub fn keyword_doc(word: &str) -> Option<&'static str> {
     Some(match word {
         "def" => "Function declaration.\n\n```tessera\ndef name(a: Int, b: Int): Int { return a + b; }\ndef sq(x: Double): Double = x * x;\n```",
-        "val" => "Immutable binding. `val x: Int = 1;` — destructuring: `val a, b = f();`",
-        "var" => "Mutable binding. `var i: Int = 0;`",
+        "val" => "Immutable binding or read-only field. Constructor fields default to `val`. Destructuring uses `val a, b = f();`.",
+        "var" => "Mutable binding or field. Use `var i: Int = 0;` in a body or `class Counter(var i: Int = 0)` in a constructor.",
         "class" => "Reference class (owned, move-checked).\n\n```tessera\nclass Point(x: Double, y: Double) extends Base { ... }\n```",
         "struct" => "Value type (Copy).\n\n```tessera\nstruct Pair(a: Int, b: Int);\n```",
         "object" => "Singleton object: `object Config { val n: Int = 3; }`",

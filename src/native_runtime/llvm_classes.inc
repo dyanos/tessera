@@ -140,20 +140,30 @@ static int csec_local_instance_class(const char* tokens, int ordinal, const char
 static int csec_top_level_function_declaration(const char* tokens, const char* name);
 static int csec_top_level_external_function_declaration(const char* tokens, const char* name);
 
-static std::vector<std::pair<std::string, std::string>> csec_class_constructor_params(const char* tokens, int classStart) {
+struct CsecConstructorField {
+    bool writable;
+    int defaultStart;
+    int end;
+};
+
+static std::vector<std::pair<std::string, std::string>> csec_class_constructor_params(const char* tokens, int classStart,
+        std::vector<CsecConstructorField>* fields = nullptr) {
     std::vector<std::pair<std::string, std::string>> params;
-    const int bodyStart = csec_find_decl_body_start(tokens, classStart);
-    const int open = bodyStart >= 0 ? csec_find_token_text_in_range(tokens, classStart, bodyStart, "(") : -1;
-    const int close = open >= 0 ? csec_find_closing_token(tokens, open, bodyStart, "(", ")") : -1;
+    const int open = classStart + 2;
+    if (!csec_native_token_is(tokens, open, 'O', "(")) return params;
+    const int close = csec_find_closing_token(tokens, open, tokenCountCached(tokens), "(", ")");
     if (close <= open) return params;
     for (int cursor = open + 1; cursor < close;) {
         if (csec_token_kind_at(tokens, cursor) != 'I') { ++cursor; continue; }
+        const bool writable = csec_native_token_is(tokens, cursor - 1, 'K', "var");
         const std::string name = csec_token_text_at(tokens, cursor++);
         if (!csec_native_token_is(tokens, cursor, 'O', ":") || cursor + 1 >= close) continue;
         ++cursor;
         const std::string type = csec_token_text_at(tokens, cursor++);
         params.emplace_back(name, type);
-        while (cursor < close && !csec_native_token_is(tokens, cursor, 'O', ",")) ++cursor;
+        const int defaultStart = csec_native_token_is(tokens, cursor, 'O', "=") ? cursor + 1 : -1;
+        while (cursor < close && !csec_is_argument_separator(tokens, close, cursor)) ++cursor;
+        if (fields) fields->push_back({writable, defaultStart, cursor});
         if (cursor < close) ++cursor;
     }
     return params;
@@ -299,6 +309,13 @@ static std::string csec_class_inherited_field_layout(const char* tokens, int cla
 
 static bool csec_class_uses_pointer_receiver(const char* tokens, int classStart) {
     if (csec_native_token_is(tokens, classStart, 'K', "struct")) return true;
+    if (csec_native_token_is(tokens, classStart + 2, 'O', "(")) {
+        const int close = csec_find_closing_token(tokens, classStart + 2, tokenCountCached(tokens), "(", ")");
+        for (int i = classStart + 3; i < close; ++i) {
+            if (csec_native_token_is(tokens, i, 'K', "var") || csec_native_token_is(tokens, i, 'K', "val") ||
+                csec_native_token_is(tokens, i, 'O', "=")) return true;
+        }
+    }
     if (csec_class_inherited_field_count(tokens, classStart) > 0 ||
         !csec_class_i32_fields(tokens, classStart).empty() || !csec_class_i1_fields(tokens, classStart).empty() ||
         !csec_class_ptr_fields(tokens, classStart).empty() ||

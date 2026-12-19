@@ -527,7 +527,7 @@ static std::string csec_struct_i32_address(const char* tokens, int start, const 
     if (csec_token_kind_at(tokens, start) != 'I' || !csec_native_token_is(tokens, start + 1, 'O', ".")) return {};
     const char* receiver = csec_token_text_at(tokens, start);
     const int owner = csec_local_instance_class(tokens, start, receiver);
-    if (owner < 0 || !csec_native_token_is(tokens, owner, 'K', "struct")) return {};
+    if (owner < 0 || !csec_class_uses_pointer_receiver(tokens, owner)) return {};
     const int slot = csec_class_field_index(tokens, owner, csec_token_text_at(tokens, start + 2));
     const auto params = csec_class_constructor_params(tokens, owner);
     if (slot < 0 || static_cast<size_t>(slot) >= params.size() + csec_class_i32_fields(tokens, owner).size()) return {};

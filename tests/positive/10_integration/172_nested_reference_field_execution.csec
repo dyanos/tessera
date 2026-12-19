@@ -1,4 +1,4 @@
-class Inner(value: Int) {}
+class Inner(var value: Int) {}
 class Outer(inner: Inner) {}
 
 def main(): Int {

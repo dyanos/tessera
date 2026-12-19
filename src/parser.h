@@ -5,6 +5,7 @@
 #include "TemplateDeclarationNode.h"
 #include <vector>
 #include <memory>
+#include <stdexcept>
 
 class ClassBodyNode;
 class FunctionDeclarationNode;
@@ -15,13 +16,17 @@ class BlockNode;
 class Parser {
 public:
     Parser(std::vector<Token>& tokens);
-    std::unique_ptr<ASTNode> parse();
+    std::unique_ptr<ASTNode> parse(bool recover = false);
     size_t parseFragment(int kind);
     bool fragmentMode = false;
     bool quietErrors = false;
     std::vector<std::string> inheritedTemplateTypeParams;
 
 private:
+    struct SyntaxError : std::runtime_error { using std::runtime_error::runtime_error; };
+    bool recoverErrors = false;
+    size_t syntaxErrors = 0;
+    std::unique_ptr<ASTNode> parseNextStatement(bool topLevel);
     bool atMacroCall() const;
     bool atMacroAttribute() const;
     void expandMacroCall(bool expressionPosition);
@@ -139,7 +144,7 @@ private:
     std::unique_ptr<Type> parseAllocationTypeArgument(bool tensorAxis);
 
     std::vector<std::unique_ptr<ASTNode>> parseCallParameterList();
-    std::vector<std::unique_ptr<ParameterNode>> parseParameterList();
+    std::vector<std::unique_ptr<ParameterNode>> parseParameterList(bool constructor = false);
     std::unique_ptr<ParameterNode> parseParameter();
     std::unique_ptr<Type> parseType();
     std::unique_ptr<BlockNode> parseBlock();
