@@ -1258,7 +1258,8 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
             param->accept(*this);
             auto* parameterNode = dynamic_cast<ParameterNode*>(param.get());
             if (parameterNode) {
-                bindVariable(parameterNode->name, parameterNode->type, false);
+                bindVariable(parameterNode->name, parameterNode->type,
+                    parameterNode->type && parameterNode->type->getKind() == Type::Kind::MUTABLE_BORROW);
                 declareOwnership(parameterNode->name, parameterNode->type);
                 setShapeBinding(parameterNode->name, parameterNode->type.get(), nullptr, false);
                 if (dynamic_cast<const BorrowType*>(parameterNode->type.get()) &&
@@ -3650,7 +3651,8 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
                 if (containsNamedAxes(paramNode->type.get())) {
                     reportError("Type error: lambda parameters cannot bind named tensor dimensions");
                 }
-                bindVariable(paramNode->name, paramNode->type, false);
+                bindVariable(paramNode->name, paramNode->type,
+                    paramNode->type && paramNode->type->getKind() == Type::Kind::MUTABLE_BORROW);
                 declareOwnership(paramNode->name, paramNode->type);
                 setShapeBinding(paramNode->name, paramNode->type.get(), nullptr, false);
             }
