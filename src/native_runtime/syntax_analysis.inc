@@ -252,7 +252,7 @@ static bool csec_native_starts_top_level_declaration(const char* tokens, int ord
     if (kind == 'E') return true;
     if (kind == 'O' && std::strcmp(text, "[@") == 0) return true;
     if (kind != 'K') return false;
-    return std::strcmp(text, "import") == 0 || std::strcmp(text, "class") == 0 ||
+    return std::strcmp(text, "import") == 0 || std::strcmp(text, "class") == 0 || std::strcmp(text, "struct") == 0 ||
            std::strcmp(text, "object") == 0 || std::strcmp(text, "external") == 0 ||
            std::strcmp(text, "def") == 0 || std::strcmp(text, "template") == 0 ||
            std::strcmp(text, "val") == 0 || std::strcmp(text, "var") == 0 ||
@@ -318,7 +318,7 @@ char* csec_top_level_decl_kind(const char* tokens, int ordinal) {
         }
         if (std::strcmp(text, "template") == 0) return const_cast<char*>("template");
         if (std::strcmp(text, "import") == 0) return const_cast<char*>("import");
-        if (std::strcmp(text, "class") == 0) return const_cast<char*>("class");
+        if (std::strcmp(text, "class") == 0 || std::strcmp(text, "struct") == 0) return const_cast<char*>("class");
         if (std::strcmp(text, "object") == 0) return const_cast<char*>("object");
         if (std::strcmp(text, "def") == 0) return const_cast<char*>("function");
         if (std::strcmp(text, "val") == 0) return const_cast<char*>("value");

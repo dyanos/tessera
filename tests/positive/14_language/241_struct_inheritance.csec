@@ -1,0 +1,31 @@
+enum ObjectType { Other, User }
+
+struct Object(type: ObjectType) {
+    def isUser(): Boolean = type == ObjectType.User
+}
+
+struct User(id: Int) extends Object(type = ObjectType.User) {}
+
+struct Base(x: Int) {
+    def get(): Int = x
+}
+
+struct Child(y: Int, x: Int) extends Base {}
+
+struct Position(x: Int, y: Int = 5) {
+    def total(): Int = x + y
+}
+
+struct Offset(distance: Int) extends Position(x = distance) {}
+
+def main(): Int {
+    val c = new Child(3, 7);
+    if (c.get() != 7 || c.x != 7 || c.y != 3) { return 1; }
+    val u = new User(9);
+    if (u.type != ObjectType.User || !u.isUser()) { return 2; }
+    val v = u.copy(id = 4);
+    if (v.id != 4 || u.id != 9 || v.type != ObjectType.User) { return 3; }
+    val offset = new Offset(10);
+    if (offset.x != 10 || offset.y != 5 || offset.total() != 15) { return 4; }
+    return 0;
+}

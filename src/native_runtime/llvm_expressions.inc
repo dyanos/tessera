@@ -523,15 +523,39 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
     return "  " + resultName + " = getelementptr i8, ptr null, i32 0\n";
 }
 
-static std::string csec_emit_i32_expression(const char* tokens, int start, int end, const std::string& resultName) {
+static std::string csec_struct_i32_address(const char* tokens, int start, const std::string& resultName) {
+    if (csec_token_kind_at(tokens, start) != 'I' || !csec_native_token_is(tokens, start + 1, 'O', ".")) return {};
+    const char* receiver = csec_token_text_at(tokens, start);
+    const int owner = csec_local_instance_class(tokens, start, receiver);
+    if (owner < 0 || !csec_native_token_is(tokens, owner, 'K', "struct")) return {};
+    const int slot = csec_class_field_index(tokens, owner, csec_token_text_at(tokens, start + 2));
+    const auto params = csec_class_constructor_params(tokens, owner);
+    if (slot < 0 || static_cast<size_t>(slot) >= params.size() + csec_class_i32_fields(tokens, owner).size()) return {};
+    if (static_cast<size_t>(slot) < params.size() && params[slot].second != "Int") return {};
+    const std::string storage = csec_lookup_visible_storage_name(tokens, start, receiver);
+    return "  " + resultName + ".obj = load ptr, ptr %" + storage + "\n" +
+        "  " + resultName + ".slot = getelementptr inbounds %class." + csec_top_level_decl_name(tokens, owner) +
+        ", ptr " + resultName + ".obj, i32 0, i32 " + std::to_string(slot) + "\n";
+}
+
+static std::string csec_emit_i32_expression(const char* tokens, int start, int end, const std::string& resultName,
+                                             const StructInitializerSlots* slots) {
     end = csec_i32_expression_end(tokens, start, end);
+    if (slots && end == start + 1 && csec_token_kind_at(tokens, start) == 'I') {
+        auto it = slots->find(csec_token_text_at(tokens, start));
+        if (it != slots->end()) return "  " + resultName + " = load i32, ptr " + it->second + "\n";
+    }
+    if (end == start + 3) {
+        const auto address = csec_struct_i32_address(tokens, start, resultName);
+        if (!address.empty()) return address + "  " + resultName + " = load i32, ptr " + resultName + ".slot\n";
+    }
     if (end <= start) return "  " + resultName + " = add i32 0, 0\n";
     {
         const std::string dictValue = csec_emit_dict_expression(tokens, start, end, "i32", resultName);
         if (!dictValue.empty()) return dictValue;
     }
     if (csec_is_task_expression(tokens, start, end, "go")) return csec_emit_task_start(tokens, start, end, resultName, false);
-    if (csec_is_await_identity(tokens, start, end)) return csec_emit_i32_expression(tokens, start + 1, end, resultName);
+    if (csec_is_await_identity(tokens, start, end)) return csec_emit_i32_expression(tokens, start + 1, end, resultName, slots);
     if (csec_is_await_expression(tokens, start, end)) {
         return csec_emit_await_payload(tokens, start, end, resultName + ".raw") +
             "  " + resultName + " = trunc i64 " + resultName + ".raw to i32\n";
@@ -568,26 +592,26 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
     }
     if (csec_native_token_is(tokens, start, 'O', "(") &&
         csec_find_closing_token(tokens, start, end, "(", ")") == end - 1) {
-        return csec_emit_i32_expression(tokens, start + 1, end - 1, resultName);
+        return csec_emit_i32_expression(tokens, start + 1, end - 1, resultName, slots);
     }
     if (csec_native_token_is(tokens, start, 'O', "+") && start + 1 < end) {
-        return csec_emit_i32_expression(tokens, start + 1, end, resultName);
+        return csec_emit_i32_expression(tokens, start + 1, end, resultName, slots);
     }
     if (csec_native_token_is(tokens, start, 'O', "-") && start + 1 < end) {
         const std::string valueName = resultName + ".value";
-        return csec_emit_i32_expression(tokens, start + 1, end, valueName) +
+        return csec_emit_i32_expression(tokens, start + 1, end, valueName, slots) +
             "  " + resultName + " = sub i32 0, " + valueName + "\n";
     }
     if (csec_native_token_is(tokens, start, 'O', "!") && start + 1 < end) {
         const std::string valueName = resultName + ".value";
         const std::string comparisonName = resultName + ".comparison";
-        return csec_emit_i32_expression(tokens, start + 1, end, valueName) +
+        return csec_emit_i32_expression(tokens, start + 1, end, valueName, slots) +
             "  " + comparisonName + " = icmp eq i32 " + valueName + ", 0\n" +
             "  " + resultName + " = zext i1 " + comparisonName + " to i32\n";
     }
     if (csec_native_token_is(tokens, start, 'O', "~") && start + 1 < end) {
         const std::string valueName = resultName + ".value";
-        return csec_emit_i32_expression(tokens, start + 1, end, valueName) +
+        return csec_emit_i32_expression(tokens, start + 1, end, valueName, slots) +
             "  " + resultName + " = xor i32 " + valueName + ", -1\n";
     }
     // Array postfixes are expression atoms. Split a following binary operation
@@ -602,8 +626,8 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
             if (instruction) {
                 const std::string leftName = resultName + ".left";
                 const std::string rightName = resultName + ".right";
-                return csec_emit_i32_expression(tokens, start, close + 1, leftName) +
-                    csec_emit_i32_expression(tokens, close + 2, end, rightName) +
+                return csec_emit_i32_expression(tokens, start, close + 1, leftName, slots) +
+                    csec_emit_i32_expression(tokens, close + 2, end, rightName, slots) +
                     "  " + resultName + " = " + instruction + " i32 " + leftName + ", " + rightName + "\n";
             }
         }
@@ -651,7 +675,7 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
                                 if (cursor == constructorClose || csec_is_argument_separator(tokens, constructorClose, cursor)) {
                                     if (cursor > itemStart) {
                                         const std::string stateValue = resultName + ".oprecv" + std::to_string(stateIndex++);
-                                        output += csec_emit_i32_expression(tokens, itemStart, cursor, stateValue);
+                                        output += csec_emit_i32_expression(tokens, itemStart, cursor, stateValue, slots);
                                         if (!arguments.empty()) arguments += ", ";
                                         arguments += "i32 " + stateValue;
                                     }
@@ -661,7 +685,7 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
                         }
                     }
                     const std::string operandValue = resultName + ".oparg";
-                    output += csec_emit_i32_expression(tokens, operation + 1, end, operandValue);
+                    output += csec_emit_i32_expression(tokens, operation + 1, end, operandValue, slots);
                     if (!arguments.empty()) arguments += ", ";
                     arguments += "i32 " + operandValue;
                     return output + "  " + resultName + " = call i32 @" +
@@ -680,8 +704,8 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
                 "  " + comparison + " = icmp " + (std::strcmp(op, "==") == 0 ? "ne" : "eq") + " i32 " + equal + ", 0\n" +
                 "  " + resultName + " = zext i1 " + comparison + " to i32\n";
         }
-        std::string output = csec_emit_i32_expression(tokens, start, operation, leftName);
-        output += csec_emit_i32_expression(tokens, operation + 1, end, rightName);
+        std::string output = csec_emit_i32_expression(tokens, start, operation, leftName, slots);
+        output += csec_emit_i32_expression(tokens, operation + 1, end, rightName, slots);
         const char* instruction = "ashr";
         if (std::strcmp(op, "+") == 0) instruction = "add";
         else if (std::strcmp(op, "-") == 0) instruction = "sub";

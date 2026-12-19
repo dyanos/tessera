@@ -1,0 +1,4 @@
+struct Base(x: Int);
+struct Child(y: String) extends Base(x = y) {}
+
+def main(): Int = 0

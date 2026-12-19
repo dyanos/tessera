@@ -55,7 +55,7 @@ def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
         return true;
     }
     return kind == kindKeyword() and
-        (strEq(text, "import") or strEq(text, "class") or strEq(text, "object") or
+        (strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "object") or
          strEq(text, "external") or strEq(text, "def") or strEq(text, "template") or
          strEq(text, "val") or strEq(text, "var") or strEq(text, "unsafe") or
          strEq(text, "unatomic") or strEq(text, "constexpr"));
@@ -135,7 +135,7 @@ def topLevelDeclKind(tokens: String, ordinal: Int): String {
     }
     if (strEq(text, "template")) { return "template"; }
     if (strEq(text, "import")) { return "import"; }
-    if (strEq(text, "class")) { return "class"; }
+    if (strEq(text, "class") or strEq(text, "struct")) { return "class"; }
     if (strEq(text, "object")) { return "object"; }
     if (strEq(text, "def")) { return "function"; }
     if (strEq(text, "val")) { return "value"; }

@@ -68,7 +68,7 @@ def strEq(left: String, right: String): Boolean {
 }
 
 def isKeyword(text: String): Boolean {
-    return strEq(text, "import") or strEq(text, "class") or strEq(text, "extends") or
+    return strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "extends") or
         strEq(text, "object") or strEq(text, "external") or strEq(text, "def") or
         strEq(text, "operator") or strEq(text, "override") or strEq(text, "return") or
         strEq(text, "val") or strEq(text, "var") or strEq(text, "if") or strEq(text, "else") or

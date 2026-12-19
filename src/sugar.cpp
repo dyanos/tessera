@@ -7,6 +7,7 @@
 #include "ast_walk.h"
 
 #include <iostream>
+#include <map>
 #include <set>
 #include <string>
 
@@ -237,6 +238,120 @@ void addCopyMethod(ClassDeclarationNode& structNode) {
     body->methods.push_back(std::move(copy));
 }
 
+std::map<std::string, std::set<std::string>> boundParentFields;
+
+class StructInheritance {
+    std::map<std::string, ClassDeclarationNode*> declarations;
+    std::set<std::string> visiting;
+    std::set<std::string> enums;
+
+    bool expand(ClassDeclarationNode& child) {
+        if (child.superClassName.empty()) return true;
+        auto fail = [&](const std::string& message) {
+            std::cerr << "Type error: " << child.name << " extends " << child.superClassName
+                      << ": " << message << std::endl;
+            return false;
+        };
+        auto found = declarations.find(child.superClassName);
+        if (!child.isStruct) {
+            if (found != declarations.end() && found->second->isStruct) return fail("a class cannot extend a struct");
+            return true;
+        }
+        if (found == declarations.end() || !found->second->isStruct)
+            return fail("expected a parent struct");
+        auto& parent = *found->second;
+        if (!parent.body || !child.body) return fail("external struct inheritance is unsupported");
+        if (!visiting.insert(child.name).second) return fail("cyclic struct inheritance");
+        if (!expand(parent)) return false;
+        visiting.erase(child.name);
+        auto& bound = boundParentFields[child.name];
+        bound = boundParentFields[parent.name];
+
+        auto& body = static_cast<ClassBodyNode&>(*child.body);
+        auto& inherited = static_cast<ClassBodyNode&>(*parent.body);
+        std::map<std::string, ParameterNode*> params;
+        std::set<std::string> fields;
+        for (auto& raw : child.constructorParams) {
+            auto& param = static_cast<ParameterNode&>(*raw);
+            params[param.name] = &param;
+            fields.insert(param.name);
+        }
+        for (auto& raw : body.fields) fields.insert(static_cast<VariableDeclarationNode&>(*raw).name);
+        std::map<std::string, ASTNode*> args;
+        if (child.parentArguments) {
+            for (auto& raw : static_cast<BlockNode&>(*child.parentArguments).statements) {
+                auto* arg = dynamic_cast<AssignmentExpressionNode*>(raw.get());
+                if (!arg || !arg->isNamedArgument) return fail("expected a named parent argument");
+                auto name = static_cast<IdentifierNode&>(*arg->left).value;
+                if (!args.emplace(name, arg->right.get()).second) return fail("duplicate argument " + name);
+            }
+        }
+
+        std::vector<std::unique_ptr<ASTNode>> merged;
+        for (auto& raw : parent.constructorParams) {
+            auto& param = static_cast<ParameterNode&>(*raw);
+            auto it = args.find(param.name);
+            ASTNode* value = param.defaultValue.get();
+            if (it != args.end()) {
+                value = it->second;
+                args.erase(it);
+            }
+            auto* id = dynamic_cast<IdentifierNode*>(value);
+            auto source = params.end();
+            if (!child.parentArguments) source = params.find(param.name);
+            else if (id && value != param.defaultValue.get()) source = params.find(id->value);
+            if (source != params.end()) {
+                if (!param.type->equals(source->second->type)) return fail("type mismatch for " + param.name);
+                if (source->first == param.name) continue;
+            }
+            if (!value) return fail("missing argument " + param.name);
+            if (fields.count(param.name)) return fail("cannot shadow field " + param.name);
+            if (value != param.defaultValue.get() && source == params.end()) {
+                auto* access = dynamic_cast<AccessFieldNode*>(value);
+                auto* base = access ? dynamic_cast<IdentifierNode*>(access->base.get()) : nullptr;
+                auto* unary = dynamic_cast<UnaryExpressionNode*>(value);
+                if (!dynamic_cast<ValueNode*>(value) &&
+                    !(unary && unary->op == "-" && dynamic_cast<ValueNode*>(unary->expression.get())) &&
+                    !(base && enums.count(base->value)) &&
+                    !(id && enums.count(id->value.substr(0, id->value.find('.')))))
+                    return fail("expected a literal, enum variant or constructor parameter for " + param.name);
+            }
+            auto field = std::make_unique<VariableDeclarationNode>(param.name, param.type->clone(), value->clone(), false, true);
+            field->hasExplicitType = true;
+            bound.insert(param.name);
+            merged.push_back(std::move(field));
+        }
+        if (!args.empty()) return fail("unknown argument " + args.begin()->first);
+        for (auto& raw : inherited.fields) {
+            auto& field = static_cast<VariableDeclarationNode&>(*raw);
+            if (fields.count(field.name)) return fail("cannot shadow field " + field.name);
+            merged.push_back(raw->clone());
+        }
+        for (auto& raw : body.fields) merged.push_back(std::move(raw));
+        body.fields = std::move(merged);
+        std::set<std::string> methods;
+        for (auto& raw : body.methods) methods.insert(static_cast<FunctionDeclarationNode&>(*raw).name);
+        for (auto& raw : inherited.methods) {
+            auto& method = static_cast<FunctionDeclarationNode&>(*raw);
+            if (methods.count(method.name)) return fail("cannot override method " + method.name);
+            body.methods.push_back(raw->clone());
+        }
+        child.superClassName.clear();
+        child.parentArguments.reset();
+        return true;
+    }
+
+public:
+    bool run(ProgramNode& program) {
+        for (auto& statement : program.statements) {
+            if (auto* cls = dynamic_cast<ClassDeclarationNode*>(statement.get())) declarations[cls->name] = cls;
+            if (auto* e = dynamic_cast<EnumDeclarationNode*>(statement.get())) enums.insert(e->name);
+        }
+        for (auto& entry : declarations) if (!expand(*entry.second)) return false;
+        return true;
+    }
+};
+
 }  // namespace
 
 bool conditionHasPatternTest(ASTNode* condition) {
@@ -263,13 +378,21 @@ void nestLetElse(std::vector<std::unique_ptr<ASTNode>>& statements) {
     }
 }
 
+bool isBoundParentField(const std::string& owner, const std::string& field) {
+    auto it = boundParentFields.find(owner);
+    return it != boundParentFields.end() && it->second.count(field);
+}
+
 bool lowerSugar(ASTNode* root) {
+    boundParentFields.clear();
     auto* program = dynamic_cast<ProgramNode*>(root);
     if (!program) return true;
+    if (!StructInheritance().run(*program)) return false;
     if (mentionsCall(program, "copy", true)) {
         for (auto& statement : program->statements) {
             auto* structNode = dynamic_cast<ClassDeclarationNode*>(statement.get());
-            if (structNode && structNode->isStruct && !structNode->isExternal && !structNode->constructorParams.empty()) {
+            if (structNode && structNode->isStruct && !structNode->isExternal &&
+                (!structNode->constructorParams.empty() || boundParentFields.count(structNode->name))) {
                 addCopyMethod(*structNode);
             }
         }

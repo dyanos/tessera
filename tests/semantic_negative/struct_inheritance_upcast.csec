@@ -1,0 +1,6 @@
+struct Base(x: Int);
+struct Child(y: Int, x: Int) extends Base {}
+
+def get(b: Base): Int = b.x
+
+def main(): Int = get(new Child(3, 7))

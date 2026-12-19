@@ -47,6 +47,7 @@ std::unique_ptr<ASTNode> Parser::parseImportStatement() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
+	const bool structDeclaration = previous().value == "struct";
 	if (matchIdentifierName()) {
 		std::string className = previous().value;
 
@@ -64,6 +65,11 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 			else {
 				error("Expected superclass name after 'extends'");
 			}
+		}
+		std::unique_ptr<BlockNode> parentArguments;
+		if (structDeclaration && !superClassName.empty() && match(TokenType::OPERATOR, "(")) {
+			parentArguments = std::make_unique<BlockNode>();
+			parentArguments->statements = parseCallParameterList();
 		}
 		std::vector<std::string> interfaces;
 		if (matchWord("implements")) {
@@ -86,6 +92,7 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 		}
 
 		auto classNode = std::make_unique<ClassDeclarationNode>(className, constructorParams, superClassName, std::move(classBody));
+		classNode->parentArguments = std::move(parentArguments);
 		classNode->interfaces = std::move(interfaces);
 		return classNode;
 	}

@@ -118,7 +118,9 @@ static std::string csec_llvm_double_literal(const char* text) {
     return output;
 }
 
-static std::string csec_emit_i32_expression(const char* tokens, int start, int end, const std::string& resultName);
+using StructInitializerSlots = std::unordered_map<std::string, std::string>;
+static std::string csec_emit_i32_expression(const char* tokens, int start, int end, const std::string& resultName,
+                                             const StructInitializerSlots* slots = nullptr);
 static std::string csec_emit_i1_expression(const char* tokens, int start, int end, const std::string& resultName);
 static std::string csec_emit_i64_expression(const char* tokens, int start, int end, const std::string& resultName);
 static std::string csec_emit_i8_expression(const char* tokens, int start, int end, const std::string& resultName);
@@ -252,7 +254,7 @@ csec_class_wide_fields(const char* tokens, int classStart) {
 static int csec_find_class_declaration(const char* tokens, const char* className) {
     if (!className) return -1;
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (csec_native_token_is(tokens, cursor, 'K', "class") &&
+        if ((csec_native_token_is(tokens, cursor, 'K', "class") || csec_native_token_is(tokens, cursor, 'K', "struct")) &&
             csec_native_token_is(tokens, cursor + 1, 'I', className)) return cursor;
     }
     return -1;
@@ -296,6 +298,7 @@ static std::string csec_class_inherited_field_layout(const char* tokens, int cla
 }
 
 static bool csec_class_uses_pointer_receiver(const char* tokens, int classStart) {
+    if (csec_native_token_is(tokens, classStart, 'K', "struct")) return true;
     if (csec_class_inherited_field_count(tokens, classStart) > 0 ||
         !csec_class_i32_fields(tokens, classStart).empty() || !csec_class_i1_fields(tokens, classStart).empty() ||
         !csec_class_ptr_fields(tokens, classStart).empty() ||
@@ -341,7 +344,7 @@ static std::string csec_class_i32_layout(const char* tokens, int classStart) {
 
 static int csec_enclosing_class_declaration(const char* tokens, int ordinal) {
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (!csec_native_token_is(tokens, cursor, 'K', "class")) continue;
+        if (!csec_native_token_is(tokens, cursor, 'K', "class") && !csec_native_token_is(tokens, cursor, 'K', "struct")) continue;
         const int bodyStart = csec_find_decl_body_start(tokens, cursor);
         const int bodyEnd = csec_find_decl_body_end(tokens, bodyStart);
         if (bodyStart >= 0 && ordinal >= bodyStart && ordinal < bodyEnd) return cursor;
@@ -378,10 +381,18 @@ static std::string csec_emit_class_field_initializers(const char* tokens, int cl
     const std::string parent = csec_class_parent_name(tokens, classStart);
     const int parentStart = parent.empty() ? -1 : csec_find_class_declaration(tokens, parent.c_str());
     if (parentStart >= 0) output += csec_emit_class_field_initializers(tokens, parentStart, className, object, variableName, fieldIndex);
+    StructInitializerSlots slots;
+    const bool isStruct = csec_native_token_is(tokens, classStart, 'K', "struct");
+    if (isStruct) {
+        const auto params = csec_class_constructor_params(tokens, classStart);
+        for (size_t i = 0; i < params.size(); ++i)
+            if (params[i].second == "Int") slots[params[i].first] = "%" + variableName + ".field." + std::to_string(i);
+    }
     for (const auto& field : csec_class_i32_fields(tokens, classStart)) {
         const std::string value = "%" + variableName + ".init." + std::to_string(fieldIndex);
         const std::string slot = "%" + variableName + ".field." + std::to_string(fieldIndex);
-        output += csec_emit_i32_expression(tokens, field.second.first, field.second.second, value);
+        output += csec_emit_i32_expression(tokens, field.second.first, field.second.second, value, isStruct ? &slots : nullptr);
+        if (isStruct) slots[field.first.substr(0, field.first.find(".addr."))] = slot;
         output += "  " + slot + " = getelementptr inbounds %class." + className + ", ptr %" + object + ", i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
         output += "  store i32 " + value + ", ptr " + slot + "\n";
     }

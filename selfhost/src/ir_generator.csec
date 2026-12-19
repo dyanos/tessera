@@ -1,3 +1,4 @@
+external def csec_generate_llvm_module_into(tokens: String, builder: Long): Int;
 external def csec_string_builder_new(): Long;
 external def csec_string_builder_append(builder: Long, text: String): Int;
 external def csec_string_builder_finish(builder: Long): String;
@@ -3647,6 +3648,13 @@ def generateLLVMFunctionDefinitionRaw(tokens: String, declStart: Int): String {
 }
 
 def generateLLVMModuleInto(tokens: String, builder: Long): Int {
+    var decl: Int = 0;
+    while (tokenKindAt(tokens, decl) != kindEof()) {
+        if (tokenIs(tokens, decl, kindKeyword(), "struct")) {
+            return csec_generate_llvm_module_into(tokens, builder);
+        }
+        decl = decl + 1;
+    }
     val appendHeader0: Int = csec_string_builder_append(builder, "; ModuleID = 'csec.selfhost'\n");
     val appendHeader1: Int = csec_string_builder_append(builder, "source_filename = \"csec.selfhost\"\n\n");
     val appendHeader2: Int = csec_string_builder_append(builder, "declare i64 @csec_string_length(ptr)\n");

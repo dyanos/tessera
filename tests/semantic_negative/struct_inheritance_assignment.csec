@@ -1,0 +1,8 @@
+struct Base(tag: Int);
+struct Child(id: Int) extends Base(tag = 1) {}
+
+def main(): Int {
+    var c = new Child(4);
+    c.tag = 2;
+    return c.tag;
+}

@@ -319,6 +319,14 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             const std::string value = "%ret." + std::to_string(cursor);
             output += csec_emit_typed_return(tokens, cursor + 1, next, resultType, value);
             return output;
+        } else if (cursor + 4 < next && csec_native_token_is(tokens, cursor + 1, 'O', ".") &&
+                   csec_native_token_is(tokens, cursor + 3, 'O', "=")) {
+            const std::string value = "%field.assign." + std::to_string(cursor);
+            const auto address = csec_struct_i32_address(tokens, cursor, value);
+            if (!address.empty()) {
+                output += address + csec_emit_i32_expression(tokens, cursor + 4, next, value);
+                output += "  store i32 " + value + ", ptr " + value + ".slot\n";
+            }
         } else if (csec_token_kind_at(tokens, cursor) == 'I' &&
                    csec_native_token_is(tokens, cursor + 1, 'O', "[") &&
                    !csec_emit_dict_store(tokens, cursor, next).empty()) {
@@ -532,7 +540,18 @@ char* csec_generate_llvm_string_literal_globals(const char* tokens) {
     return csec_owned_string(output);
 }
 
+#include "struct_inheritance.inc"
+
 int csec_generate_llvm_module_into(const char* tokens, long long builder) {
+    std::string lowered;
+    if (tokens && std::strstr(tokens, "K:struct\n")) {
+        if (!csec_lower_structs(tokens, lowered)) return -1;
+        tokens = lowered.c_str();
+    }
+    struct TokenScope {
+        const char* buffer;
+        ~TokenScope() { if (buffer) clearTokenCachesFor(buffer); }
+    } scope{lowered.empty() ? nullptr : tokens};
     static constexpr const char* header =
         "; ModuleID = 'csec.selfhost'\n"
         "source_filename = \"csec.selfhost\"\n\n"
@@ -657,7 +676,7 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
             // An intrinsic declaration only enables the built-in lowering; it has no symbol.
         } else if (std::strcmp(declarationKind, "external-function") == 0) {
             const std::string symbol = " @" + std::string(csec_top_level_decl_name(tokens, cursor)) + "(";
-            if (std::strstr(header, symbol.c_str()) || std::strstr(managedHeader, symbol.c_str())) {
+            if (symbol == " @csec_generate_llvm_module_into(" || std::strstr(header, symbol.c_str()) || std::strstr(managedHeader, symbol.c_str())) {
                 cursor = next;
                 continue;
             }

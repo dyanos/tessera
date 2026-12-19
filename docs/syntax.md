@@ -390,6 +390,30 @@ struct Point(x: Int, y: Int)
 class Box(value: Int);
 ```
 
+A struct can extend one other struct. Supply the parent's arguments by name after
+`extends`. Place any `implements` clause after the parent.
+
+```ts
+enum ObjectType { Other, User }
+struct Object(type: ObjectType);
+struct User(id: Int) extends Object(type = ObjectType.User) {}
+
+def main(): Int {
+    val u = new User(7);
+    val v = u.copy(id = 8);
+    if (v.type == ObjectType.User) { return v.id; }
+    return 0;
+}
+```
+
+Both values have the same read-only `type`. Only `id` is an argument of `new User`
+and the generated `copy`. Qualifying the variant as `ObjectType.User` distinguishes
+it from the struct named `User`.
+
+For a parent `struct Base(x: Int)`, the declaration
+`struct Child(y: Int, x: Int) extends Base` forwards `x` by name. The order of
+the child's parameters does not affect the value that parent methods read.
+
 ## Multiple Return Values And Destructuring
 
 A function can return several values by declaring a tuple return type and
