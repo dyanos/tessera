@@ -283,9 +283,49 @@ llvm::Value* coerceReturnToInt32(llvm::IRBuilder<>& builder, llvm::Value* value)
     return builder.getInt32(0);
 }
 
+bool acceptsMainArguments(CodeGenerator& cg, llvm::Function* function) {
+    for (auto* symbol : cg.symbolTable.functionOverloads("main")) {
+        if (symbol->function != function) continue;
+        auto* signature = dynamic_cast<FunctionType*>(symbol->type.get());
+        if (!signature || signature->parameterTypes.size() != 1) return false;
+        auto* array = dynamic_cast<GenericType*>(signature->parameterTypes.front().get());
+        return array && (array->getName() == "Array" || array->getName() == "Vector") &&
+               array->typeArguments.size() == 1 && array->typeArguments.front()->getName() == "String";
+    }
+    return false;
+}
+
+llvm::Value* buildMainArguments(CodeGenerator& cg) {
+    auto& b = cg.builder;
+    auto* entry = b.GetInsertBlock();
+    auto* i32 = b.getInt32Ty();
+    auto* ptr = b.getPtrTy();
+    auto countFn = cg.module->getOrInsertFunction("csec_command_line_arg_count", llvm::FunctionType::get(i32, false));
+    auto argFn = cg.module->getOrInsertFunction("csec_command_line_arg", llvm::FunctionType::get(ptr, {i32}, false));
+    auto* argc = b.CreateCall(countFn);
+    auto* count = b.CreateSelect(b.CreateICmpSGT(argc, b.getInt32(0)), b.CreateSub(argc, b.getInt32(1)), b.getInt32(0));
+    auto* args = cg.allocateArray(ptr, count, CodeGenerator::ArrayStorage::Heap, "args");
+    cg.trackArrayElements(args, count);
+    auto* loop = llvm::BasicBlock::Create(cg.context, "args.loop", entry->getParent());
+    auto* done = llvm::BasicBlock::Create(cg.context, "args.done", entry->getParent());
+    b.CreateCondBr(b.CreateICmpEQ(count, b.getInt32(0)), done, loop);
+    b.SetInsertPoint(loop);
+    auto* index = b.CreatePHI(i32, 2);
+    index->addIncoming(b.getInt32(0), entry);
+    auto* next = b.CreateAdd(index, b.getInt32(1));
+    auto* text = b.CreateCall(argFn, {next});
+    b.CreateStore(text, b.CreateInBoundsGEP(ptr, args, index));
+    index->addIncoming(next, loop);
+    b.CreateCondBr(b.CreateICmpULT(next, count), loop, done);
+    b.SetInsertPoint(done);
+    return args;
+}
+
 llvm::Function* rebuildRuntimeMain(CodeGenerator& codeGen) {
     llvm::Function* userMain = codeGen.module->getFunction("_main");
-    if (!userMain || userMain->arg_size() != 0) {
+    if (!userMain) return codeGen.mainFunction;
+    if (!userMain->arg_empty() && !acceptsMainArguments(codeGen, userMain)) {
+        codeGen.reportError("expected main() or main(args: Array[String])");
         return codeGen.mainFunction;
     }
 
@@ -319,31 +359,20 @@ llvm::Function* rebuildRuntimeMain(CodeGenerator& codeGen) {
     codeGen.requireSystemNative();
     builder.CreateCall(setArgs, {codeGen.mainFunction->getArg(0), codeGen.mainFunction->getArg(1)});
 
-    llvm::Value* result = nullptr;
-    if (userMain->getReturnType()->isVoidTy()) {
-        builder.CreateCall(userMain);
-    }
-    else {
-        result = builder.CreateCall(userMain, {}, "user.main");
-    }
-
-    builder.CreateRet(coerceReturnToInt32(builder, result));
-
     auto* jitFunction = llvm::Function::Create(
         llvm::FunctionType::get(builder.getInt32Ty(), false),
         llvm::Function::InternalLinkage,
         "__csec_jit_entry",
         codeGen.module.get());
     llvm::BasicBlock* jitEntry = llvm::BasicBlock::Create(codeGen.context, "entry", jitFunction);
-    llvm::IRBuilder<> jitBuilder(jitEntry);
-    llvm::Value* jitResult = nullptr;
-    if (userMain->getReturnType()->isVoidTy()) {
-        jitBuilder.CreateCall(userMain);
-    }
-    else {
-        jitResult = jitBuilder.CreateCall(userMain, {}, "user.main");
-    }
-    jitBuilder.CreateRet(coerceReturnToInt32(jitBuilder, jitResult));
+    codeGen.builder.SetInsertPoint(jitEntry);
+    codeGen.builder.SetCurrentDebugLocation(llvm::DebugLoc());
+    std::vector<llvm::Value*> args;
+    if (!userMain->arg_empty()) args.push_back(buildMainArguments(codeGen));
+    llvm::IRBuilder<> jitBuilder(codeGen.builder.GetInsertBlock());
+    auto* result = jitBuilder.CreateCall(userMain, args);
+    jitBuilder.CreateRet(coerceReturnToInt32(jitBuilder, result));
+    builder.CreateRet(builder.CreateCall(jitFunction));
     return jitFunction;
 }
 

@@ -32,6 +32,19 @@ ignored, as before.
 A first line that starts with `#!` is ignored, so a source file can carry a shebang line
 (`#!/usr/bin/env -S tess --run`).
 
+**Program entry.** The native compiler accepts `def main(): Int` and
+`def main(args: Array[String]): Int`. The array contains the command-line arguments
+in order, excluding the executable name. It is empty when no arguments are supplied.
+With `tess --run main.t -- first "two words"`, the following program prints
+`first` and `two words` on separate lines and exits with status 0.
+
+```
+def main(args: Array[String]): Int {
+    for (arg <- args) { println(arg); }
+    return 0;
+}
+```
+
 **File-scoped functions.** A top-level `public def f` exposes `alias.f` to importing files.
 A `private def f` is local to its file. Both use unqualified calls within that file.
 The following legacy alias rules apply to unmarked functions. See [module API](docs/module-api.md).
