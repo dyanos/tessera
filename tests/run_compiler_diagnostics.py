@@ -64,3 +64,7 @@ def invalid(n: Int): Int {
     assert "input.t:3:5: error: Variable 'x'" in output, output
     assert "expected: Int\n    actual:   String" in output, output
     assert "input.t:4:12: error: undefined name 'missing'\n    return missing;\n           ^" in output, output
+
+    path.write_text("def main(): Int { val names = []; return 0; }", encoding="utf-8")
+    result = subprocess.run([compiler, "--emit-ir", path], cwd=folder, capture_output=True, timeout=20)
+    assert result.returncode == 1 and b"Failed to resolve type for array literal" in result.stderr, result.stderr

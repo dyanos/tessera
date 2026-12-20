@@ -21,7 +21,16 @@ def literalFrom(n: Int): Array<Int> {
     return a;
 }
 
+def emptyInts(): Array[Int] {
+    return [];
+}
+
 def main(): Int {
+    val names: Array[String] = [];
+    if (names.length != 0) { return 13; }
+    val empty = emptyInts();
+    if (sizeOf(&empty) != 0) { return 14; }
+    if (sum(&empty) != 0) { return 15; }
     val literal = [1, 2, 3];
     if (literal.length != 3) { return 1; }
     if ([4, 5, 6, 7].length != 4) { return 2; }

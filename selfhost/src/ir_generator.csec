@@ -1215,6 +1215,10 @@ def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultNam
         tokenIs(tokens, start + 2, kindIdentifier(), "length")) {
         val name: String = tokenTextAt(tokens, start);
         val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        if (selfhostArrayType(lookupVisibleValueType(tokens, start, name))) {
+            return generateArrayLength(tokens, start, resultName + ".i64") +
+                "  " + resultName + " = trunc i64 " + resultName + ".i64 to i32\n";
+        }
         return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
             "  " + resultName + ".i64 = call i64 @csec_string_length(ptr " + resultName + ".obj)\n" +
             "  " + resultName + " = trunc i64 " + resultName + ".i64 to i32\n";
@@ -1299,8 +1303,24 @@ def generateLLVMLoadI64IfIdentifier(tokens: String, start: Int, rawEnd: Int): St
     return "";
 }
 
+def selfhostArrayType(name: String): Boolean {
+    return name.startsWith("Array[") or name.startsWith("Array<");
+}
+
+def generateArrayLength(tokens: String, start: Int, resultName: String): String {
+    val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+    return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
+        "  " + resultName + ".slot = getelementptr i64, ptr " + resultName + ".obj, i64 -1\n" +
+        "  " + resultName + " = load i64, ptr " + resultName + ".slot\n";
+}
+
 def generateLLVMExpressionI64(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end == start + 3 and tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenIs(tokens, start + 2, kindIdentifier(), "length") and
+        selfhostArrayType(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)))) {
+        return generateArrayLength(tokens, start, resultName);
+    }
     if (end <= start) {
         return "  " + resultName + " = add i64 0, 0\n";
     }
@@ -2230,6 +2250,10 @@ def selfhostScopeStore(storageName: String, resultName: String): String {
 
 def generateLLVMExpressionPtr(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end == start + 2 and tokenIs(tokens, start, kindOperator(), "[") and
+        tokenIs(tokens, start + 1, kindOperator(), "]")) {
+        return "  " + resultName + " = getelementptr i64, ptr @.empty.array, i64 2\n";
+    }
     if (end <= start) {
         return "  " + resultName + " = inttoptr i64 0 to ptr\n";
     }
@@ -3731,7 +3755,7 @@ def generateLLVMModuleInto(tokens: String, builder: Long): Int {
         decl = decl + 1;
     }
     val appendHeader0: Int = csec_string_builder_append(builder, "; ModuleID = 'csec.selfhost'\n");
-    val appendHeader1: Int = csec_string_builder_append(builder, "source_filename = \"csec.selfhost\"\n\n");
+    val appendHeader1: Int = csec_string_builder_append(builder, "source_filename = \"csec.selfhost\"\n\n@.empty.array = private constant [2 x i64] zeroinitializer, align 16\n");
     val appendHeader2: Int = csec_string_builder_append(builder, "declare i64 @csec_string_length(ptr)\n");
     val appendHeader3: Int = csec_string_builder_append(builder, "declare i8 @csec_string_char_at(ptr, i32)\n\n");
     val appendHeader3a: Int = csec_string_builder_append(builder, "declare i32 @csec_lex_quoted(ptr, i32)\n");
@@ -3902,6 +3926,7 @@ def generateLLVMModule(tokens: String): String {
     }
     var output: String = "; ModuleID = 'csec.selfhost'\n" +
         "source_filename = \"csec.selfhost\"\n\n" +
+        "@.empty.array = private constant [2 x i64] zeroinitializer, align 16\n" +
         "declare i64 @csec_string_length(ptr)\n" +
         "declare i8 @csec_string_char_at(ptr, i32)\n\n" +
         "declare i32 @csec_lex_quoted(ptr, i32)\n" +

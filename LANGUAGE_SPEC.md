@@ -900,6 +900,10 @@ objects its fields own are released when the owner is dropped.
 
 ### 14.7 Array length
 
+An empty literal takes its element type from the expected array type. For example,
+`val names: Array[String] = [];` creates a string array of length zero.
+Without an expected element type, `val names = [];` is a type error.
+
 Every array the compiler creates (a literal, `new T[n]`, a `map`/`filter`/`pmap` result, a list
 stored in a dictionary) stores its element count in the 8 bytes before element 0; the array value
 still points at element 0, so indexing and external calls are unchanged. `a.length` (also

@@ -15,9 +15,19 @@ void ArrayLiteralNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ArrayLiteralNode::codegen() {
-	if (elements.empty()) return nullptr;
-
 	auto& cg = CodeGenerator::getInstance();
+	auto allocate = [&](llvm::Type* storage) {
+		auto* ptr = cg.allocateArray(storage, cg.builder.getInt64(elements.size()),
+			hoistable ? CodeGenerator::ArrayStorage::EntryStack : CodeGenerator::ArrayStorage::Stack,
+			"arrlit");
+		cg.arrayRuntimeLength[ptr] = cg.builder.getInt32(static_cast<uint32_t>(elements.size()));
+		return ptr;
+	};
+	if (elements.empty()) {
+		auto* array = dynamic_cast<ArrayType*>(type.get());
+		auto* storage = array && array->elementType ? getABIStorageType(array->elementType.get()) : nullptr;
+		return storage && storage->isSized() ? allocate(storage) : nullptr;
+	}
 	auto takeElement = [&](llvm::Value* value, ASTNode* node) {
 		auto element = node->getType();
 		if (cg.stackArrayBase(value)) {
@@ -44,10 +54,7 @@ llvm::Value* ArrayLiteralNode::codegen() {
 	firstElem = coerceValueToLLVMType(firstElem, elementType);
 
 	// Allocate array on stack
-	llvm::Value* arraySize = cg.builder.getInt64(elements.size());
-	llvm::Value* arrayPtr = cg.allocateArray(elementType, arraySize,
-	                                         hoistable ? CodeGenerator::ArrayStorage::EntryStack : CodeGenerator::ArrayStorage::Stack,
-	                                         "arrlit");
+	llvm::Value* arrayPtr = allocate(elementType);
 
 	// Store first element
 	llvm::Value* idx0 = llvm::ConstantInt::get(cg.builder.getInt32Ty(), 0);
@@ -70,8 +77,6 @@ llvm::Value* ArrayLiteralNode::codegen() {
 		cg.builder.CreateStore(elemValue, elemPtr);
 	}
 
-	// The element count, for loops over the literal once it is bound to a name.
-	cg.arrayRuntimeLength[arrayPtr] = cg.builder.getInt32(static_cast<uint32_t>(elements.size()));
 	return arrayPtr;
 }
 

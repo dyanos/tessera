@@ -3967,7 +3967,7 @@ void TypeChecker::visit(ArrayLiteralNode& node) {
             checkOwnedValueUse(element.get(), "array literal");
         }
     }
-    if (isInterfaceType(expectedElement) && !node.elements.empty()) {
+    if (expectedElement && (node.elements.empty() || isInterfaceType(expectedElement))) {
         std::unique_ptr<Type> elementType = const_cast<Type*>(expectedElement)->clone();
         node.type = std::make_unique<ArrayType>(elementType, static_cast<int>(node.elements.size()));
     }
