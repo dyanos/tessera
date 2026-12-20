@@ -148,6 +148,23 @@ def nativeOnlyFeature(tokens: String): String {
         val next: Int = skipTrivia(tokens, cursor + 1);
         if (tokenKindAt(tokens, cursor) != kindString()) {
             val text: String = tokenTextAt(tokens, cursor);
+            if (tokenIs(tokens, cursor, kindKeyword(), "match") and tokenIs(tokens, next, kindOperator(), "{")) {
+                val close: Int = findClosingToken(tokens, next, tokens.length, "{", "}");
+                var pos: Int = next + 1;
+                while (pos < close) {
+                    if (tokenIs(tokens, pos, kindOperator(), "{")) {
+                        pos = findClosingToken(tokens, pos, close, "{", "}");
+                        if (pos < 0) { return "unbalanced case body"; }
+                    }
+                    else if (tokenIs(tokens, pos, kindOperator(), ";")) {
+                        val after: Int = skipTrivia(tokens, pos + 1);
+                        if (after < close and !tokenIs(tokens, after, kindKeyword(), "case")) {
+                            return "multiple statements in a case without braces";
+                        }
+                    }
+                    pos = pos + 1;
+                }
+            }
             if (strEq(text, "@") and strEq(tokenTextAt(tokens, next), "Derive")) {
                 return "derive macros";
             }
