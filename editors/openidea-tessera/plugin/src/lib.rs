@@ -74,6 +74,8 @@ fn symbol_kind(kind: DeclKind, mutable: bool) -> SymbolKind {
         DeclKind::Method => SymbolKind::Method,
         DeclKind::Operator => SymbolKind::Operator,
         DeclKind::Class | DeclKind::Object => SymbolKind::Class,
+        DeclKind::Enum => SymbolKind::Enum,
+        DeclKind::Interface => SymbolKind::Interface,
         DeclKind::Struct => SymbolKind::Struct,
         DeclKind::Dsl => SymbolKind::Module,
         DeclKind::Field => SymbolKind::Field,

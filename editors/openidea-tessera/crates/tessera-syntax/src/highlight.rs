@@ -120,6 +120,7 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
     let mut dsl_armed = false;
     // `$ ... $` LaTeX region.
     let mut in_latex = false;
+    let mut macro_depth = None;
     // Parameter lists of `def`, `class`, `struct` and lambdas: (paren depth at open).
     let mut paren_depth = 0usize;
     let mut param_list_depth: Option<usize> = None;
@@ -184,6 +185,15 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                 let after_dot = prev_text == ".";
                 Some(if prev_text == "\\" && prev.is_some_and(|p| p.range.end == t.range.start) {
                     Class::Macro
+                } else if word == "macro" && (prev_text == "import" || sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{")) {
+                    Class::Keyword
+                } else if matches!(word, "public" | "private") && next_text == "def" {
+                    Class::Keyword
+                } else if (prev_text == "macro" && next_text == "{")
+                    || (next_text == "!" && sig.get(si + 2).is_some_and(|&j| matches!(toks[j].text(src), "(" | "[" | "{"))) {
+                    Class::Macro
+                } else if macro_depth.is_some() && prev_text == "$" {
+                    Class::Variable
                 } else if in_latex {
                     Class::Variable
                 } else if prev_text == "[@" {
@@ -241,6 +251,9 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                     "{" => {
                         in_contract = false;
                         brace_depth += 1;
+                        if prev2_text == "macro" && macro_depth.is_none() {
+                            macro_depth = Some(brace_depth);
+                        }
                         if dsl_armed {
                             dsl_stack.push(brace_depth);
                             dsl_armed = false;
@@ -250,6 +263,9 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                     "}" => {
                         if dsl_stack.last() == Some(&brace_depth) {
                             dsl_stack.pop();
+                        }
+                        if macro_depth == Some(brace_depth) {
+                            macro_depth = None;
                         }
                         brace_depth = brace_depth.saturating_sub(1);
                     }
@@ -273,7 +289,7 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                         in_contract = false;
                     }
                     "=" => in_contract = false,
-                    "$" | "$$" => in_latex = !in_latex,
+                    "$" | "$$" if macro_depth.is_none() => in_latex = !in_latex,
                     _ => {}
                 }
                 Some(match word {
@@ -307,6 +323,16 @@ mod tests {
 
     fn class_of(src: &str, word: &str) -> Option<Class> {
         classes(src).into_iter().find(|(w, _)| *w == word).map(|(_, c)| c)
+    }
+
+    #[test]
+    fn macro_and_visibility() {
+        let src = "macro sq { ($x:expr) => { $x * $x }; } public def f(): Int = sq!(2);";
+        assert_eq!(class_of(src, "macro"), Some(Class::Keyword));
+        assert_eq!(classes(src).iter().filter(|c| **c == ("sq", Class::Macro)).count(), 2);
+        assert_eq!(class_of(src, "f"), Some(Class::FunctionDecl));
+        assert_eq!(class_of(src, "public"), Some(Class::Keyword));
+        assert_eq!(class_of("val macro = 1;", "macro"), None);
     }
 
     #[test]

@@ -1,9 +1,4 @@
 //! Runs `tess` on a saved file and turns its output into diagnostics.
-//!
-//! `tess` stops at the first parse error and reports type errors without a
-//! position, so: parse/lex errors are mapped exactly (through the import line
-//! map), and type errors are anchored on the declaration of the first name
-//! quoted in the message.
 
 use crate::imports::LineMap;
 use crate::text::LineIndex;
@@ -179,6 +174,13 @@ fn split_location(msg: &str) -> Option<(&str, u32, u32)> {
     Some((&msg[..at], line, col))
 }
 
+fn located_type_error(line: &str) -> Option<(&str, usize, usize, &str)> {
+    let (location, message) = line.split_once(": error: ")?;
+    let (path_line, column) = location.rsplit_once(':')?;
+    let (path, row) = path_line.rsplit_once(':')?;
+    Some((path, row.parse::<usize>().ok()?.checked_sub(1)?, column.parse::<usize>().ok()?.checked_sub(1)?, message))
+}
+
 fn quoted_names(msg: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = msg;
@@ -288,6 +290,22 @@ pub fn parse_output(
             continue;
         }
 
+        if let Some((path, row, column, msg)) = located_type_error(line) {
+            let file = crate::imports::canonical(Path::new(path));
+            let range = files.get(&file).map(|f| {
+                let lr = f.index.line_range(&f.text, row);
+                let at = lr.start.saturating_add(column).min(lr.end);
+                let name = msg.strip_prefix("Variable '").or_else(|| msg.strip_prefix("Function '"))
+                    .and_then(|s| s.split_once('\'')).map(|(name, _)| name);
+                let target = f.analysis.tokens.iter().skip_while(|t| t.range.end <= at)
+                    .take_while(|t| t.range.start < lr.end)
+                    .find(|t| !t.is_trivia() && name.map_or(true, |n| t.text(&f.text) == n));
+                f.index.range(&f.text, target.map_or(lr, |t| t.range.clone()))
+            }).unwrap_or_default();
+            result.entry(file).or_default().push(diag(range, DiagnosticSeverity::ERROR, "type", msg.to_string()));
+            continue;
+        }
+
         if let Some(msg) = line.strip_prefix("Type error: ") {
             let (file, range) = anchor_type_error(msg, &main, map, &mut files).unwrap_or_else(|| (main.clone(), first_line(&mut files, &main)));
             result.entry(file).or_default().push(diag(range, DiagnosticSeverity::ERROR, "type", msg.to_string()));
@@ -382,8 +400,6 @@ pub fn parse_output(
     result
 }
 
-/// Type errors carry no position: anchor on the declaration of a quoted name
-/// (`Variable 'x' ...`, `Function 'f' ...`, `use of moved value 'v'`).
 fn anchor_type_error(msg: &str, main: &Path, map: &LineMap, files: &mut Files) -> Option<(PathBuf, lsp_types::Range)> {
     let names = quoted_names(msg);
     let mut order: Vec<PathBuf> = vec![main.to_path_buf()];
@@ -482,6 +498,15 @@ def main(): Int { return f(b = 2); }
         };
         let d = parse_output(&out, &main, &map, &read, "tess");
         assert_eq!(d[&main][0].range.start, lsp_types::Position::new(2, 6));
+        let out = Output {
+            code: Some(1),
+            text: format!("{}:3:3: error: Variable 'y' declared as 'Int' but initialized with 'String'\n{}:4:10: error: undefined name 'y'\n", main.display(), main.display()),
+            timed_out: false,
+        };
+        let d = parse_output(&out, &main, &map, &read, "tess");
+        assert_eq!(d[&main][0].range.start, lsp_types::Position::new(2, 6));
+        assert_eq!(d[&main][1].range.start, lsp_types::Position::new(3, 9));
+        assert_eq!(located_type_error(r"C:\src\main.t:24:13: error: mismatch"), Some((r"C:\src\main.t", 23, 12, "mismatch")));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

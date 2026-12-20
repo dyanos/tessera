@@ -26,7 +26,7 @@ powershell -File editors/openidea-tessera/scripts/build.ps1 -Test -Install
 This runs the tests, builds `target/release/tessera-lsp.exe`, builds the
 plugin component into `plugin/dist/plugin.wasm`, validates it with
 `openidea-plugin check` when that tool is installed, packs
-`tessera-lang.tessera-0.1.0.oiplugin`, and with `-Install` puts `tessera-lsp`
+`tessera-lang.tessera-0.2.0.oiplugin`, and with `-Install` puts `tessera-lsp`
 in `~/.cargo/bin`.
 
 1. Make sure `tessera-lsp` is on `PATH` for OpenIDEA (`~/.cargo/bin`, or copy
@@ -53,9 +53,9 @@ installs with
 | Completion (scope-aware locals, parameters, imported declarations, members after `.`, keywords, built-in types/functions, snippets) | `tessera-lsp` |
 | Hover (signature + doc comment), go to definition (also into imported files and on `import "…"`), references, highlights, rename (locals/globals; not fields/methods), signature help, workspace symbols, semantic tokens | `tessera-lsp` |
 
-`tess` stops at the first parse error and reports type errors without a
-location; type errors are anchored on the declaration (or, for move/borrow
-errors, the last use) of the first name quoted in the message.
+The language server uses the file, line and column reported by the compiler.
+For older compiler versions that omit locations, it looks up the first quoted
+name in the diagnostic and highlights its declaration or last use.
 
 ## Language server settings
 

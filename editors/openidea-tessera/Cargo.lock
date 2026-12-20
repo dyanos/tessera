@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossbeam-channel",
  "lsp-server",
@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "tessera-syntax"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "tinystr"

@@ -4,7 +4,8 @@ VS Code syntax highlighting and editor configuration for Tessera (`.t`, `.csec`)
 
 It recognizes comments, strings and `${...}` interpolation, numeric literals,
 declarations, core types, the `<<|` and `>>|` pipeline operators, and the current
-Tessera sugar syntax such as `build` blocks and token-pattern expressions.
+Tessera syntax for Unicode names, macros, module visibility, named tensor axes,
+word operators, derivatives and physics blocks.
 
 ## Install locally
 
