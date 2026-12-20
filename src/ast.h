@@ -94,6 +94,7 @@ public:
     std::unique_ptr<Type> type;
     // Source line in the import-expanded program (0 when unknown); see sourceLocationOf in main.cpp.
     int line = 0;
+    int column = 0;
     std::shared_ptr<ContractClauses> contracts;
 
     virtual ~ASTNode() = default;

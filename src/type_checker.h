@@ -18,6 +18,7 @@
 void setStrictOwnership(bool enabled);
 bool isStrictOwnership();
 bool typeIsCopy(const Type* type);
+bool statementDiverges(const ASTNode* stmt);
 struct Symbol;
 struct FunctionSymbol;
 
@@ -191,9 +192,11 @@ private:
     std::set<std::string> specificationFunctions;
     std::set<std::string> ghostVariables;
     const Type* currentReturnType = nullptr;  // declared return type of the function being checked
+    bool checkingMatchReturn = false;
     const Type* requiredReturnShape = nullptr;
     const Type* expectedType = nullptr;       // see visitExpecting
     int currentLine = 0;                      // line of the statement being checked
+    int currentColumn = 0;
     const Type* blockResultExpected = nullptr;  // expected type of the next block's last statement  // enclosing while/for loops of the current function (break/continue targets)
     // True while checking the body of an `async def`. `await` is only valid here, and the M8
     // no-borrow-across-await rule is enforced at each await point.
@@ -222,7 +225,7 @@ private:
     void checkTensorCall(FunctionCallNode& node, const FunctionType& signature);
     std::vector<std::vector<std::vector<std::unordered_map<std::string, OwnershipState>>>> loopExitStates;
     void visitLoopBody(ASTNode* body, size_t outerScopes);
-    void reportError(const std::string& message);
+    void reportError(const std::string& message, const Type* expected = nullptr, const Type* actual = nullptr);
     void checkTypeResolved(const std::unique_ptr<Type>& type, const std::string& context);
     void enterOwnershipScope();
     void exitOwnershipScope();

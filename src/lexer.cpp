@@ -205,11 +205,14 @@ std::vector<Token> Lexer::tokenize() {
         if (matchComment(tokens)) continue;
         if (matchWhitespace(tokens)) continue;
         if (matchNewline(tokens)) continue;
-        if (matchPrefixedStringLiteral(tokens)) continue;
-        if (matchStringLiteral(tokens)) continue;
-        if (matchCharLiteral(tokens)) continue;
-        if (matchNumberLiteral(tokens)) continue;
-        if (matchIdentifierOrKeyword(tokens)) continue;
+        const int startLine = line;
+        const int startColumn = column;
+        if (matchPrefixedStringLiteral(tokens) || matchStringLiteral(tokens) || matchCharLiteral(tokens) ||
+            matchNumberLiteral(tokens) || matchIdentifierOrKeyword(tokens)) {
+            tokens.back().line = startLine;
+            tokens.back().column = startColumn;
+            continue;
+        }
         if (matchOperator(tokens)) continue;
 
         tokens.push_back(Token{ TokenType::UNKNOWN, std::string(1, source[position]), line, column });

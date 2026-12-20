@@ -74,6 +74,9 @@ tests/positive/03_control_flow/043_constexpr_if_variants.csec 0 31
 tests/positive/03_control_flow/044_for_over_iterable.csec 0 21
 tests/positive/03_control_flow/045_match_as_expression.csec 0 45
 tests/positive/03_control_flow/046_else_if_chain.csec 0 1
+tests/positive/03_control_flow/047_match_single_statement.csec 0 0
+tests/positive/03_control_flow/048_match_loop_control.csec 0 0
+tests/positive/03_control_flow/049_match_return.csec 0 0
 tests/positive/04_collections/040_map_pipeline.csec 0 0
 tests/positive/04_collections/041_reduce_pipeline.csec 0 0
 tests/positive/04_collections/042_for_over_expression.csec 0 6

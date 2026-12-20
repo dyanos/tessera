@@ -136,6 +136,10 @@ std::unique_ptr<Type> Parser::parseAllocationTypeArgument(bool tensorAxis) {
 }
 
 std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
+	return parseLocated(&Parser::parseSimpleExpressionBody);
+}
+
+std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 	std::unique_ptr<ASTNode> expr;
 
 	if (atMacroCall()) {
@@ -188,6 +192,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
          check(TokenType::KEYWORD, "box"))) {
         advance();
         const int identifierLine = previous().line;
+        const int identifierColumn = previous().column;
         if (previous().value == "_") {
             return std::make_unique<UnitNode>();
         }
@@ -241,6 +246,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 						construct->typeArguments = std::move(typeArgs);
 						construct->qualified = true;
 						construct->line = previous().line;
+						construct->column = previous().column;
 						if (match(TokenType::OPERATOR, "(")) {
 							construct->arguments = parseCallParameterList();
 						}
@@ -254,6 +260,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpression() {
 					auto constructor = std::make_unique<ClassInstanceCreationNode>("Tensor", parseArgumentList());
 					constructor->stackTensor = true;
 					constructor->line = identifierLine;
+					constructor->column = identifierColumn;
 					constructor->templateArgs = std::move(typeArgs);
 					return constructor;
 				}
@@ -772,6 +779,7 @@ std::unique_ptr<ASTNode> Parser::parsePostfixExpression() {
 			// `expr?`: unwrap an Option/Result or return its None/Err from the enclosing function.
 			auto tryNode = std::make_unique<TryNode>();
 			tryNode->line = previous().line;
+			tryNode->column = previous().column;
 			tryNode->expression = std::move(expr);
 			expr = std::move(tryNode);
 		}
@@ -969,6 +977,10 @@ std::unique_ptr<ASTNode> Parser::parsePipelineExpression() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseExpression() {
+	return parseLocated(&Parser::parseExpressionBody);
+}
+
+std::unique_ptr<ASTNode> Parser::parseExpressionBody() {
 	std::unique_ptr<ASTNode> expr = parseCoalesceExpression();
     if (!expr) {
         error("Expected expression");
@@ -1005,6 +1017,7 @@ std::unique_ptr<ASTNode> Parser::parseExpression() {
 			}
 
 			expect(TokenType::KEYWORD, "case");
+			matchNode->caseLocations.push_back({previous().line, previous().column});
 
 			auto casePattern = parsePattern();
 			std::vector<std::unique_ptr<ASTNode>> alternatives;

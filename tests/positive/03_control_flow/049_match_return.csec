@@ -1,0 +1,32 @@
+enum Race { Human, Elf }
+
+def choose(n: Int): Race {
+    n match {
+        case 1 => return Race.Human;
+        case _ => println("retry");
+    }
+    return Race.Elf;
+}
+
+def score(n: Int): Int {
+    val label: String = n match {
+        case 0 => { return 10; }
+        case 1 => "ok"
+        case 3 => {
+            if (n == 3) { return 40; } else { return 50; }
+        }
+        case _ => return 20;
+    };
+    if (label == "ok") { return 30; }
+    return 0;
+}
+
+def main(): Int {
+    if (choose(1) != Race.Human) { return 1; }
+    if (choose(0) != Race.Elf) { return 2; }
+    if (score(0) != 10) { return 3; }
+    if (score(1) != 30) { return 4; }
+    if (score(2) != 20) { return 5; }
+    if (score(3) != 40) { return 6; }
+    return 0;
+}

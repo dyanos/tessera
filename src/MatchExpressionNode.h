@@ -38,6 +38,8 @@ public:
     std::vector<std::pair<std::unique_ptr<ASTNode>, std::unique_ptr<ASTNode>>> cases;
     std::vector<std::unique_ptr<ASTNode>> guards;
     std::vector<std::vector<std::unique_ptr<ASTNode>>> alternatives;
+    struct CaseLocation { int line = 0; int column = 0; };
+    std::vector<CaseLocation> caseLocations;
     bool patternsResolved = false;  // set once the type checker turned the patterns into PatternNode
     bool lenientArms = false;
     bool isTest = false;
@@ -46,6 +48,7 @@ public:
 
     // Keeps `guards` and `alternatives` the same length as `cases`.
     void normalizeCaseData() {
+        caseLocations.resize(cases.size());
         guards.resize(cases.size());
         alternatives.resize(cases.size());
     }
@@ -78,6 +81,8 @@ private:
     void copyFrom(const MatchExpressionNode& other) {
         nodeType = ASTNodeType::MATCH_EXPRESSION;
         line = other.line;
+        column = other.column;
+        caseLocations = other.caseLocations;
         type = other.type ? other.type->clone() : nullptr;
         expression = other.expression ? other.expression->clone() : nullptr;
         patternsResolved = other.patternsResolved;

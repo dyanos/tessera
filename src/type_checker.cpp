@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <iostream>
+#include <fstream>
+#include <llvm/Support/Unicode.h>
+#include <llvm/Support/SaveAndRestore.h>
 #include <set>
 
 #include "all_ast.h"
@@ -317,6 +320,8 @@ std::string movedOrBorrowedIdentifier(ASTNode* node) {
     return identifierName(node);
 }
 
+}
+
 // A statement "diverges" when control can never fall through past it — every path returns. Moves
 // performed on a diverging path never reach the code after it, so the ownership checker must not let
 // them persist (memory model M3/M4: path-sensitive handling of conditionals).
@@ -336,8 +341,11 @@ bool statementDiverges(const ASTNode* stmt) {
         return ifn->thenBlock && ifn->elseBlock &&
                statementDiverges(ifn->thenBlock.get()) && statementDiverges(ifn->elseBlock.get());
     }
+    if (auto* match = dynamic_cast<const MatchExpressionNode*>(stmt)) {
+        return !match->cases.empty() && std::all_of(match->cases.begin(), match->cases.end(),
+            [](const auto& arm) { return statementDiverges(arm.second.get()); });
+    }
     return false;
-}
 }
 
 // True when `node` contains a `break` that leaves the loop whose body it is (not one of a nested loop).
@@ -499,9 +507,68 @@ static std::vector<std::vector<const Type*>> constructorParameterLists(const std
 void setStrictOwnership(bool enabled) { g_strictOwnership = enabled; }
 bool isStrictOwnership() { return g_strictOwnership; }
 
-void TypeChecker::reportError(const std::string& message) {
+namespace {
+struct DiagnosticScope {
+    int& line;
+    int& column;
+    int savedLine;
+    int savedColumn;
+
+    template<class Location>
+    DiagnosticScope(int& line, int& column, const Location& location)
+        : line(line), column(column), savedLine(line), savedColumn(column) {
+        if (location.line > 0) {
+            line = location.line;
+            column = location.column;
+        }
+    }
+
+    ~DiagnosticScope() {
+        line = savedLine;
+        column = savedColumn;
+    }
+};
+
+std::string caretPadding(llvm::StringRef prefix) {
+    std::string padding;
+    while (!prefix.empty()) {
+        auto parts = prefix.split('\t');
+        int width = llvm::sys::unicode::columnWidthUTF8(parts.first);
+        padding.append(width < 0 ? parts.first.size() : width, ' ');
+        if (parts.first.size() < prefix.size()) padding += '\t';
+        prefix = parts.second;
+    }
+    return padding;
+}
+}
+
+void TypeChecker::reportError(const std::string& message, const Type* expected, const Type* actual) {
     ++errorCount;
-    std::cerr << message << std::endl;
+    const auto location = sourceLocationOf(currentLine);
+    std::string source;
+    if (!location.file.empty()) {
+        std::ifstream input(location.file);
+        for (int i = 0; i < location.line; ++i) {
+            if (!std::getline(input, source)) {
+                source.clear();
+                break;
+            }
+        }
+        if (location.line == 1 && source.rfind("\xEF\xBB\xBF", 0) == 0) source.erase(0, 3);
+        size_t offset = currentColumn > 0 ? currentColumn - 1 : source.find_first_not_of(" \t");
+        if (offset > source.size()) offset = 0;
+        std::cerr << location.file << ":" << location.line << ":" << offset + 1 << ": ";
+        if (!source.empty()) source += "\n" + caretPadding(llvm::StringRef(source).take_front(offset)) + "^";
+    }
+    std::string detail = message;
+    if (detail.rfind("Type error: ", 0) == 0) detail.erase(0, 12);
+    if (detail.rfind("Error (", 0) == 0 && detail.find("): ") != std::string::npos)
+        detail.erase(0, detail.find("): ") + 3);
+    std::cerr << "error: " << detail << '\n';
+    if (!source.empty()) std::cerr << source << '\n';
+    if (expected && actual) {
+        std::cerr << "    expected: " << typeDisplayName(expected) << "\n    actual:   " << typeDisplayName(actual) << '\n';
+    }
 }
 
 void TypeChecker::enterOwnershipScope() {
@@ -937,6 +1004,7 @@ void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& si
 }
 
 void TypeChecker::visit(VariableDeclarationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (specificationDepth > 0) ghostVariables.insert(node.name);
     else ghostVariables.erase(node.name);
     if (node.hasExplicitType && containsNamedAxes(node.type.get())) {
@@ -1031,7 +1099,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
                      !node.type->isSubtypeOf(initType)) {
                 reportError(
                     "Type error: Variable '" + node.name + "' declared as '" +
-                    node.type->getName() + "' but initialized with '" + initType->getName() + "'");
+                    node.type->getName() + "' but initialized with '" + initType->getName() + "'", node.type.get(), initType.get());
             }
         }
         else {
@@ -1213,6 +1281,8 @@ void inferPendingEnumDeclarations(ASTNode* body, const Type* returnType) {
 }
 
 void TypeChecker::visit(FunctionDeclarationNode& node) {
+    llvm::SaveAndRestore<bool> resetMatchReturn(checkingMatchReturn, false);
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.isSpecification) ++specificationDepth;
     std::set<std::string> savedGhostVariables = std::move(ghostVariables);
@@ -1334,7 +1404,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
                 !isArrayVectorAlias(node.returnType, bodyType)) {
                 reportError(
                     "Type error: Function '" + node.name + "' declared to return '" +
-                    node.returnType->getName() + "' but returns '" + bodyType->getName() + "'");
+                    node.returnType->getName() + "' but returns '" + bodyType->getName() + "'", node.returnType.get(), bodyType.get());
             }
         }
         else if (isResolvedType(bodyType)) {
@@ -1361,6 +1431,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
 }
 
 void TypeChecker::visit(ExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     checkTypeResolved(node.getType(), "expression");
 }
 
@@ -1410,6 +1481,7 @@ bool TypeChecker::checkClassOperatorOperand(const std::string& op, const Type* l
 }
 
 void TypeChecker::visit(BinaryExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     narrowFloatOperands(node);
     visitBinaryExpression(node);
     if (node.op == "@" || node.op == "inner" || node.op == "outer" || node.op == "tensor" ||
@@ -1547,6 +1619,7 @@ void TypeChecker::visitBinaryExpression(BinaryExpressionNode& node) {
 }
 
 void TypeChecker::visit(ProgramNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     checkingProgram = true;
     enterOwnershipScope();
     std::unordered_map<std::string, size_t> functionCounts;
@@ -1670,6 +1743,7 @@ void TypeChecker::visit(ProgramNode& node) {
 }
 
 void TypeChecker::visit(ClassDeclarationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     auto* classSymbol = ensureClassSymbol(node);
     auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
@@ -1740,6 +1814,7 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
 }
 
 void TypeChecker::visit(ObjectDeclarationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     auto* symbol = cg.symbolTable.lookup(node.name);
     if (!symbol) {
@@ -1778,6 +1853,7 @@ void TypeChecker::mergeMovedFrom(
 }
 
 void TypeChecker::visit(IfStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.condition) {
         node.condition->accept(*this);
         checkTypeResolved(node.condition->getType(), "if condition");
@@ -1866,6 +1942,7 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
 }
 
 void TypeChecker::visit(ForStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
@@ -1924,7 +2001,10 @@ void TypeChecker::visit(ForStatementNode& node) {
     cg.symbolTable.exitScope();
 }
 
+static bool isAssignableType(const Type* target, const Type* source);
+
 void TypeChecker::visit(ReturnStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.expression) {
         visitExpecting(node.expression.get(), currentReturnType);
         coerceToInterface(node.expression, currentReturnType);
@@ -1955,10 +2035,17 @@ void TypeChecker::visit(ReturnStatementNode& node) {
         }
         checkTypeResolved(node.expression->getType(), "return expression");
     }
+    if (checkingMatchReturn && currentReturnType) {
+        auto actual = node.getType();
+        if (!isAssignableType(currentReturnType, actual.get())) {
+            reportError("return type mismatch", currentReturnType, actual.get());
+        }
+    }
     checkTensorReturn(node.expression.get());
 }
 
 void TypeChecker::visit(BlockNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.isSpecification) {
         ++specificationDepth;
@@ -1981,7 +2068,6 @@ void TypeChecker::visit(BlockNode& node) {
     blockResultExpected = nullptr;
     for (auto& stmt : node.statements) {
         if (stmt) {
-            if (stmt->line > 0) currentLine = stmt->line;
             if (resultExpected && &stmt == &node.statements.back()) visitExpecting(stmt.get(), resultExpected);
             else stmt->accept(*this);
             auto stmtType = stmt->getType();
@@ -2011,6 +2097,7 @@ static bool isRefcountHandleType(const Type* type) {
 }
 
 void TypeChecker::visit(AssignmentNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (auto* state = findOwnership(node.name); state && (state->viewRank || !state->borrows.empty()))
         reportError("Type error: cannot assign a view or borrowed value");
     if (node.expression) {
@@ -2025,6 +2112,7 @@ void TypeChecker::visit(AssignmentNode& node) {
 }
 
 void TypeChecker::visit(ClassBodyNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     for (auto& field : node.fields) {
         if (field) {
             field->accept(*this);
@@ -2038,6 +2126,7 @@ void TypeChecker::visit(ClassBodyNode& node) {
 }
 
 void TypeChecker::visit(ParameterNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     checkTypeResolved(node.getType(), "parameter");
 }
 
@@ -2170,10 +2259,12 @@ void TypeChecker::visitExpecting(ASTNode* node, const Type* expected) {
 }
 
 void TypeChecker::visit(EnumDeclarationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     reportError("Type error: enum '" + node.name + "' must be declared at the top level");
 }
 
 void TypeChecker::visit(EnumConstructNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     const Type* expected = expectedType;
     expectedType = nullptr;
     if (hasNamedArguments(node.arguments)) {
@@ -2266,13 +2357,14 @@ void TypeChecker::visit(EnumConstructNode& node) {
         auto argType = node.arguments[i] ? node.arguments[i]->getType() : nullptr;
         if (!isAssignableType(fieldType.get(), argType.get())) {
             reportError("Type error: " + display + " field '" + variant->fieldNames[i] + "' is '" +
-                        typeDisplayName(fieldType.get()) + "', got '" + typeDisplayName(argType.get()) + "'");
+                        typeDisplayName(fieldType.get()) + "', got '" + typeDisplayName(argType.get()) + "'", fieldType.get(), argType.get());
         }
     }
     node.type = std::make_unique<ClassType>(enumInstanceClass(*info, node.typeArguments));
 }
 
 void TypeChecker::visit(TryNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.expression) node.expression->accept(*this);
     auto valueType = node.expression ? node.expression->getType() : nullptr;
     std::vector<std::unique_ptr<Type>> args;
@@ -2376,7 +2468,7 @@ std::unique_ptr<PatternNode> TypeChecker::resolvePattern(ASTNode* raw, const Typ
         else if (!(isRegex && valueType && valueType->isStringTy()) && !isAssignableType(valueType, literalType.get()) &&
                  !isAssignableType(literalType.get(), valueType)) {
             reportError("Type error: match case pattern type mismatch: '" + typeDisplayName(literalType.get()) +
-                        "' pattern for a '" + typeDisplayName(valueType) + "' value");
+                        "' pattern for a '" + typeDisplayName(valueType) + "' value", valueType, literalType.get());
         }
         return pattern;
     }
@@ -2525,6 +2617,7 @@ std::string missingValue(const std::vector<PatternRow>& rows, const std::vector<
 }  // namespace
 
 void TypeChecker::visit(MatchExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     const Type* expected = expectedType;
     expectedType = nullptr;
     node.normalizeCaseData();
@@ -2557,6 +2650,7 @@ void TypeChecker::visit(MatchExpressionNode& node) {
 
     for (size_t i = 0; i < node.cases.size(); ++i) {
         forgetMutableShapes();
+        DiagnosticScope arm(currentLine, currentColumn, node.caseLocations[i]);
         auto& casePair = node.cases[i];
         // Resolve the patterns against the matched type (once; a cloned, already resolved match keeps them).
         casePair.first = resolvePattern(casePair.first.get(), matchType.get());
@@ -2590,10 +2684,15 @@ void TypeChecker::visit(MatchExpressionNode& node) {
             auto guardType = node.guards[i]->getType();
             if (guardType && guardType->getName() != "Boolean" && guardType->getName() != "Bool" &&
                 isResolvedType(guardType)) {
-                reportError("Type error: a match guard must be a Boolean, got '" + typeDisplayName(guardType.get()) + "'");
+                BasicType boolean("Boolean");
+                reportError("a match guard must be a Boolean", &boolean, guardType.get());
             }
         }
-        if (casePair.second) {
+        if (statementDiverges(casePair.second.get())) {
+            llvm::SaveAndRestore<bool> checkReturn(checkingMatchReturn, true);
+            visitExpecting(casePair.second.get(), nullptr);
+        }
+        else if (casePair.second) {
             visitExpecting(casePair.second.get(), expected);
             auto caseResultType = casePair.second->getType();
             if (!resultType) {
@@ -2607,8 +2706,7 @@ void TypeChecker::visit(MatchExpressionNode& node) {
                     resultType = std::make_unique<BasicType>("Unit");
                 }
                 else {
-                    std::cerr << "Type error: match case result type mismatch" << std::endl;
-                    errorCount++;
+                    reportError("match case result type mismatch", resultType.get(), caseResultType.get());
                 }
             }
         }
@@ -2630,11 +2728,15 @@ void TypeChecker::visit(MatchExpressionNode& node) {
         }
     }
 
-    node.type = resultType ? resultType->clone() : std::make_unique<UnknownType>();
+    if (!resultType && !node.cases.empty() && node.cases.front().second) {
+        resultType = expected ? const_cast<Type*>(expected)->clone() : node.cases.front().second->getType();
+    }
+    node.type = resultType ? std::move(resultType) : std::make_unique<UnknownType>();
     forgetMutableShapes();
 }
 
 void TypeChecker::visit(RangeExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.startExpr) {
         node.startExpr->accept(*this);
     }
@@ -2644,14 +2746,17 @@ void TypeChecker::visit(RangeExpressionNode& node) {
 }
 
 void TypeChecker::visit(ImportNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     (void)node;
 }
 
 void TypeChecker::visit(UnitNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     (void)node;
 }
 
 void TypeChecker::visit(CallExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.callee) {
         node.callee->accept(*this);
     }
@@ -2677,6 +2782,7 @@ void TypeChecker::visit(CallExpressionNode& node) {
 }
 
 void TypeChecker::visit(MethodCallNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.object) {
         node.object->accept(*this);
     }
@@ -2773,7 +2879,7 @@ void TypeChecker::visit(MethodCallNode& node) {
                 auto otherType = node.arguments[0] ? node.arguments[0]->getType() : nullptr;
                 if (!isSetType(otherType.get()) || !unifyDictElementTypes(receiverType.get(), otherType.get())) {
                     reportError("Type error: " + m + "() needs a set with the same element type, got '" +
-                                typeDisplayName(otherType.get()) + "'");
+                                typeDisplayName(otherType.get()) + "'", receiverType.get(), otherType.get());
                 }
             }
         }
@@ -2812,6 +2918,7 @@ static bool isIntegerLiteralText(const std::string& text) {
 }
 
 void TypeChecker::visit(IdentifierNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (specificationDepth == 0 && ghostVariables.count(node.value)) {
         reportError("Type error: the ghost variable '" + node.value + "' exists only in specifications; compiled code cannot use it");
     }
@@ -2853,10 +2960,7 @@ void TypeChecker::visit(IdentifierNode& node) {
         }
         if (!visitingMemberName && node.value.find('.') == std::string::npos && node.value != "super" &&
             node.value != "this") {
-            std::string where;
-            const SourceLocation location = sourceLocationOf(currentLine);
-            if (location.line > 0) where = " at line " + std::to_string(location.line);
-            reportError("Type error: undefined name '" + node.value + "'" + where);
+            reportError("undefined name '" + node.value + "'");
             ++undefinedNameErrors;
             node.type = std::make_unique<UnknownType>();
             return;
@@ -2883,10 +2987,12 @@ void TypeChecker::visit(IdentifierNode& node) {
 }
 
 void TypeChecker::visit(ValueNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     checkTypeResolved(node.getType(), "value literal");
 }
 
 void TypeChecker::visit(FunctionCallNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (specificationDepth == 0 && specificationFunctions.count(node.functionName)) {
         reportError("Type error: '" + node.functionName + "' is declared in '[% ... %]', so only specifications can call it");
     }
@@ -3078,6 +3184,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
 }
 
 void TypeChecker::visit(ArrayAccessNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto* previous = indexedUse;
     indexedUse = &node;
     if (node.array) node.array->accept(*this);
@@ -3117,7 +3224,7 @@ void TypeChecker::checkDictKey(const Type* dictType, ASTNode* keyExpr) {
     auto unified = unifyDictElementTypes(keyType, actual.get());
     if (!unified || !unified->equals(*keyType)) {
         reportError("Type error: dictionary key of type '" + typeDisplayName(actual.get()) +
-                    "' does not match the key type of " + typeDisplayName(dictType));
+                    "' does not match the key type of " + typeDisplayName(dictType), keyType, actual.get());
     }
 }
 
@@ -3130,7 +3237,7 @@ void TypeChecker::checkDictValue(const Type* valueType, ASTNode* valueExpr, cons
     if (!unified || !unified->equals(*valueType)) {
         reportError("Type error: " + context + " of type '" + typeDisplayName(actual.get()) +
                     "' does not fit the " + (context.rfind("set", 0) == 0 ? "set element" : "dictionary value") +
-                    " type '" + typeDisplayName(valueType) + "'");
+                    " type '" + typeDisplayName(valueType) + "'", valueType, actual.get());
     }
 }
 
@@ -3162,6 +3269,7 @@ std::string TypeChecker::typeDisplayName(const Type* type) {
 }
 
 void TypeChecker::visit(DictLiteralNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (isSetType(node.type.get()) || node.isSet) {
         for (auto& element : node.keys) {
             if (element) element->accept(*this);
@@ -3212,6 +3320,7 @@ void TypeChecker::visit(DictLiteralNode& node) {
 }
 
 void TypeChecker::visit(ArrayCreationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     for (auto& element : node.elements) {
         if (element) {
             element->accept(*this);
@@ -3221,6 +3330,7 @@ void TypeChecker::visit(ArrayCreationNode& node) {
 }
 
 void TypeChecker::visit(AccessFieldNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.base) {
         node.base->accept(*this);
     }
@@ -3234,6 +3344,7 @@ void TypeChecker::visit(AccessFieldNode& node) {
 }
 
 void TypeChecker::visit(ClassInstanceCreationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (!expandArguments(node.arguments, CallTarget::Constructor, node.className, "", node.line)) return;
     if (node.className == "Tensor") {
         checkTensorConstructor(node);
@@ -3285,6 +3396,7 @@ void TypeChecker::visit(ClassInstanceCreationNode& node) {
 }
 
 void TypeChecker::visit(ArrayCreationExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     for (auto& sizeExpr : node.sizes) {
         if (sizeExpr) {
             sizeExpr->accept(*this);
@@ -3324,6 +3436,7 @@ void TypeChecker::checkFieldWrite(ASTNode* target) {
 }
 
 void TypeChecker::visit(AssignmentExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto* previous = writeTarget;
     writeTarget = node.left.get();
     if (specificationDepth > 0) {
@@ -3425,6 +3538,7 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
 }
 
 void TypeChecker::visit(UnaryExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.expression) {
         node.expression->accept(*this);
     }
@@ -3441,6 +3555,7 @@ void TypeChecker::visit(UnaryExpressionNode& node) {
 }
 
 void TypeChecker::visit(CastingExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.expression) {
         node.expression->accept(*this);
     }
@@ -3451,6 +3566,7 @@ void TypeChecker::visit(CastingExpressionNode& node) {
 }
 
 void TypeChecker::visit(PostfixExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto* savedTarget = writeTarget;
     if (node.op == "++" || node.op == "--") writeTarget = node.expression.get();
     if (node.expression) {
@@ -3464,6 +3580,7 @@ void TypeChecker::visit(PostfixExpressionNode& node) {
 }
 
 void TypeChecker::visit(PrefixExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto* savedTarget = writeTarget;
     auto* slice = dynamic_cast<ArrayAccessNode*>(node.expression.get());
     if (node.op == "++" || node.op == "--" || node.op == "&mut" ||
@@ -3590,6 +3707,7 @@ void TypeChecker::visit(PrefixExpressionNode& node) {
 }
 
 void TypeChecker::visit(AttributeNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (auto* function = dynamic_cast<FunctionDeclarationNode*>(node.target.get())) {
         if (function->isIntrinsic) {
             return;
@@ -3601,6 +3719,7 @@ void TypeChecker::visit(AttributeNode& node) {
 }
 
 void TypeChecker::visit(LoopControlNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (loopDepth == 0) {
         reportError(std::string("Type error: '") + (node.isBreak ? "break" : "continue") +
                     "' outside a while or for loop");
@@ -3608,6 +3727,8 @@ void TypeChecker::visit(LoopControlNode& node) {
 }
 
 void TypeChecker::visit(LambdaExpressionNode& node) {
+    llvm::SaveAndRestore<bool> resetMatchReturn(checkingMatchReturn, false);
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.capturesByReference) forgetMutableShapes(true);
     const size_t savedShapeScope = shapeScopeStart;
@@ -3669,6 +3790,7 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
 }
 
 void TypeChecker::visit(MapStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
@@ -3693,6 +3815,7 @@ void TypeChecker::visit(MapStatementNode& node) {
 }
 
 void TypeChecker::visit(PMapStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
@@ -3722,6 +3845,7 @@ void TypeChecker::visit(PMapStatementNode& node) {
 }
 
 void TypeChecker::visit(ReduceStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
@@ -3755,6 +3879,7 @@ void TypeChecker::visit(ReduceStatementNode& node) {
 }
 
 void TypeChecker::visit(FilterStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
@@ -3803,6 +3928,7 @@ void TypeChecker::visitLoopContracts(ASTNode& loop) {
 }
 
 void TypeChecker::visit(WhileStatementNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     forgetMutableShapes();
     if (node.condition) {
         node.condition->accept(*this);
@@ -3825,6 +3951,7 @@ void TypeChecker::visit(WhileStatementNode& node) {
 }
 
 void TypeChecker::visit(ArrayLiteralNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     const Type* expected = expectedType;
     expectedType = nullptr;
     const Type* expectedElement = nullptr;
@@ -3848,6 +3975,7 @@ void TypeChecker::visit(ArrayLiteralNode& node) {
 }
 
 void TypeChecker::visit(TupleExpressionNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     // Elements are evaluated left-to-right. Returning an owned value moves it, so a value used
     // twice in one tuple (`return buffer, buffer`) is reported as a use-after-move on the second
     // occurrence; the fix is `clone(...)` or `Shared<T>`.
@@ -3876,6 +4004,7 @@ void TypeChecker::visit(TupleExpressionNode& node) {
 }
 
 void TypeChecker::visit(DestructuringAssignmentNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.value) {
         node.value->accept(*this);
     }
@@ -3909,6 +4038,7 @@ void TypeChecker::visit(DestructuringAssignmentNode& node) {
 }
 
 void TypeChecker::visit(TemplateDeclarationNode& node) {
+    DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.templateParams.empty() && node.typeParameters.empty()) {
         reportError("Type error: Template declaration has no type parameters");
     }

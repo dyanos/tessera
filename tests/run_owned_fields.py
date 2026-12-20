@@ -167,7 +167,7 @@ def check(compiler, folder, declarations, body, diagnostic):
     errors = built.stderr.decode("utf-8", errors="replace")
     if diagnostic:
         if (built.returncode != 1 or "cannot hold the owned field" in errors
-                or not re.search("Type error: .*(" + diagnostic + ")", errors, re.I)):
+                or not re.search(r":\d+:\d+: error: .*(" + diagnostic + ")", errors, re.I)):
             raise RuntimeError(f"expected type error /{diagnostic}/, got {built.returncode} {errors}")
         return
     if built.returncode:

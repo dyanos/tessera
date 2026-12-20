@@ -42,7 +42,7 @@ std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
 	const size_t savedStack = positionStack.size();
 	const int savedDepth = specificationParseDepth;
 	try {
-		return topLevel ? parseTopStatement() : parseStatement();
+		return topLevel ? parseLocated(&Parser::parseTopStatement) : parseStatement();
 	}
 	catch (const SyntaxError&) {
 		if (!recoverErrors) throw;
@@ -224,6 +224,7 @@ std::unique_ptr<Type> Parser::parseTemplateArgumentAsType() {
 std::unique_ptr<ASTNode> Parser::parseEnumDeclaration() {
 	auto node = std::make_unique<EnumDeclarationNode>();
 	node->line = previous().line;
+	node->column = previous().column;
 	if (!matchIdentifierName()) {
 		error("Expected enum name after 'enum'");
 		return nullptr;
@@ -295,6 +296,7 @@ std::unique_ptr<ASTNode> Parser::parseEnumDeclaration() {
 std::unique_ptr<ASTNode> Parser::parseInterfaceDeclaration() {
 	auto node = std::make_unique<InterfaceDeclarationNode>();
 	node->line = previous().line;
+	node->column = previous().column;
 	expect(TokenType::IDENTIFIER);
 	node->name = previous().value;
 	expect(TokenType::OPERATOR, "{");
@@ -646,13 +648,13 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 std::unique_ptr<ASTNode> Parser::parseCallArgument() {
 	if (check(TokenType::IDENTIFIER) && position + 1 < tokens.size() &&
 		tokens[position + 1].type == TokenType::OPERATOR && tokens[position + 1].value == "=") {
-		const int argLine = peek().line;
 		auto named = std::make_unique<AssignmentExpressionNode>();
+		named->line = peek().line;
+		named->column = peek().column;
 		named->left = std::make_unique<IdentifierNode>(advance().value);
 		advance();  // '='
 		named->right = parseExpression();
 		named->isNamedArgument = true;
-		named->line = argLine;
 		return named;
 	}
 	return parseExpression();
@@ -689,11 +691,13 @@ std::vector<std::unique_ptr<ParameterNode>> Parser::parseParameterList(bool cons
 			std::string paramName = previous().value;
 
 			const int paramLine = previous().line;
+			const int paramColumn = previous().column;
 			expect(TokenType::OPERATOR, ":");
 			std::unique_ptr<Type> paramType = parseType();
 
 			auto parameter = std::make_unique<ParameterNode>(paramName, paramType->clone());
 			parameter->line = paramLine;
+			parameter->column = paramColumn;
 			parameter->isMutable = mutableField;
 			if (match(TokenType::OPERATOR, "=")) {
 				parameter->defaultValue = parseExpression();

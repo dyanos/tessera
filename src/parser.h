@@ -58,6 +58,9 @@ private:
     std::unique_ptr<ASTNode> parseGhostBlock();
     int specificationParseDepth = 0;
     std::unique_ptr<ASTNode> parseStatementWithoutLine();
+    std::unique_ptr<ASTNode> parseLocated(std::unique_ptr<ASTNode> (Parser::*parseNode)());
+    std::unique_ptr<ASTNode> parseExpressionBody();
+    std::unique_ptr<ASTNode> parseSimpleExpressionBody();
     bool matchIdentifierName();
     // A member or method name: an identifier, or a keyword after '.' / 'def' (`frame.filter(...)`).
     bool matchMemberName();

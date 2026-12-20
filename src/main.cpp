@@ -815,7 +815,7 @@ std::string expandImports(
     size_t lineStart = 0;
     int lineNumber = 0;
     auto* lineMap = quiet ? nullptr : &expandedLineMap();
-    while (lineStart <= source.size()) {
+    while (lineStart < source.size()) {
         ++lineNumber;
         size_t lineEnd = source.find('\n', lineStart);
         bool hasNewline = lineEnd != std::string::npos;

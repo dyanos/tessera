@@ -32,3 +32,35 @@ check('import "lib.t" = lib; /* 한글 */\ndef main(): Int = lib.answer()')
 check("def f(): Int {\n var a = ;\n var b = ;\n return 0;\n}\ndef main(): Int { var c = ; return 0; }",
       "Parser Error:", (2, 3, 6))
 check("`\n`", "Lexing failed:", (1, 2))
+
+
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "input.t"
+    lib = path.with_name("lib.t")
+    lib.write_text("""def choose(n: Int): Int {
+    n match {
+        case 1 => 1
+        case _ => {
+            println("retry");
+        }
+    }
+    return 0;
+}
+def invalid(n: Int): Int {
+    n match {
+        case 1 => return "wrong";
+        case _ => println("retry");
+    }
+    return 0;
+}
+""", encoding="utf-8")
+    path.write_text('import "lib.t";\ndef main(): Int {\n    val x: Int = "oops";\n    return missing;\n}', encoding="utf-8")
+    result = subprocess.run([compiler, "--emit-ir", path], cwd=folder, capture_output=True, timeout=20)
+    output = result.stderr.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    assert result.returncode == 1, output
+    assert "lib.t:4:9: error: match case result type mismatch\n        case _ => {\n        ^" in output, output
+    assert "expected: Int\n    actual:   Unit" in output, output
+    assert "lib.t:12:19: error: return type mismatch" in output, output
+    assert "input.t:3:5: error: Variable 'x'" in output, output
+    assert "expected: Int\n    actual:   String" in output, output
+    assert "input.t:4:12: error: undefined name 'missing'\n    return missing;\n           ^" in output, output

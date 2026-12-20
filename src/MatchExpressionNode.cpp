@@ -11,6 +11,7 @@
 #include "enum_nodes.h"
 #include "enums.h"
 #include "type_utils.h"
+#include "type_checker.h"
 
 #include <functional>
 #include <iostream>
@@ -208,6 +209,9 @@ llvm::Value* MatchExpressionNode::codegenResolved() {
             cg.builder.SetInsertPoint(guarded);
         }
         llvm::Value* result = cases[i].second ? cases[i].second->codegen() : nullptr;
+        if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock()) && statementDiverges(cases[i].second.get())) {
+            cg.builder.CreateUnreachable();
+        }
         if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
             if (resultLLVMType) {
                 result = coerceValueToLLVMType(result, resultLLVMType);
