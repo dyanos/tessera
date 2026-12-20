@@ -943,6 +943,13 @@ statement. For example, `case 0 => return 10;` exits the enclosing function,
 while `case 0 => 10` supplies the value of the match. Use braces for multiple
 statements. A line break alone does not delimit an arm.
 
+Only arms that can reach the end of the match contribute to its result type.
+An arm that returns from the function on every path checks its return value
+against the function's return type. For example, in an `Int` function,
+`n match { case 0 => return 1; case _ => println("retry"); }` continues
+with `Unit` when `n` is nonzero. Arms that produce values must still agree
+on a compatible result type.
+
 ### 15.3 Evaluation and exhaustiveness
 
 The matched value is evaluated once; cases are tried in order; a case matches when one of its

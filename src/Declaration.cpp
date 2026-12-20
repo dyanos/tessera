@@ -103,6 +103,8 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 }
 
 std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool isMutable) {
+	const int declarationLine = previous().line;
+	const int declarationColumn = previous().column;
 	std::string latexName;
 	if (match(TokenType::OPERATOR, "$")) {
 		auto nameNode = parseInlineMathLatex();
@@ -147,6 +149,8 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 		}
 
 		auto varDecl = std::make_unique<VariableDeclarationNode>();
+		varDecl->line = declarationLine;
+		varDecl->column = declarationColumn;
 		varDecl->name = varName;
 		varDecl->type = std::move(varType);
 		varDecl->initializer = std::move(initializer);
@@ -163,6 +167,7 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 
 std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool isExternal) {
     const int declarationLine = previous().line;
+    const int declarationColumn = previous().column;
     std::string functionName;
     if (match(TokenType::KEYWORD, "operator")) {
         expect(TokenType::OPERATOR);
@@ -216,6 +221,7 @@ std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool i
 
 	auto function = std::make_unique<FunctionDeclarationNode>(functionName, parameters, std::move(returnType), std::move(body));
 	function->line = declarationLine;
+	function->column = declarationColumn;
 	function->contracts = contractHolder->contracts;
 	return function;
 }

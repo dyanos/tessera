@@ -15,13 +15,17 @@ std::unique_ptr<ValueNode> doubleLiteral(double value) {
 }
 }
 
-std::unique_ptr<ASTNode> Parser::parseStatement() {
+std::unique_ptr<ASTNode> Parser::parseLocated(std::unique_ptr<ASTNode> (Parser::*parseNode)()) {
 	const int startLine = isAtEnd() ? 0 : peek().line;
-	auto statement = parseStatementWithoutLine();
-	if (statement && statement->line == 0) {
-		statement->line = startLine;
-	}
-	return statement;
+	const int startColumn = isAtEnd() ? 0 : peek().column;
+	auto node = (this->*parseNode)();
+	if (node && !node->line) node->line = startLine;
+	if (node && !node->column && node->line == startLine) node->column = startColumn;
+	return node;
+}
+
+std::unique_ptr<ASTNode> Parser::parseStatement() {
+	return parseLocated(&Parser::parseStatementWithoutLine);
 }
 
 void Parser::parseContractClauses(ASTNode& node, bool functionClauses) {
