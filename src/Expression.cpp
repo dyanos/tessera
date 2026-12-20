@@ -9,6 +9,15 @@
 #include <cctype>
 
 namespace {
+bool startsStatementOnly(const Token& token) {
+	if (token.type != TokenType::KEYWORD) return false;
+	const auto& word = token.value;
+	return word == "return" || word == "break" || word == "continue" ||
+		word == "val" || word == "var" || word == "while" || word == "for" ||
+		word == "unsafe" || word == "unatomic" || word == "constexpr" ||
+		word == "def" || word == "object";
+}
+
 std::string lowerAscii(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
         return static_cast<char>(std::tolower(ch));
@@ -1009,7 +1018,16 @@ std::unique_ptr<ASTNode> Parser::parseExpression() {
 
 			expect(TokenType::OPERATOR, "=>");
 
-			auto caseResult = parseExpression();
+			std::unique_ptr<ASTNode> caseResult;
+			const bool destructuring = check(TokenType::IDENTIFIER) && peek(1).value == ",";
+			if (startsStatementOnly(peek()) || destructuring) {
+				auto block = std::make_unique<BlockNode>();
+				block->statements.push_back(parseStatement());
+				nestLetElse(block->statements);
+				caseResult = std::move(block);
+			} else {
+				caseResult = parseExpression();
+			}
 
 			matchNode->cases.emplace_back(std::move(casePattern), std::move(caseResult));
 			matchNode->alternatives.push_back(std::move(alternatives));

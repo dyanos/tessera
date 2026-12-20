@@ -937,6 +937,12 @@ variable's name compares with it); or a variant with one sub-pattern per field, 
 `Some(Some(x))`, also written `E.V(...)`. A variant name without sub-patterns matches every value
 of that variant. Alternatives joined with `|` bind no variables. The guard sees the bindings.
 
+After `=>`, an arm accepts an expression, a single statement, or a block. A single
+statement has the same scope and control flow as a block containing just that
+statement. For example, `case 0 => return 10;` exits the enclosing function,
+while `case 0 => 10` supplies the value of the match. Use braces for multiple
+statements. A line break alone does not delimit an arm.
+
 ### 15.3 Evaluation and exhaustiveness
 
 The matched value is evaluated once; cases are tried in order; a case matches when one of its

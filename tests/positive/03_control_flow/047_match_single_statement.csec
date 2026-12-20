@@ -1,0 +1,12 @@
+def classify(x: Int): Int {
+    x match {
+        case 0 => return 10;
+        case _ => return 20;
+    }
+}
+
+def main(): Int {
+    val a: Int = classify(0);
+    val b: Int = classify(1);
+    return a * 10 + b - 120;
+}
