@@ -75,16 +75,40 @@ fn is_member_kind(k: DeclKind) -> bool {
 
 fn is_top_level_export(d: &Decl) -> bool {
     d.parent.is_none()
+        && !d.signature.starts_with("private def ")
+        && !d.signature.starts_with("public def ")
         && matches!(
             d.kind,
             DeclKind::Function | DeclKind::External | DeclKind::Class | DeclKind::Struct | DeclKind::Enum | DeclKind::Interface | DeclKind::Object | DeclKind::Dsl | DeclKind::Global
         )
 }
 
+fn alias_source<'a>(cur: &Source, imports: &'a [Arc<Source>], offset: usize) -> Option<&'a Source> {
+    let prefix = cur.text.get(..offset)?.strip_suffix('.')?;
+    let alias = prefix.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next()?;
+    let file = cur.path.as_ref()?;
+    let cwd = std::env::current_dir().ok()?;
+    cur.text.lines().find_map(|line| {
+        let (_, name) = line.trim_end().trim_end_matches(';').rsplit_once('=')?;
+        if name.trim() != alias { return None; }
+        let target = crate::imports::parse_import_target(line)?;
+        let path = crate::imports::resolve_import(file, &target, &cwd)?;
+        imports.iter().find(|s| s.path.as_ref().is_some_and(|p| crate::imports::canonical(p) == path)).map(Arc::as_ref)
+    })
+}
+
+fn alias_export(d: &Decl) -> bool {
+    d.parent.is_none() && d.kind == DeclKind::Function && !d.signature.starts_with("private def ")
+}
+
 /// Declarations an identifier refers to.
 pub fn lookup<'a>(cur: &'a Source, imports: &'a [Arc<Source>], name: &str, offset: usize, member: bool) -> Vec<Target<'a>> {
     let all = std::iter::once(cur).chain(imports.iter().map(|s| s.as_ref()));
     if member {
+        if let Some(src) = alias_source(cur, imports, offset) {
+            return src.analysis.decls.iter().filter(|d| d.name == name && alias_export(d))
+                .map(|decl| Target { src, decl }).collect();
+        }
         let v: Vec<Target> = all
             .flat_map(|s| s.analysis.decls.iter().filter(|d| d.name == name && is_member_kind(d.kind)).map(move |d| Target { src: s, decl: d }))
             .collect();
@@ -421,7 +445,7 @@ pub fn hover(cur: &Source, imports: &[Arc<Source>], pos: Position) -> Option<Hov
                 format!("{}\n\n*built-in method*", md_code(&format!(".{word}(…)")))
             } else if BUILTIN_NAMESPACES.contains(&word) {
                 format!("**{word}** — built-in runtime object")
-            } else if CONTRACT_WORDS.contains(&word) || word == "result" {
+            } else if CONTRACT_WORDS.contains(&word) || matches!(word, "result" | "macro" | "public" | "private") {
                 format!("**{word}** — {}", keyword_doc(word)?)
             } else {
                 return None;
@@ -644,6 +668,12 @@ pub fn completion(cur: &Source, imports: &[Arc<Source>], pos: Position, snippets
     };
 
     if member {
+        if let Some(src) = alias_source(cur, imports, p) {
+            for d in src.analysis.decls.iter().filter(|d| alias_export(d)) {
+                add_decl(&mut items, &mut seen, src, d, "1");
+            }
+            return items;
+        }
         for src in std::iter::once(cur).chain(imports.iter().map(|s| s.as_ref())) {
             for d in &src.analysis.decls {
                 if matches!(d.kind, DeclKind::Field | DeclKind::Method) {
@@ -714,7 +744,7 @@ pub fn completion(cur: &Source, imports: &[Arc<Source>], pos: Position, snippets
             items.push(CompletionItem { label: n.to_string(), kind: Some(CompletionItemKind::MODULE), sort_text: Some(format!("5{n}")), ..Default::default() });
         }
     }
-    for k in KEYWORDS.iter().chain(CONTRACT_WORDS) {
+    for k in KEYWORDS.iter().chain(CONTRACT_WORDS).chain(&["macro", "private", "public"]) {
         if seen.insert(k.to_string()) {
             items.push(CompletionItem {
                 label: k.to_string(),
@@ -829,6 +859,23 @@ mod tests {
     fn pos_of(s: &Source, needle: &str, nth: usize) -> Position {
         let off = s.text.match_indices(needle).nth(nth).unwrap().0;
         s.index.position(&s.text, off)
+    }
+
+    #[test]
+    fn module_visibility() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tests/stdlib");
+        let read = |name: &str| {
+            let path = crate::imports::canonical(&dir.join(name));
+            Source::new(Url::from_file_path(&path).unwrap(), std::fs::read_to_string(path).unwrap())
+        };
+        let main = read("positive/22_module_api.csec");
+        let imports = [Arc::new(read("data/module_b.t")), Arc::new(read("data/module_a.t"))];
+        let offset = main.text.find("answer").unwrap();
+        assert!(lookup(&main, &imports, "answer", offset, false).is_empty());
+        assert!(lookup(&main, &imports, "hidden", offset, true).is_empty());
+        let hits = lookup(&main, &imports, "answer", offset, true);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].src.file_name(), "module_a.t");
     }
 
     const PROG: &str = "// Adds.\ndef add(a: Int, b: Int): Int {\n    val s = a + b;\n    return s;\n}\nclass P(x: Double) {\n    def get(): Double = x;\n}\ndef main(): Int {\n    val p = new P(1.0);\n    val r = add(1, 2);\n    return r;\n}\n";

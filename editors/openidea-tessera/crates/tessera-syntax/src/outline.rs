@@ -320,7 +320,7 @@ impl<'a> Scanner<'a> {
                 break;
             }
             match self.text(i - 1) {
-                "async" | "unsafe" | "inline" | "constexpr" | "override" | "external" => i -= 1,
+                "public" | "private" | "async" | "unsafe" | "inline" | "constexpr" | "override" | "external" => i -= 1,
                 "]" => {
                     // `[@Attr(...)]`
                     let mut j = i - 1;
@@ -438,6 +438,24 @@ impl<'a> Scanner<'a> {
                         }
                         si = j;
                     }
+                }
+                "macro" if self.is_ident(si + 1) && self.text(si + 2) == "{" => {
+                    let d = self.push_decl(si + 1, DeclKind::Function, tok.range.start, self.enclosing_decl());
+                    self.decls[d].signature = self.header(tok.range.start, si + 1);
+                    self.decls[d].doc = self.doc_above(tok.range.start);
+                    si += 2;
+                    let mut depth = 0;
+                    while si < self.sig.len() {
+                        match self.text(si) {
+                            "{" => depth += 1,
+                            "}" => depth -= 1,
+                            _ => {}
+                        }
+                        self.decls[d].range.end = self.t(si).range.end;
+                        si += 1;
+                        if depth == 0 { break; }
+                    }
+                    continue;
                 }
                 "def" if is_kw => {
                     si = self.function(si);

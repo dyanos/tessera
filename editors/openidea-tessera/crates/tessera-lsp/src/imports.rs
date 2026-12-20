@@ -48,6 +48,14 @@ pub fn parse_import_target(line: &str) -> Option<String> {
     if let Some(r) = rest.strip_suffix(';') {
         rest = r.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
     }
+    if let Some(target) = rest.strip_prefix("macro").filter(|r| r.starts_with(char::is_whitespace)) {
+        rest = target.trim_start();
+    }
+    if let Some((target, alias)) = rest.rsplit_once('=') {
+        if !alias.trim().is_empty() && alias.trim().chars().all(|c| c.is_alphanumeric() || c == '_') {
+            rest = target.trim_end();
+        }
+    }
     if rest.is_empty() {
         return None;
     }
@@ -76,6 +84,10 @@ pub fn resolve_import(including_file: &Path, target: &str, cwd: &Path) -> Option
     if target.contains('.') && !target.contains('/') && !target.contains('\\') {
         let dotted = with_ext(PathBuf::from(target.replace('.', std::path::MAIN_SEPARATOR_STR)));
         candidates.extend([base, cwd].iter().flat_map(|r| dotted.iter().map(|p| r.join(p))));
+    }
+    if let Some(module) = target.strip_prefix("std.") {
+        let path = PathBuf::from(module.replace('.', std::path::MAIN_SEPARATOR_STR));
+        candidates.extend(with_ext(cwd.join("lib/std").join(path)));
     }
     candidates.into_iter().find(|c| c.is_file()).map(|c| canonical(&c))
 }
@@ -173,6 +185,8 @@ mod tests {
 
     #[test]
     fn import_targets() {
+        assert_eq!(parse_import_target(r#"import "a.t" = a;"#).as_deref(), Some("a.t"));
+        assert_eq!(parse_import_target("import macro std.demo;").as_deref(), Some("std.demo"));
         assert_eq!(parse_import_target("import \"a/b\";"), Some("a/b".into()));
         assert_eq!(parse_import_target("  import 'x'  "), Some("x".into()));
         assert_eq!(parse_import_target("import lib.util;"), Some("lib.util".into()));

@@ -21,7 +21,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 fn repository_sources() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     let mut files = Vec::new();
-    for d in ["tests/positive", "examples", "selfhost/src"] {
+    for d in ["tests/positive", "tests/macros/positive", "tests/macros/modules", "tests/stdlib/positive", "examples", "selfhost/src"] {
         collect(&root.join(d), &mut files);
     }
     if files.is_empty() {

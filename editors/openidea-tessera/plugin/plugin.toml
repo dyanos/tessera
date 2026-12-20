@@ -1,10 +1,10 @@
 id = "tessera-lang.tessera"
 name = "Tessera"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tessera (.t, .csec) support: highlighting, structure view and folding, plus the tessera-lsp language server (tess diagnostics, completion, hover, navigation, rename) when it is installed."
 authors = ["Tessera contributors"]
 license = "MIT"
-change-notes = "0.1.0: first release — .csec detection, highlighting, structure view, folding, file template; language server via tessera-lsp."
+change-notes = "0.2.0: Macro syntax, module visibility, import aliases and tensor operations."
 categories = ["languages"]
 icon = "icons/tessera.svg"
 icon-dark = "icons/tessera_dark.svg"

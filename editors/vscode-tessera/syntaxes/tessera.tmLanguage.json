@@ -6,6 +6,7 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#numbers" },
+    { "include": "#contextual" },
     { "include": "#declarations" },
     { "include": "#specBlocks" },
     { "include": "#contracts" },
@@ -13,13 +14,17 @@
     { "include": "#types" },
     { "include": "#constants" },
     { "include": "#pipelineOperators" },
-    { "include": "#operators" },
     { "include": "#annotations" },
+    { "include": "#operators" },
     { "include": "#functionCalls" }
   ],
   "repository": {
     "comments": {
       "patterns": [
+        {
+          "name": "comment.line.shebang.tessera",
+          "match": "\\A#!.*$"
+        },
         {
           "name": "comment.line.double-slash.tessera",
           "begin": "//",
@@ -36,7 +41,7 @@
       "patterns": [
         {
           "name": "string.quoted.double.tessera",
-          "begin": "\\b[rR]\\\"",
+          "begin": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])[ru]\"",
           "end": "\\\"",
           "patterns": [
             {
@@ -52,7 +57,7 @@
           "patterns": [
             {
               "name": "constant.character.escape.tessera",
-              "match": "\\\\(?:[0abfnrtv\\\"']|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+              "match": "\\\\(?:[\\\\$0abfnrtv\\\"']|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
             },
             {
               "name": "meta.interpolation.tessera",
@@ -72,7 +77,7 @@
         },
         {
           "name": "string.quoted.single.tessera",
-          "begin": "'",
+          "begin": "'(?=(?:\\\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)|[^'\\\\\\n])')",
           "end": "'",
           "patterns": [
             {
@@ -87,21 +92,57 @@
       "patterns": [
         {
           "name": "constant.numeric.tessera",
-          "match": "(?<![A-Za-z0-9_])(?:0[xX][0-9A-Fa-f]+|0[bB][01]+|0[oO][0-7]+|(?:[0-9]+\\.[0-9]*|\\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?)(?![A-Za-z0-9_])"
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(?:0[xX][0-9A-Fa-f]+|0[bB][01]+|0[oO][0-7]+|[0-9]+(?:\\.[0-9]+(?:[eE][+-]?[0-9]+)?[fF]?|[eE][+-]?[0-9]+[fF]?)?)(?![A-Za-z0-9_\\x80-\\x{10FFFF}])"
+        }
+      ]
+    },
+    "contextual": {
+      "patterns": [
+        {
+          "begin": "(?<!\\.)\\b(molecule|cfd|protein)\\b(?:\\s+([A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*))?\\s*\\{",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.tessera" },
+            "2": { "name": "entity.name.type.tessera" }
+          },
+          "end": "\\}",
+          "patterns": [
+            { "name": "keyword.control.tessera", "match": "\\b(?:atom|bond|at|steps|dt|temperature|grid|viscosity|velocity|lattice|spacing|chain|mcmc)\\b" },
+            { "include": "$self" }
+          ]
+        },
+        {
+          "begin": "(?<!\\.)\\bode\\b(?=\\s+euler\\b)",
+          "beginCaptures": { "0": { "name": "keyword.control.tessera" } },
+          "end": "(?=;|$)",
+          "patterns": [
+            { "name": "keyword.control.tessera", "match": "\\b(?:euler|from|step|steps)\\b" },
+            { "include": "$self" }
+          ]
+        },
+        {
+          "match": "(?<!\\.)\\b(pmap|preduce)\\s*\\(\\s*(cpu|simd|openmp|gpu)(?=\\s*,)",
+          "captures": {
+            "1": { "name": "keyword.control.tessera" },
+            "2": { "name": "storage.modifier.tessera" }
+          }
+        },
+        {
+          "match": ":\\s*(_[A-Za-z0-9_\\x80-\\x{10FFFF}]+)(?=\\s*[,>])",
+          "captures": { "1": { "name": "variable.parameter.tessera" } }
         }
       ]
     },
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(def)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(def)\\s+(?!operator\\s*[^\\w\\s(])([A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*)",
           "captures": {
             "1": { "name": "storage.type.function.tessera" },
             "2": { "name": "entity.name.function.tessera" }
           }
         },
         {
-          "match": "\\b(def)\\s+(operator)\\s+([^\\s(]+)",
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(def)\\s+(operator)\\s*([^\\w\\s(]+)",
           "captures": {
             "1": { "name": "storage.type.function.tessera" },
             "2": { "name": "storage.modifier.tessera" },
@@ -109,9 +150,10 @@
           }
         },
         {
-          "match": "\\b(?:class|struct|object|molecule|cfd|ode|protein)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(class|struct|object|enum|interface)\\s+([A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*)",
           "captures": {
-            "1": { "name": "entity.name.type.tessera" }
+            "1": { "name": "storage.type.tessera" },
+            "2": { "name": "entity.name.type.tessera" }
           }
         }
       ]
@@ -141,8 +183,20 @@
     "keywords": {
       "patterns": [
         {
+          "name": "keyword.other.macro.tessera",
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])macro(?=\\s+[A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*\\s*\\{)|(?<=import\\s)macro\\b|\\$\\$|\\$(?=\\()|\\$[A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*(?::(?:ident|expr|ty|pat|stmt|block|item|literal|tt)\\b)?"
+        },
+        {
+          "name": "entity.name.function.macro.tessera",
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])[A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*\\s*!(?=\\s*[(\\[{])"
+        },
+        {
+          "name": "storage.modifier.tessera",
+          "match": "\\b(?:public|private)(?=\\s+def\\s)"
+        },
+        {
           "name": "keyword.control.tessera",
-          "match": "(?<!\\.)\\b(?:partial(?=\\s+(?:class|struct)\\b)|break|case|class|continue|def|else|enum|extends|for|if|implements|interface|import|match|new|object|operator|override|return|struct|super|this|val|var|while|to|until|and|or|xor|map|pmap|reduce|preduce|filter|external|inline|constexpr|template|typename|mut|box|unsafe|unatomic|async|await|go|build|requires|ensures|invariant|decreases|lemma|molecule|cfd|ode|protein|atom|bond|at|steps|dt|temperature|grid|viscosity|velocity|euler|from|step|lattice|spacing|chain|mcmc|cpu|simd|openmp|gpu)\\b"
+          "match": "(?<!\\.)(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(?:partial(?=\\s+(?:class|struct)\\b)|break|case|class|continue|def|else|enum|extends|for|if|implements|interface|import|match|new|object|operator|override|return|struct|super|this|val|var|while|to|until|and|or|xor|map|pmap|reduce|preduce|filter|external|inline|constexpr|template|typename|mut|box|unsafe|unatomic|async|await|go|build|requires|ensures|invariant|decreases|lemma|molecule|cfd|ode|protein)(?![A-Za-z0-9_\\x80-\\x{10FFFF}])"
         }
       ]
     },
@@ -150,7 +204,7 @@
       "patterns": [
         {
           "name": "storage.type.tessera",
-          "match": "\\b(?:Int|Long|Short|Byte|Float|Double|Real|Bool|Boolean|Char|String|Nat|Integer|Natural|Unit|Void|Tensor|Vector|Matrix|Array|Dict|Set|Shared|Weak|Regex)\\b"
+          "match": "\\b(?:Int|Long|Short|Byte|Float|Double|Real|Bool|Boolean|Char|String|Nat|Integer|Natural|Unit|Void|Tensor|Vector|Matrix|Array|Dict|Set|Shared|Weak|Option|Result|Future|Regex)\\b"
         }
       ]
     },
@@ -177,8 +231,12 @@
     "operators": {
       "patterns": [
         {
+          "name": "keyword.operator.word.tessera",
+          "match": "(?<=[\\w\\])}\"']\\s)\\s*\\b(?:is|in|notin|subset|superset|properSubset|properSuperset|union|diff|without|symdiff|intersect|inner|outer|tensor|div|mod|implies|iff)\\b"
+        },
+        {
           "name": "keyword.operator.tessera",
-          "match": "=>|->|<-|\\[@|\\*\\*=|<<=|>>=|&=|\\|=|\\^=|\\?\\?|\\+\\+|--|\\*\\*|==|!=|<=|>=|<<|>>|\\+=|-=|\\*=|/=|%=|<:|<%|>:|\\.\\.|[=+\\-*/%&|^~!<>?:;,.@#$\\\\]"
+          "match": "=>|->|<-|\\[@|\\*\\*=|<<=|>>=|&=|\\|=|\\^=|\\?\\?|\\+\\+|--|\\*\\*|==|!=|<=|>=|<<|>>|\\+=|-=|\\*=|/=|%=|<:|<%|>:|\\.\\.|[=+\\-*/%&|^~!<>?:;,.'@#$\\\\]"
         }
       ]
     },
@@ -186,7 +244,7 @@
       "patterns": [
         {
           "name": "storage.modifier.annotation.tessera",
-          "match": "\\[@[A-Za-z_][A-Za-z0-9_]*\\]"
+          "match": "\\[@\\s*[A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*"
         }
       ]
     },
@@ -194,7 +252,7 @@
       "patterns": [
         {
           "name": "support.function.tessera",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()"
+          "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])[A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*(?=\\s*\\()"
         }
       ]
     }

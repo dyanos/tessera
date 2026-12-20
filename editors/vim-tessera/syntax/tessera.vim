@@ -36,6 +36,11 @@ syn keyword tesseraSelf         this super
 syn keyword tesseraBoolean      true false
 syn keyword tesseraConstant     null
 
+syn match   tesseraMacroDef     /^\s*\zsmacro\ze\s\+\h\w*\s*{/ nextgroup=tesseraMacroName skipwhite
+syn match   tesseraMacroCall    /\<\h\w*!\ze[(\[{]/
+syn match   tesseraMacroName    /\h\w*/ contained nextgroup=tesseraMacroBody skipwhite
+syn region  tesseraMacroBody    transparent contained containedin=tesseraMacroBody start=/{/ end=/}/ contains=TOP,tesseraMath
+
 " Contextual words.
 syn keyword tesseraInfixWord    inner outer union intersect diff implies step is
 syn keyword tesseraPolicy       cpu simd openmp gpu contained
@@ -89,6 +94,8 @@ syn match   tesseraAttribute    /\[@\h\w*/ display
 syn region  tesseraMath         matchgroup=tesseraMathDelim start=/\$\$\=/ end=/\$\$\=/ contains=tesseraMacro,tesseraNumber,tesseraOperator
 syn match   tesseraMacro        /\\\a\+/ contained display
 
+syn match   tesseraMacroVar     /\$\$\|\$\h\w*/ contained containedin=tesseraMacroBody
+
 " ---- highlight links ----
 hi def link tesseraConditional    Conditional
 hi def link tesseraRepeat         Repeat
@@ -129,6 +136,9 @@ hi def link tesseraOperator       Operator
 hi def link tesseraMathDelim      Delimiter
 hi def link tesseraMath           String
 hi def link tesseraMacro          Macro
+hi def link tesseraMacroDef       Keyword
+hi def link tesseraMacroCall      Macro
+hi def link tesseraMacroVar       PreProc
 
 let b:current_syntax = 'tessera'
 

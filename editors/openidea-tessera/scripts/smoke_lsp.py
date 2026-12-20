@@ -118,7 +118,7 @@ notify("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "tess
 diags = wait_diagnostics(uri, lambda d: any(x.get("source") == "tess" for x in d))
 parse = [d for d in diags if d.get("source") == "tess"]
 print("  diagnostics:", [(d["range"]["start"], d["message"]) for d in parse])
-check(parse and parse[0]["range"]["start"]["line"] == 5, "tess parse error mapped through the import to line 6")
+check(parse and parse[0]["range"]["start"]["line"] == broken.splitlines().index("    val bad = (n + ;"), "tess parse error mapped to the malformed expression after import")
 
 # Fix the syntax, introduce a type error, save.
 typed = 'import "geometry";\n\ndef main(): Int {\n    val n: Double = norm2(3.0, 4.0);\n    val label: Int = "four";\n    return 0;\n}\n'

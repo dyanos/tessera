@@ -3,7 +3,7 @@
 
 /// Free functions the compiler / runtime provide (from `src/FunctionCallNode.cpp`).
 pub const BUILTIN_FUNCTIONS: &[&str] = &[
-    "abs", "approxEq", "arccos", "arcsin", "arctan", "assert", "binom", "callNative0", "callNative1",
+    "addAxis", "abs", "approxEq", "arccos", "arcsin", "arctan", "assert", "binom", "callNative0", "callNative1",
     "callNative2", "callNative3", "callNativeDouble0", "callNativeDouble1", "callNativeDouble2",
     "ceil", "cfdSimulate", "clamp", "clone", "closeLibrary", "commandLineArg",
     "commandLineArgCount", "complement", "cos", "cosh", "cot", "coth", "csc", "disjoint",
@@ -41,6 +41,9 @@ pub fn keyword_doc(word: &str) -> Option<&'static str> {
         "enum" => "Algebraic data type: variants with optional fields, taken apart with `match`.\n\n```tessera\nenum Shape { Circle(r: Double), Rect(w: Double, h: Double), Empty }\nenum Option<T> { Some(value: T), None }\n```",
         "break" => "Leaves the innermost `while`/`for` loop.",
         "continue" => "Skips to the next iteration of the innermost `while`/`for` loop.",
+        "public" => "Export a file-level function through its import alias.",
+        "private" => "Restrict a file-level function to its defining file.",
+        "macro" => "Declarative macro: `macro square { ($x:expr) => { $x * $x }; }`, called as `square!(n + 1)`. Fragments: ident expr ty pat stmt block item literal tt; `$( ... ),*` repeats. Hygienic: names the body introduces stay private to the expansion. Procedural macros come from `import macro module;`.",
         "interface" => "Methods a type promises: `interface Shape { def area(): Double; }`, implemented with `class C(...) implements Shape`. Interface-typed values dispatch dynamically; `template<typename T: Shape>` bounds a type parameter.",
         "implements" => "`class C(...) implements A, B { ... }`: C provides the methods of interfaces A and B.",
         "extends" => "Base class of a `class`.",
