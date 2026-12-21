@@ -124,8 +124,8 @@ is evaluated as a `Float`; `1.5f` is a `Float` anywhere.
 ```
 program      = { top-item } ;
 top-item     = ';'
-             | macro-def | macro-call | macro-attribute top-item
-             | template-decl | enum-decl | interface-decl
+             | macro-def | macro-call | macro-attribute top-item | macro-import
+             | template-decl | enum-decl | interface-decl | spec-decls
              | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
              | [ attribute ] modifiers ( import | class | struct | object | function )
              | 'constexpr' ( 'val' | 'var' ) var-decl terminator
@@ -189,6 +189,16 @@ interface-decl = 'interface' identifier '{' { 'def' fn-name '(' [ params ] ')' [
                                                                a body is a default *)
 ```
 
+The native entry point takes either no parameters (`def main(): Int`) or one
+argument array (`def main(args: Array[String]): Int`). The array excludes the
+executable name and is empty when no arguments are passed.
+
+At the top level, `partial` before `class` or `struct` merges parts from the entry
+file and its transitive imports. Each part requires a braced body, the same kind
+and name, and matching template parameters before `partial`, if any. No part may
+be `external`. At most one part supplies the constructor, base, interfaces and
+fields. The others add methods. Method signatures must be unique across parts.
+
 ### 2.1 Macros
 
 ```
@@ -211,8 +221,7 @@ macro-call   = identifier '!' delimited ;                   (* identifier names 
                                                                line column file compile_error ident_concat quote *)
 macro-attribute = '[@' identifier [ '(' { tt } ')' ] ']'    (* an attribute macro from `import macro` *)
                 | '[@' 'Derive' '(' identifier { ',' identifier } ')' ']' ;
-import       = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ]   (* a procedural macro module *)
-             | ... ;
+macro-import = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ] ;
 ```
 
 Macro calls are expanded while parsing: the call's tokens are replaced by the expansion and parsing
@@ -258,7 +267,7 @@ syntax. [Field reflection](reflection.md) uses the existing derive syntax.
 ## 4. Statements
 
 ```
-statement    = macro-call terminator
+statement    = macro-call terminator | ghost-block
              | decl-stmt | let-else | destructure | if-stmt | while-stmt | for-stmt
              | return-stmt | loop-control | comprehension | unsafe-stmt | 'unatomic' block
              | 'def' function-rest | object | expr-stmt ;
@@ -297,11 +306,6 @@ spec-decls   = '[%' { ( 'def' | 'lemma' ) fn-name '(' [ params ] ')' [ ':' type 
                                                             (* top level: specification functions and lemmas *)
 fn-spec      = '[%' { contract [ ';' ] | 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
 ghost-block  = '[%' { statement } '%]' ;                     (* a statement: ghost code for tess --verify *)
-             | 'for' '(' identifier ',' identifier '<-' token-range ')' block ;
-             | 'for' '(' identifier ',' identifier '<-' expr ')' block ;   (* key, value of a Dict *)
-iterable     = expr | range ;                              (* an array, a range, a Dict or a Set *)
-token-range  = identifier '.between(' expr ',' expr ')' [ '.withoutTrivia()' ] ;
-range        = expr ( 'to' | 'until' ) expr [ 'step' expr ] ;   (* 'to' inclusive, 'until' exclusive *)
 return-stmt  = 'return' [ expr { ',' expr } ] terminator ;   (* multiple values → tuple *)
 
 comprehension= ( 'map' | 'filter' ) '(' identifier '<-' expr ')' block
@@ -414,6 +418,10 @@ value (after `=`, `(`, `,`, `:`, `[`, `<-`, or `return`); otherwise it is a bloc
 type is `Dict<K, V>`, with `K` and `V` the common types of its keys and values, or the declared
 type when it initializes an annotated declaration.
 
+An empty array literal `[]` requires an expected array type. Both
+`val names: Array[String] = [];` and `def emptyInts(): Array[Int] { return []; }`
+produce zero-length arrays. In `val names = [];` the element type cannot be inferred.
+
 A `{` that is not a `dict-lit` starts a `set-lit` when its top-level items are separated by commas
 and no `:`, `;`, `=`, `<-` or `->` appears at the top level (so `{x}` is a block, `{x,}` a set). An
 empty `{}` is a set when the declaration or assignment target has type `Set<T>`.
@@ -451,13 +459,32 @@ always means the chain.
 
 ```
 match-expr   = coalesce-expr 'match' '{' { match-arm } '}' ;   (* the lowest level of expr *)
-match-arm    = 'case' pattern { '|' pattern } [ 'if' pipeline-expr ] '=>' expr [ ';' ] ;
-                                                            (* a block is an expr: `=> { ... }` *)
+match-arm    = 'case' pattern { '|' pattern } [ 'if' pipeline-expr ] '=>' arm-body ;
+arm-body     = expr terminator | return-stmt | loop-control | decl-stmt | let-else
+             | destructure | while-stmt | for-stmt | unsafe-stmt | 'unatomic' block
+             | 'def' function-rest | object ;
 pattern      = '_' | [ '-' ] literal | regex-lit | identifier
              | [ identifier '.' ] identifier [ '(' pattern { ',' pattern } ')' ] ;   (* enum variants *)
 ```
 
 A `match` cannot be an operand: write `(x match { ... }) + 1`.
+
+A single statement after `=>` has its own block scope. Use a braced block
+for multiple statements. Inside a loop, an arm can use `break` or `continue`.
+An arm that always returns from the enclosing function contributes no type
+to the match result. Here the match produces a `String` on the only path
+that reaches the assignment.
+
+```tessera
+def score(n: Int): Int {
+    val label: String = n match {
+        case 0 => return 10;
+        case _ => "ok"
+    };
+    if (label == "ok") { return 30; }
+    return 0;
+}
+```
 
 On an enum value an identifier is a variant name or binds the value; a match on an
 enum must handle every variant (also inside nested patterns) unless it has a
@@ -507,8 +534,6 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
   the struct declares none: each constructor parameter defaults to the receiver's value. The
   receiver must be a named value (`p.copy(x = 1)`, not `make().copy(x = 1)`).
 - A parameter shadows a field of the same name inside a method.
-- The self-hosted compiler (`selfhost/`) lexes the same words and operators (`break`,
-  `continue`, `enum`, `&&`/`||` as `and`/`or`, the `f` suffix) but does not implement
-  default/named arguments, enums, `match` patterns beyond literals, `?`, interfaces,
-  `break`/`continue`, or `-g`. It also lacks the sugar of 2026-11: comparison chains, `is`, let-else,
-  `??`, short lambdas, `**= <<= >>= &= |= ^=`, `${expr}` with format specs, and struct `copy`.
+- The self-hosted compiler implements a subset of this native grammar. See
+  [self-hosted compiler support](../LANGUAGE_SPEC.md#5-self-hosted-compiler-support)
+  for the supported features and restrictions.

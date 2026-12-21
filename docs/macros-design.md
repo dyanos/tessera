@@ -293,7 +293,7 @@ Use:
 import macro mymacros;
 
 [@Derive(Show)]
-struct Point(x: Int, y: Int)
+struct Point(x: Int, y: Int) {}
 
 [@route("GET", "/users")]
 def users(): String { … }
@@ -310,6 +310,9 @@ compiler binds into the JIT (`src/macro_proc.cpp`), so no serialization is neede
 - Reading: `len`, `isEmpty`, `kind(i)` (the `TokenType` number), `text(i)`, `line(i)`,
   `isIdent(i)`, `isOp(i, op)`, `isInt(i)`, `isString(i)`, `slice(a, b)`, `parts(sep)`,
   `part(sep, i)` (split at top-level separators), `toString()`.
+- Struct derives can call `item.fieldCount()`, `item.fieldName(i)` and `item.fieldType(i)`
+  on the original item stream. Indices start at zero and constructor fields come first.
+  See [Static struct fields](reflection.md) for restrictions and an example.
 - Building (each returns the stream): `ident(name)`, `callSiteIdent(name)`, `keyword(text)`,
   `op(text)`, `int(value)`, `str(value)`, `token(from, i)`, `append(other)`, `code(source)`.
 - `tokens()`, `parseTokens(source)` (lexes with the compiler's lexer).

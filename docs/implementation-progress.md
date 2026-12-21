@@ -1,5 +1,19 @@
 # Execution Support Progress
 
+## Current syntax and regression coverage
+
+- The native compiler accepts [both entry points](syntax.md#files-and-entry-point).
+  [Argument tests](../tests/run_main_args.py) cover compiled executables and JIT runs.
+- [Partial classes and structs](../LANGUAGE_SPEC.md#partial-types) merge before
+  type checking. See the [cross-file fixture](../tests/positive/14_language/244_partial_types.csec).
+- [Match arms](syntax.md#enums-and-pattern-matching) accept single statements.
+  See [early returns](../tests/positive/03_control_flow/047_match_single_statement.csec),
+  [loop control](../tests/positive/03_control_flow/048_match_loop_control.csec)
+  and [result typing](../tests/positive/03_control_flow/049_match_return.csec).
+- An [empty array](syntax.md#collections-and-ranges) uses the expected element type.
+  See the [native regression](../tests/regressions/positive/b2_array_length.t)
+  and [self-host smoke test](../selfhost/empty_array_smoke.csec).
+
 ## Verified
 
 - Concurrency and the standard library (both compilers; see `LANGUAGE_SPEC.md`):
@@ -25,9 +39,8 @@
   stack-based) and the same program result. `191_free_heap_allocation_execution.csec` returns `42`
   on both paths; freeing a class instance (`new Point(...)`) works the same way. Freeing a non-heap
   value (e.g. an array literal) is undefined, as in C.
-- Every fixture under `tests/positive` compiles on the direct compiler, and the tracked execution
-  suites pass on both paths. The `pmap(gpu)`/`preduce(gpu)` backend has no device code generator
-  yet, so it falls back to CPU execution: `054_pmap_backend_variants` (which exercises `cpu`,
+- The direct compiler rejects `preduce(gpu, ...)` and `preduce(openmp, ...)`.
+  For `pmap(gpu, ...)` it uses a CPU fallback. `054_pmap_backend_variants` (which exercises `cpu`,
   `simd`, `gpu`, and implicit-`cpu` variants) compiles and returns `0` on both the direct and
   self-host paths. `gpu` is a performance hint that currently produces the same results as `cpu`;
   the loop still carries `csec.pmap.backend.gpu` metadata for a future GPU lowering pass. (The
@@ -461,9 +474,9 @@ none).
 
 ## Still Incomplete
 
-- The self-hosted compiler does not implement the additions of LANGUAGE_SPEC.md §14-§18
-  (default/named arguments, `break`/`continue`, enums and patterns, `?`, interfaces, template bounds,
-  tensor reductions, `-g`); they are direct-compiler (`csec++`) features.
+- [Self-host support](../LANGUAGE_SPEC.md#5-self-hosted-compiler-support) is partial.
+  The emitter handles single-statement match arms and typed empty arrays.
+  Use the direct compiler for type checking and ownership diagnostics.
 - Automatic drop (§14.6) frees an unshared `new` local but not the objects its fields own, nor
   arrays; tensor storage is double for every element type (§17.1). `-g` describes functions and
   lines, not local variables.
