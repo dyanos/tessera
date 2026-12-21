@@ -33,6 +33,18 @@ check("def f(): Int {\n var a = ;\n var b = ;\n return 0;\n}\ndef main(): Int { 
       "Parser Error:", (2, 3, 6))
 check("`\n`", "Lexing failed:", (1, 2))
 
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "input.t"
+    lib = path.with_name("lib.t")
+    lib.write_text("def f(): Int {\n\t/* 한글 */ var x = ;\n return 0;\n}", encoding="utf-8-sig")
+    path.write_text('import "lib.t";\ndef main(): Int {\n var y = ;\n return 0;\n}', encoding="utf-8")
+    result = subprocess.run([compiler, "--syntax-only", path], capture_output=True, timeout=20)
+    output = result.stderr.decode("utf-8").replace("\r\n", "\n")
+    assert result.returncode == 1, output
+    assert f"{lib}:2:23\n\t/* 한글 */ var x = ;\n\t{' ' * 19}^" in output, output
+    assert f"{path}:3:10\n var y = ;\n         ^" in output, output
+    assert "2 syntax error(s)" in output, output
+
 
 with tempfile.TemporaryDirectory() as folder:
     path = Path(folder) / "input.t"

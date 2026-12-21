@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "diagnostic_source.h"
 #include "macro_expander.h"
 
 #include <iostream>
@@ -143,10 +144,20 @@ void Parser::error(const std::string& message) {
 	std::ostringstream oss;
 	oss << "Parser Error: " << message;
 	if (!isAtEnd()) {
+		if (sourceLocationOf(peek().line).line != peek().line && !quietErrors)
+			oss << " (expanded source)";
 		oss << " at line " << peek().line << ", column " << peek().column;
 		oss << macros::expansionNote(peek().expansion);
 	}
 	if (!quietErrors) {
+		if (!tokens.empty()) {
+			const auto& token = peek();
+			const auto [location, column, source] = diagnosticSource(token.line, token.column, isAtEnd());
+			if (!location.file.empty()) {
+				oss << "\n --> " << location.file << ":" << location.line << ":" << column;
+				if (!source.empty()) oss << "\n" << source;
+			}
+		}
 		std::cerr << oss.str() << std::endl;
 	}
 	throw SyntaxError(oss.str());

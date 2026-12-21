@@ -9,15 +9,13 @@
 
 #include <algorithm>
 #include <iostream>
-#include <fstream>
-#include <llvm/Support/Unicode.h>
 #include <llvm/Support/SaveAndRestore.h>
 #include <set>
 
 #include "all_ast.h"
 #include "ast_walk.h"
 #include "enums.h"
-#include "source_map.h"
+#include "diagnostic_source.h"
 #include "sugar.h"
 #include "interfaces.h"
 #include "default_arguments.h"
@@ -529,36 +527,13 @@ struct DiagnosticScope {
     }
 };
 
-std::string caretPadding(llvm::StringRef prefix) {
-    std::string padding;
-    while (!prefix.empty()) {
-        auto parts = prefix.split('\t');
-        int width = llvm::sys::unicode::columnWidthUTF8(parts.first);
-        padding.append(width < 0 ? parts.first.size() : width, ' ');
-        if (parts.first.size() < prefix.size()) padding += '\t';
-        prefix = parts.second;
-    }
-    return padding;
-}
 }
 
 void TypeChecker::reportError(const std::string& message, const Type* expected, const Type* actual) {
     ++errorCount;
-    const auto location = sourceLocationOf(currentLine);
-    std::string source;
+    const auto [location, column, source] = diagnosticSource(currentLine, currentColumn);
     if (!location.file.empty()) {
-        std::ifstream input(location.file);
-        for (int i = 0; i < location.line; ++i) {
-            if (!std::getline(input, source)) {
-                source.clear();
-                break;
-            }
-        }
-        if (location.line == 1 && source.rfind("\xEF\xBB\xBF", 0) == 0) source.erase(0, 3);
-        size_t offset = currentColumn > 0 ? currentColumn - 1 : source.find_first_not_of(" \t");
-        if (offset > source.size()) offset = 0;
-        std::cerr << location.file << ":" << location.line << ":" << offset + 1 << ": ";
-        if (!source.empty()) source += "\n" + caretPadding(llvm::StringRef(source).take_front(offset)) + "^";
+        std::cerr << location.file << ":" << location.line << ":" << column << ": ";
     }
     std::string detail = message;
     if (detail.rfind("Type error: ", 0) == 0) detail.erase(0, 12);
