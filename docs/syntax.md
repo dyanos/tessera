@@ -7,8 +7,9 @@ grammar, see [grammar.md](grammar.md).
 
 ## Files And Entry Point
 
-Source files use the `.t` extension (`.csec` is still accepted). Executable programs usually define a
-zero-argument `main` function:
+Source files use the `.t` extension (`.csec` is still accepted). The native compiler accepts
+`def main(args: Array[String]): Int` for [command-line arguments](#process-arguments)
+or a zero-argument entry point:
 
 ```ts
 def main(): Int {
@@ -57,7 +58,7 @@ var hits = ages["alice"] + 1; // Int, the dictionary's value type
 ```
 
 An annotation is still required when there is nothing to infer from, e.g. an empty
-dictionary `val d: Dict<String, Int> = {}`, and it wins over the initializer's type
+array `val xs: Array[Int] = [];` or dictionary `val d: Dict<String, Int> = {};`, and it wins over the initializer's type
 (`val wide: Long = 1`).
 
 Every `val` and `var`, including a class field, needs an initializer: `var n: Int;` is a parse
@@ -636,18 +637,23 @@ named function and may not take borrows.
 
 ## Standard Library
 
+Browse the [standard library API reference](api/README.md) for module examples,
+function signatures, overloads and resource lifetimes.
+
 `import a.b.c` also searches the standard-library roots (`lib/` next to the
 compiler runtime, `--lib-path <dir>`, and `TESS_LIB_PATH` / `CSEC_LIB_PATH`).
 
-An import can name its module: `import std.dataframe = df;` lets that file write
-`df.readParquet(...)` for any top-level function of the module. The unqualified
-names still work. A variable that shares the alias name keeps its own members, and
+With `import std.dataframe = df;`, call `df.readParquet(...)`. Unmarked
+functions also keep their unqualified names. A [file-scoped function](module-api.md)
+declared with `public def` requires an alias outside its file. A `private def`
+is visible only inside its file. A variable that shares the alias name keeps its own members, and
 string literals and comments are left as they are (LANGUAGE_SPEC.md 1.1).
 
 The shipped modules live in `lib/std`:
 
 | Module | Highlights |
 | --- | --- |
+| [`std.tui`](tui.md) | ANSI terminal controls, colors, progress bars and menu items |
 | `std.microthread` | `spawn`, `send`, `receive`, `receiveTimeout`, `self`, `yield`, `monitor`, `joinProcesses` |
 | `std.thread` | `threadStart(lambda)`, `threadJoin`, `mutexNew/Lock/TryLock/Unlock`, `atomicNew/Add/Get/CompareExchange`, `channelNew/Send/Receive/ReceiveTimeout/Closed/Close/Free` |
 | `std.dataframe` | Polars-style: `readParquet`, `scanParquet`, `col`, `lit`, `when`, `len`; `DataFrame.filter/select/withColumns/groupBy().agg/sort/join/unique/describe`; `LazyFrame.collect/explain` (LANGUAGE_SPEC.md §8) |
@@ -863,6 +869,29 @@ def area(s: Shape): Double = s match {
 val shapes = [Shape.Circle(1.0), Rect(2.0, 3.0), Empty];
 ```
 
+After `=>`, write an expression, a single statement or a block. Use braces
+for multiple statements. A line break alone does not end an arm.
+
+```ts
+def score(n: Int): Int {
+    val label: String = n match {
+        case 0 => return 10;
+        case 1 => "ok"
+        case _ => {
+            println("retry");
+            return 20;
+        }
+    };
+    if (label == "ok") { return 30; }
+    return 0;
+}
+```
+
+Only `case 1` supplies a value for `label`. The other arms return an `Int`
+from `score` and do not affect the type of the match. All arms that reach
+the end of the match must produce compatible results. Inside a loop, an
+arm can also use `break;` or `continue;` directly.
+
 Patterns are `_`, literals (`0`, `-1`, `"let"`, `r"regex"`), a name (binds the value),
 and variants with sub-patterns (`Some(Some(x))`, `Word("let")`); `case A | B =>`
 joins patterns that bind nothing. A match on an enum must handle every variant, also
@@ -962,13 +991,32 @@ for (i <- 0 to 4)     { print(i); }   // 0,1,2,3,4
 for (i <- 0 until 4)  { print(i); }   // 0,1,2,3
 ```
 
-Every array knows its length, including one received as an `Array<T>` parameter:
+An empty literal `[]` needs an expected array type. A binding annotation or
+a function's return type supplies it. The compiler rejects `val names = [];`.
 
 ```ts
-def mean(values: &Array<Int>): Double {
+def emptyInts(): Array[Int] {
+    return [];
+}
+
+def main(): Int {
+    val names: Array[String] = [];
+    val numbers = emptyInts();
+    if (names.length != 0 || numbers.length != 0) { return 1; }
+    return 0;
+}
+```
+
+For compiler-created arrays, `.length`, `.size` and `.count` read the element
+count as a `Long`, including through an array parameter. A filtered array
+reports how many elements passed the predicate. External C pointers lack
+the length header.
+
+```ts
+def sum(values: &Array<Int>): Int {
     var sum = 0;
     for (v <- values) { sum = sum + v; }
-    return sum / values.length;
+    return sum;
 }
 ```
 
@@ -1005,7 +1053,7 @@ val sum = preduce(simd, acc, x <- xs, 0) {
 
 Current policy names include `cpu`, `simd`, `openmp`, and `gpu`; `pmap` may leave the
 policy out (`pmap(x <- xs) { ... }`). `preduce(openmp, ...)` and `preduce(gpu, ...)` are
-parsed but rejected by the type checker until their lowering exists.
+parsed but rejected by the type checker. `pmap(gpu, ...)` runs on the CPU.
 
 ## Dictionaries
 
@@ -1255,21 +1303,29 @@ Integer-like calls use `callNative0`, `callNative1`, `callNative2`, and
 `callNative3`. Floating-point calls use `callNativeDouble0`,
 `callNativeDouble1`, and `callNativeDouble2`.
 
-## Process Arguments
-
-Compiled programs can read their command-line arguments:
-
-```ts
-val argc: Int = commandLineArgCount();
-val input: String = commandLineArg(1);
-```
-
-`commandLineArg(0)` is the executable path when the platform provides it.
-Out-of-range indexes return an empty string.
-
 The local name `nativeCos` is intentionally different from the imported C symbol
 `"cos"`. A Tessera call named `cos(...)` is already a built-in scalar math
 call, so use a different local name when importing the C library symbol directly.
+
+## Process Arguments
+
+The native compiler passes arguments to `main` in order, excluding the
+executable name. With no arguments, `args.length` is zero.
+
+```ts
+def main(args: Array[String]): Int {
+    for (arg <- args) { println(arg); }
+    return 0;
+}
+```
+
+Save this as `app.t`. Running `tess --run app.t -- first "two words"`
+prints `first` and `two words` on separate lines.
+
+The runtime functions use a different index convention. `commandLineArg(0)`
+is the executable path when available, so `commandLineArg(1)` corresponds
+to `args[0]` when a first argument exists. `commandLineArgCount()` returns
+an `Int`. Out-of-range calls to `commandLineArg` return an empty string.
 
 ## LaTeX-Inspired Math
 
