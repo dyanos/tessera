@@ -1390,6 +1390,7 @@ def declaredValueType(tokens: String, declStart: Int, declEnd: Int): String {
 }
 
 def lookupFunctionReturnType(tokens: String, name: String): String {
+    if (strEq(name, "Int") or strEq(name, "Char")) { return name; }
     val cached: String = csec_lookup_function_return_type(tokens, name);
     if (!strEq(cached, "unknown")) {
         return normalizeOptionType(cached);
@@ -2742,8 +2743,25 @@ def llvmCallArgumentValue(tokens: String, start: Int, rawEnd: Int, resultName: S
     return resultName + ".arg" + index;
 }
 
+def isByteCast(tokens: String, start: Int, end: Int, target: String): Boolean {
+    return start + 3 < end and tokenIs(tokens, start, kindIdentifier(), target) and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1;
+}
+
+def generateLLVMCharCast(tokens: String, start: Int, end: Int, resultName: String): String {
+    return generateLLVMExpressionI32(tokens, skipTrivia(tokens, start + 2), end - 1, resultName + ".code") +
+        "  " + resultName + " = trunc i32 " + resultName + ".code to i8\n";
+}
+
 def generateLLVMCallArgumentLoadI32(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (isByteCast(tokens, start, end, "Char")) {
+        return generateLLVMCharCast(tokens, start, end, resultName);
+    }
+    if (isByteCast(tokens, start, end, "Int")) {
+        return generateLLVMExpressionI32(tokens, start, end, resultName);
+    }
     if (end <= start) {
         return "  " + resultName + " = add i32 0, 0\n";
     }
@@ -3053,6 +3071,13 @@ def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultNam
         tokenIs(tokens, start + 1, kindOperator(), "(") and
         findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
         val callee: String = tokenTextAt(tokens, start);
+        if (strEq(callee, "Int")) {
+            return generateLLVMExpressionI32(tokens, skipTrivia(tokens, start + 2), end - 1, resultName);
+        }
+        if (strEq(callee, "Char")) {
+            return generateLLVMCharCast(tokens, start, end, resultName + ".i8") +
+                "  " + resultName + " = zext i8 " + resultName + ".i8 to i32\n";
+        }
         if (llvmCallReturnsChar(tokens, callee)) {
             return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
                 "  " + resultName + ".i8 = call i8 @" + llvmRuntimeCallName(callee) + "(" +
@@ -3536,6 +3561,11 @@ def generateLLVMLocalI8(tokens: String, start: Int, end: Int): String {
     if (initializer >= start) {
         val exprStart: Int = skipTrivia(tokens, initializer + 1);
         val exprEnd: Int = trimExpressionEnd(tokens, exprStart, end);
+        if (isByteCast(tokens, exprStart, exprEnd, "Char")) {
+            return "  %" + storageName + " = alloca i8\n" +
+                generateLLVMCharCast(tokens, exprStart, exprEnd, initName) +
+                "  store i8 " + initName + ", ptr %" + storageName + "\n";
+        }
         if (tokenKindAt(tokens, exprStart) == kindChar() and exprEnd == exprStart + 1) {
             return "  %" + storageName + " = alloca i8\n" +
                 "  store i8 " + llvmCharI8Value(tokenTextAt(tokens, exprStart)) + ", ptr %" + storageName + "\n";
@@ -3665,6 +3695,11 @@ def generateLLVMAssignmentI8(tokens: String, start: Int, end: Int): String {
     val storageName: String = lookupVisibleStorageName(tokens, start, name);
     val exprStart: Int = skipTrivia(tokens, op + 1);
     val exprEnd: Int = trimExpressionEnd(tokens, exprStart, end);
+    if (isByteCast(tokens, exprStart, exprEnd, "Char")) {
+        val converted: String = "%" + name + ".cassign." + start;
+        return generateLLVMCharCast(tokens, exprStart, exprEnd, converted) +
+            "  store i8 " + converted + ", ptr %" + storageName + "\n";
+    }
     if (tokenKindAt(tokens, exprStart) == kindChar() and exprEnd == exprStart + 1) {
         return "  store i8 " + llvmCharI8Value(tokenTextAt(tokens, exprStart)) + ", ptr %" + storageName + "\n";
     }
@@ -5167,6 +5202,11 @@ def generateLLVMCharBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int):
                 val callEnd: Int = findClosingToken(tokens, cursor + 2, next, "(", ")");
                 if (callEnd > cursor + 2) {
                     val resultName: String = "%ret." + cursor;
+                    if (isByteCast(tokens, cursor + 1, callEnd + 1, "Char")) {
+                        csec_string_builder_append(builder, generateLLVMCharCast(tokens, cursor + 1, callEnd + 1, resultName) +
+                            "  ret i8 " + resultName + "\n");
+                        return csec_string_builder_finish(builder);
+                    }
                     csec_string_builder_append(builder, generateLLVMCallArgumentLoadsI32(tokens, cursor + 3, callEnd, resultName) +
                         "  " + resultName + " = call i8 @" + llvmRuntimeCallName(tokenTextAt(tokens, cursor + 1)) + "(" +
                         generateLLVMCallArgumentListI32(tokens, cursor + 3, callEnd, resultName) + ")\n" +
@@ -5495,6 +5535,7 @@ def generateLLVMFunctionDefinitionRaw(tokens: String, declStart: Int): String {
         val firstStatementEnd: Int = advanceStatement(tokens, firstStatement, bodyEnd);
         if (strEq(statementKind(tokens, firstStatement), "return") and
             tokenKindAt(tokens, firstStatement + 1) == kindIdentifier() and
+            !strEq(tokenTextAt(tokens, firstStatement + 1), "Int") and
             tokenIs(tokens, firstStatement + 2, kindOperator(), "(")) {
             val callEnd: Int = findClosingToken(tokens, firstStatement + 2, firstStatementEnd, "(", ")");
             if (callEnd > firstStatement + 2) {

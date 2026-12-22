@@ -1,0 +1,18 @@
+def show(value: Int): Unit {
+    println(value);
+}
+
+def choose(first: Boolean): Unit {
+    if (first) {
+        show(1);
+    } else {
+        show(2);
+    }
+    show(3);
+}
+
+def main(): Int {
+    choose(true);
+    choose(false);
+    return 0;
+}

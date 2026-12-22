@@ -209,6 +209,7 @@ CSEC_NATIVE_API char* csec_resolve_import_path(const char* currentPath, const ch
 
 CSEC_NATIVE_API char* csec_read_line(void);
 CSEC_NATIVE_API char csec_read_char(void);
+CSEC_NATIVE_API int csec_console_poll_key(void);
 CSEC_NATIVE_API int csec_read_int(void);
 CSEC_NATIVE_API double csec_read_double(void);
 CSEC_NATIVE_API void csec_set_command_line_args(int argc, char** argv);

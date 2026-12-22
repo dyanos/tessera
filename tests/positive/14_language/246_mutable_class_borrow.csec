@@ -1,0 +1,18 @@
+class Counter(var count: Int) {
+    def increment(): Unit {
+        count = count + 1;
+    }
+}
+
+def update(counter: &mut Counter): Int {
+    if (counter.count != 41) { return 1; }
+    counter.increment();
+    return 0;
+}
+
+def main(): Int {
+    var counter = new Counter(41);
+    if (update(&mut counter) != 0) { return 1; }
+    if (counter.count != 42) { return 2; }
+    return 0;
+}

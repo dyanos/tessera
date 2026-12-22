@@ -268,6 +268,15 @@ are vectorised at `-O2`/`-O3`). Valid indices are `0 <= i <= text.length`, where
 checked. Slices of strings are not supported. (`text.charAt(i)` remains available; it is bounds
 safe but scans from the start, i.e. O(i).)
 
+**Byte conversions.** `Int(ch)` converts a `Char` to an unsigned byte value from 0 through 255.
+`Char(code)` keeps the low eight bits of an `Int`. For example, `Int('A')` is 65 and
+`Int(Char(-1))` is 255. Both conversions are explicit.
+
+**`std.console`.** After `import std.console`, `pollKey(): Char?` returns immediately with
+`Some(ch)` for one available character or `None` when no input is ready, at EOF or on error.
+Windows console input skips key events without a character in the range 1 through 255.
+POSIX terminals and redirected input return individual bytes. Use a single input reader.
+
 **`std.io`.**
 - `openRead(path)`, `seekTo(file, offset)`, `readChunk(file, maxBytes)`, and `lastReadCount(file)`
   read a file in binary mode in chunks. The byte count is reported separately, so data containing

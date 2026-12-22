@@ -1,0 +1,11 @@
+import std.console
+
+def main(): Int {
+    val key: Char? = pollKey();
+    val Some(ch) = key else {
+        println("none");
+        return 0;
+    };
+    println(ch);
+    return 0;
+}

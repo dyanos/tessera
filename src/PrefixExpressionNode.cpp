@@ -235,11 +235,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
                 if (symbol->type && (symbol->type->getKind() == Type::Kind::ARRAY ||
                     (symbol->type->getKind() == Type::Kind::GENERIC &&
                      (symbol->type->getName() == "Array" || symbol->type->getName() == "Vector")))) return value;
-                // An immutable borrow of a pointer-valued local kept in a slot (String, array, …)
-                // yields the loaded pointer, so the reference is the underlying object — matching how
-                // class objects (bound as direct pointers) already behave, and letting member access
-                // through a `&T` parameter dispatch correctly. A `&mut`, or a borrow of a by-value
-                // primitive/aggregate slot, keeps the slot address so the callee can read/mutate it.
+                if (symbol->type && symbol->type->getKind() == Type::Kind::CLASS) return value;
                 if (op == "&" && llvm::isa<llvm::AllocaInst>(symbol->value) &&
                     value && value->getType()->isPointerTy()) {
                     return value;

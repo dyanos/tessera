@@ -2102,6 +2102,16 @@ llvm::Value* FunctionCallNode::codegen() {
         argTypes.push_back(argType ? argType->clone() : std::make_unique<UnknownType>());
     }
 
+    if ((functionName == "Int" || functionName == "Char") && cg.symbolTable.lookupClass(functionName)) {
+        if (argValues.size() != 1) return nullptr;
+        auto* source = argValues.front();
+        if (functionName == "Int" && source->getType()->isIntegerTy(8))
+            return cg.builder.CreateZExt(source, cg.builder.getInt32Ty(), "char.code");
+        if (functionName == "Char" && source->getType()->isIntegerTy(32))
+            return cg.builder.CreateTrunc(source, cg.builder.getInt8Ty(), "code.char");
+        cg.error("Invalid conversion to ", functionName);
+        return nullptr;
+    }
     if (shapedCall) {
         if (!type || !shapedTarget->function) {
             cg.error("Tensor dimension constraint was not resolved for '", functionName, "'");
@@ -2632,6 +2642,8 @@ llvm::Value* FunctionCallNode::codegen() {
 
 std::unique_ptr<Type> FunctionCallNode::getType() {
     if (type) return type->clone();
+    if ((functionName == "Int" || functionName == "Char") && CodeGenerator::getInstance().symbolTable.lookupClass(functionName))
+        return std::make_unique<BasicType>(functionName);
     if (auto tensorType = tensorBuiltinType(*this)) return tensorType;
 
     // A template function: its declared return type, with a bare type parameter replaced by the

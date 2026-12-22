@@ -1,0 +1,12 @@
+def roundTrip(code: Int): Int {
+    val ch = Char(code);
+    return Int(ch);
+}
+
+def main(): Int {
+    if (Int('A') != 65 || Char(97) != 'a') { return 1; }
+    if (roundTrip(128) != 128 || roundTrip(255) != 255) { return 2; }
+    if (roundTrip(256) != 0 || roundTrip(-1) != 255) { return 3; }
+    if (Int("abc"[1]) != 98) { return 4; }
+    return 0;
+}

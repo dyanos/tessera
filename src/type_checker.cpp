@@ -3023,6 +3023,15 @@ void TypeChecker::visit(FunctionCallNode& node) {
         }
     }
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
+    if ((node.functionName == "Int" || node.functionName == "Char") && cg.symbolTable.lookupClass(node.functionName)) {
+        const std::string source = node.functionName == "Int" ? "Char" : "Int";
+        auto actual = node.arguments.size() == 1 ? node.arguments.front()->getType() : nullptr;
+        if (!actual || !actual->isBasicType() || actual->getName() != source) {
+            reportError("Type error: " + node.functionName + " requires one " + source + " argument");
+        }
+        node.type = std::make_unique<BasicType>(node.functionName);
+        return;
+    }
     if (node.functionName == "addAxis" && !calledSymbol) {
         auto* axis = node.arguments.size() == 3 ? dynamic_cast<ValueNode*>(node.arguments[2].get()) : nullptr;
         auto left = axis ? node.arguments[0]->getType() : nullptr;
