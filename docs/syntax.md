@@ -901,6 +901,21 @@ and recursive, may declare methods after the variants (`def size(): Int = this m
 and get a `toString()` (`Rect(2.000000, 3.000000)`) used by `println` and string `+`.
 Enum values are immutable and copied freely; enums without data compare with `==`.
 
+Write `T?` for `Option<T>` in a type annotation. For example, an empty slot
+can hold a struct value once equipped.
+
+```ts
+struct Item(id: Int);
+struct Gear(var head: Item? = None);
+
+def main(): Int {
+    var gear = new Gear();
+    gear.head = Some(new Item(42));
+    gear.head = None;
+    return 0;
+}
+```
+
 The built-in `Option<T>` (`Some(value)`, `None`) and `Result<T, E>` (`Ok(value)`,
 `Err(error)`) have `isSome`/`isNone`, `isOk`/`isErr`, `unwrap`, `unwrapOr` and
 `unwrapErr`. Type arguments come from the context (`val x: Option<Int> = None`, a

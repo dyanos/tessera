@@ -964,6 +964,12 @@ handled, the error names one, e.g. `Both(Some(_), None) is not handled`.
 
 ### 15.4 Option, Result and `?`
 
+In type positions, `T?` is shorthand for `Option<T>`. Both spellings denote the
+same type. For example, `struct Gear(var head: Item? = None);` initializes
+`new Gear()` with an empty slot. Assign `Some(item)` to fill it. A suffix on
+a function's return type applies to that result, as in `(Int) => Item?`.
+In expression positions, `e?` retains its propagation semantics.
+
 `Option<T> { Some(value: T), None }` and `Result<T, E> { Ok(value: T), Err(error: E) }` are
 declared for every program that mentions them (and does not declare its own). Methods:
 `isSome`/`isNone`, `isOk`/`isErr`, `unwrap` (stops the program on `None`/`Err`), `unwrapOr(x)`,

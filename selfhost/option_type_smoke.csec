@@ -1,0 +1,11 @@
+import "src/lexer.csec";
+import "src/parser.csec";
+
+def main(): Int {
+    val tokens: String = tokenize("def equip(item: Item?): Item? { val head: Item? = None; return item; }");
+    if (!strEq(collectTypeName(tokens, 5, 7), "Option<Item>")) { return 1; }
+    if (!strEq(functionReturnType(tokens, 0), "Option<Item>")) { return 2; }
+    if (!strEq(collectTypeName(tokenize("List<Item?>? = None"), 0, 8), "Option<List<Option<Item>>>")) { return 3; }
+    if (!strEq(collectTypeName(tokenize("Option<Item> = None"), 0, 8), "Option<Item>")) { return 4; }
+    return 0;
+}

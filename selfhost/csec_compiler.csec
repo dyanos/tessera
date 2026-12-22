@@ -1288,22 +1288,47 @@ def findFunctionReturnTypeStart(tokens: String, declStart: Int): Int {
     return -1;
 }
 
+def normalizeOptionType(name: String): String {
+    var result: String = name;
+    var cursor: Int = 0;
+    while (cursor < result.length) {
+        if (result.charAt(cursor) == '?') {
+            var start: Int = cursor;
+            var depth: Int = 0;
+            while (start > 0) {
+                val ch: Char = result.charAt(start - 1);
+                if (depth == 0 and (ch == '<' or ch == ',' or ch == '(')) { break; }
+                if (ch == '>' or ch == ')') { depth = depth + 1; }
+                if (ch == '<' or ch == '(') { depth = depth - 1; }
+                start = start - 1;
+            }
+            val prefix: String = result.substring(0, start) + "Option<" + result.substring(start, cursor - start) + ">";
+            result = prefix + result.substring(cursor + 1, result.length - cursor - 1);
+            cursor = prefix.length;
+        }
+        else {
+            cursor = cursor + 1;
+        }
+    }
+    return result;
+}
+
 def collectTypeName(tokens: String, start: Int, end: Int): String {
     var output: String = "";
     var cursor: Int = skipTrivia(tokens, start);
     while (cursor < end and tokenKindAt(tokens, cursor) != kindEof()) {
         val text: String = tokenTextAt(tokens, cursor);
         if (strEq(text, "{") or strEq(text, "=") or strEq(text, ";") or strEq(text, ",")) {
-            return output;
+            break;
         }
         output = output + text;
         cursor = skipTrivia(tokens, cursor + 1);
     }
-    return output;
+    return normalizeOptionType(output);
 }
 
 def functionReturnType(tokens: String, declStart: Int): String {
-    return csec_function_return_type_at(tokens, declStart);
+    return normalizeOptionType(csec_function_return_type_at(tokens, declStart));
 }
 
 def functionReturnTypeSlow(tokens: String, declStart: Int): String {
@@ -1367,7 +1392,7 @@ def declaredValueType(tokens: String, declStart: Int, declEnd: Int): String {
 def lookupFunctionReturnType(tokens: String, name: String): String {
     val cached: String = csec_lookup_function_return_type(tokens, name);
     if (!strEq(cached, "unknown")) {
-        return cached;
+        return normalizeOptionType(cached);
     }
     var cursor: Int = skipTrivia(tokens, 0);
     while (tokenKindAt(tokens, cursor) != kindEof()) {

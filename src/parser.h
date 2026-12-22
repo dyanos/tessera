@@ -150,6 +150,7 @@ private:
     std::vector<std::unique_ptr<ParameterNode>> parseParameterList(bool constructor = false);
     std::unique_ptr<ParameterNode> parseParameter();
     std::unique_ptr<Type> parseType();
+    std::unique_ptr<Type> parseTypePrimary();
     std::unique_ptr<BlockNode> parseBlock();
 
     void expect(TokenType type, const std::string& value = "");
