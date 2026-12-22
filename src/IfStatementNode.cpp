@@ -95,7 +95,8 @@ llvm::Value* IfStatementNode::codegen() {
             return nullptr;
         }
 
-        if (!thenTerminated && !elseTerminated && thenValue->getType() == elseValue->getType()) {
+        if (!thenTerminated && !elseTerminated && !thenValue->getType()->isVoidTy() &&
+            thenValue->getType() == elseValue->getType()) {
             auto* phi = cg.builder.CreatePHI(thenValue->getType(), 2, "result");
             phi->addIncoming(thenValue, thenBB);
             phi->addIncoming(elseValue, elseBB);

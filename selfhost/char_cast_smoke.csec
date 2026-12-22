@@ -1,0 +1,18 @@
+def asByte(code: Int): Char {
+    return Char(code);
+}
+
+def asCode(ch: Char): Int {
+    return Int(ch);
+}
+
+def main(): Int {
+    var ch: Char = Char(321);
+    val first: Int = Int(ch);
+    ch = Char(255);
+    val high: Int = Int(ch);
+    val nested: Int = Int(Char(256));
+    val roundTrip: Int = asCode(Char(322));
+    val returned: Int = Int(asByte(323));
+    return first + high + nested + roundTrip + returned - 453;
+}

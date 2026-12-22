@@ -1,0 +1,7 @@
+external def csec_console_poll_key(): Int;
+
+def pollKey(): Char? {
+    val code = csec_console_poll_key();
+    if (code < 0) { return None; }
+    return Some(Char(code));
+}

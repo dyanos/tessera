@@ -568,6 +568,62 @@ char csec_read_char(void) {
     return ch == EOF ? '\0' : static_cast<char>(ch);
 }
 
+int csec_console_poll_key(void) {
+    static std::mutex inputMutex;
+    std::unique_lock<std::mutex> lock(inputMutex, std::try_to_lock);
+    if (!lock) return -1;
+    unsigned char byte = 0;
+#ifdef _WIN32
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    DWORD count = 0;
+    if (GetConsoleMode(input, &mode)) {
+        static WORD repeats = 0;
+        static int previous = -1;
+        if (repeats) {
+            --repeats;
+            return previous;
+        }
+        DWORD pending = 0;
+        if (!GetNumberOfConsoleInputEvents(input, &pending)) return -1;
+        while (pending--) {
+            INPUT_RECORD event{};
+            if (!ReadConsoleInputW(input, &event, 1, &count) || !count) return -1;
+            if (event.EventType != KEY_EVENT) continue;
+            const auto& key = event.Event.KeyEvent;
+            if (!key.bKeyDown || !key.uChar.UnicodeChar || key.uChar.UnicodeChar > 255) continue;
+            repeats = key.wRepeatCount ? key.wRepeatCount - 1 : 0;
+            previous = key.uChar.UnicodeChar;
+            return previous;
+        }
+        return -1;
+    }
+    DWORD type = GetFileType(input);
+    if (type == FILE_TYPE_PIPE) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr) || !available) return -1;
+    } else if (type != FILE_TYPE_DISK) {
+        return -1;
+    }
+    return ReadFile(input, &byte, 1, &count, nullptr) && count ? byte : -1;
+#else
+    termios saved{};
+    bool terminal = tcgetattr(STDIN_FILENO, &saved) == 0;
+    if (terminal) {
+        termios mode = saved;
+        mode.c_lflag &= ~(ICANON | ECHO);
+        mode.c_cc[VMIN] = 0;
+        mode.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) != 0) return -1;
+    }
+    pollfd input{STDIN_FILENO, POLLIN, 0};
+    bool ready = poll(&input, 1, 0) > 0 && (input.revents & POLLIN);
+    int result = ready && read(STDIN_FILENO, &byte, 1) == 1 ? byte : -1;
+    if (terminal) tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    return result;
+#endif
+}
+
 int csec_read_int(void) {
     int value = 0;
     std::scanf("%d", &value);

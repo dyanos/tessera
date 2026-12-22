@@ -77,6 +77,7 @@ tests/positive/03_control_flow/046_else_if_chain.csec 0 1
 tests/positive/03_control_flow/047_match_single_statement.csec 0 0
 tests/positive/03_control_flow/048_match_loop_control.csec 0 0
 tests/positive/03_control_flow/049_match_return.csec 0 0
+tests/positive/03_control_flow/050_unit_call_branches.csec 0 0
 tests/positive/04_collections/040_map_pipeline.csec 0 0
 tests/positive/04_collections/041_reduce_pipeline.csec 0 0
 tests/positive/04_collections/042_for_over_expression.csec 0 6
@@ -318,6 +319,7 @@ tests/positive/12_native/120_stdout_functions.csec 0 0
 tests/positive/12_native/121_stdin_functions.csec 0 0
 tests/positive/12_native/122_math_functions.csec 0 0
 tests/positive/12_native/123_network_functions.csec 0 0
+tests/positive/12_native/124_console_poll.csec 0 0
 tests/positive/13_simulation/130_molecular_and_cfd_syntax.csec 0 0
 tests/positive/13_simulation/131_simulation_native_calls.csec 0 0
 tests/positive/13_simulation/132_simulation_runtime_smoke.csec 0 0
@@ -358,6 +360,8 @@ tests/positive/14_language/242_struct_parent_fields.csec 0 0
 tests/positive/14_language/243_property_mutability.csec 0 0
 tests/positive/14_language/244_partial_types.csec 0 42
 tests/positive/14_language/245_option_shorthand.csec 0 0
+tests/positive/14_language/246_mutable_class_borrow.csec 0 0
+tests/positive/14_language/247_char_int_cast.csec 0 0
 tests/selfhost_concurrency/01_spawn_named.csec 0 42
 tests/selfhost_concurrency/02_async_go.csec 0 42
 tests/selfhost_concurrency/03_thread_atomic.csec 0 42
