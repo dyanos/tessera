@@ -361,7 +361,10 @@ private:
         if (auto* cls = dynamic_cast<ClassDeclarationNode*>(node)) {
             scopes.emplace_back();
             for (auto& p : cls->constructorParams) {
-                if (auto* param = dynamic_cast<ParameterNode*>(p.get())) declare(param->name);
+                if (auto* param = dynamic_cast<ParameterNode*>(p.get())) {
+                    declare(param->name);
+                    if (param->defaultValue) visitSlot(param->defaultValue);
+                }
             }
             if (auto* body = dynamic_cast<ClassBodyNode*>(cls->body.get())) {
                 for (auto& f : body->fields) {

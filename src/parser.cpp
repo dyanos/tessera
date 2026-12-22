@@ -77,6 +77,17 @@ std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
 }
 
 std::unique_ptr<Type> Parser::parseType() {
+    auto type = parseTypePrimary();
+    if (match(TokenType::OPERATOR, "?")) {
+        std::unique_ptr<Type> option = std::make_unique<ClassType>("Option");
+        std::vector<std::unique_ptr<Type>> args;
+        args.push_back(std::move(type));
+        return std::make_unique<GenericType>(option, args);
+    }
+    return type;
+}
+
+std::unique_ptr<Type> Parser::parseTypePrimary() {
     // Parenthesized type: `(A, B) => C` is a function type; `(T1, …, Tn)` is a tuple (multiple
     // return); a single `(T)` is just a grouping. The `=> ` check disambiguates from function types.
     if (match(TokenType::OPERATOR, "(")) {

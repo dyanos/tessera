@@ -1,0 +1,19 @@
+struct Item(id: Int);
+struct Gear(var head: Item? = None);
+
+def itemId(slot: Item?): Int? {
+    val item = slot?;
+    return Some(item.id);
+}
+
+def main(): Int {
+    var gear = new Gear();
+    if (!gear.head.isNone()) { return 1; }
+    gear.head = Some(new Item(42));
+    val slot: Option<Item> = gear.head;
+    val id: Int? = itemId(slot);
+    if ((id ?? 0) != 42) { return 2; }
+    gear.head = None;
+    if (itemId(gear.head).isSome()) { return 3; }
+    return 0;
+}
