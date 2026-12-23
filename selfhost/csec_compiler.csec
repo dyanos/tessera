@@ -664,6 +664,144 @@ def ceFold(t: String, path: String, source: String): String {
     return csec_token_builder_finish(builder);
 }
 
+def metadataWord(t: String, i: Int): Boolean {
+    return tokenIs(t, i, kindIdentifier(), "effects") or tokenIs(t, i, kindIdentifier(), "cost") or
+        tokenIs(t, i, kindIdentifier(), "memory") or tokenIs(t, i, kindIdentifier(), "parallelizable");
+}
+
+def metadataStart(t: String, decl: Int): Int {
+    val open: Int = findFunctionParamStart(t, decl);
+    if (open < 0) { return -1; }
+    var i: Int = findClosingToken(t, open, t.length, "(", ")") + 1;
+    if (i == 0) { return -1; }
+    if (tokenIs(t, i, kindOperator(), ":")) {
+        i = i + 1;
+        val start: Int = i;
+        var depth: Int = 0;
+        while (tokenKindAt(t, i) != kindEof()) {
+            val word: String = tokenTextAt(t, i);
+            if (strEq(word, "{") or strEq(word, "=") or strEq(word, ";") or strEq(word, "def")) { return -1; }
+            if (depth == 0 and i > start and metadataWord(t, i) and !tokenIs(t, i - 1, kindOperator(), ".")) { return i; }
+            if (strEq(word, "(") or strEq(word, "[") or strEq(word, "<")) { depth = depth + 1; }
+            if (strEq(word, ")") or strEq(word, "]") or strEq(word, ">")) { depth = depth - 1; }
+            if (strEq(word, ">>")) { depth = depth - 2; }
+            i = i + 1;
+        }
+    }
+    if (metadataWord(t, i)) { return i; }
+    return -1;
+}
+
+def metadataBound(t: String, start: Int): Int {
+    if (!tokenIs(t, start, kindIdentifier(), "O") or !tokenIs(t, start + 1, kindOperator(), "(")) { return -1; }
+    var i: Int = start + 2;
+    var depth: Int = 1;
+    var atom: Boolean = true;
+    while (depth > 0) {
+        if (atom) {
+            if (tokenIs(t, i, kindOperator(), "(")) { depth = depth + 1; }
+            else if (tokenKindAt(t, i) == kindInteger() or tokenKindAt(t, i) == kindIdentifier() or
+                tokenIs(t, i, kindKeyword(), "box")) { atom = false; }
+            else { return -1; }
+        }
+        else if (tokenIs(t, i, kindOperator(), ")")) { depth = depth - 1; }
+        else if (tokenIs(t, i, kindOperator(), "+") or tokenIs(t, i, kindOperator(), "*")) { atom = true; }
+        else { return -1; }
+        i = i + 1;
+    }
+    return i;
+}
+
+def metadataEffects(t: String, start: Int): Int {
+    if (!tokenIs(t, start, kindOperator(), "{")) { return -1; }
+    var i: Int = start + 1;
+    var names: String = "\n";
+    if (tokenIs(t, i, kindOperator(), "}")) { return i + 1; }
+    while (tokenKindAt(t, i) == kindIdentifier() or tokenIs(t, i, kindKeyword(), "box")) {
+        val name: String = tokenTextAt(t, i);
+        if (names.contains("\n" + name + "\n")) { return -1; }
+        names = names + name + "\n";
+        if (tokenIs(t, i + 1, kindOperator(), "}")) { return i + 2; }
+        if (!tokenIs(t, i + 1, kindOperator(), ",")) { return -1; }
+        i = i + 2;
+    }
+    return -1;
+}
+
+def metadataEnd(t: String, start: Int): Int {
+    var seen: String = "\n";
+    var i: Int = start;
+    var clause: Int = start;
+    while (metadataWord(t, i)) {
+        clause = i;
+        val word: String = tokenTextAt(t, i);
+        if (seen.contains("\n" + word + "\n")) { return -clause; }
+        seen = seen + word + "\n";
+        if (strEq(word, "effects")) { i = metadataEffects(t, i + 1); }
+        else if (strEq(word, "parallelizable")) { i = i + 1; }
+        else { i = metadataBound(t, i + 1); }
+        if (i < 0) { return -clause; }
+    }
+    if (tokenIs(t, i, kindOperator(), "{") or tokenIs(t, i, kindOperator(), "=")) { return i; }
+    return -clause;
+}
+
+def parseFunctionMetadata(t: String, dump: Boolean): String {
+    if (!dump and !t.contains("I:effects") and !t.contains("I:cost") and !t.contains("I:memory") and
+        !t.contains("I:parallelizable")) { return t; }
+    var i: Int = 0;
+    var copied: Int = 0;
+    var builder: Long = 0;
+    var summary: String = "";
+    while (tokenKindAt(t, i) != kindEof()) {
+        if (tokenIs(t, i, kindKeyword(), "def")) {
+            val start: Int = metadataStart(t, i);
+            if (start >= 0) {
+                var stop: Int = metadataEnd(t, start);
+                if (i > 0 and tokenIs(t, i - 1, kindKeyword(), "external")) { stop = -start; }
+                if (stop < 0) {
+                    println("invalid " + tokenTextAt(t, -stop) + " at token " + (0 - stop));
+                    if (builder != 0) { csec_token_buffer_release(csec_token_builder_finish(builder)); }
+                    csec_token_buffer_release(t);
+                    return "";
+                }
+                if (builder == 0) { builder = csec_token_builder_new(); }
+                tmCopy(builder, t, copied, start);
+                if (dump) {
+                    summary = summary + "Metadata " + tokenTextAt(t, i + 1);
+                    var j: Int = start;
+                    while (j < stop) {
+                        summary = summary + " " + tokenTextAt(t, j);
+                        j = j + 1;
+                    }
+                    summary = summary + "\n";
+                }
+                copied = stop;
+                i = stop;
+            }
+        }
+        i = i + 1;
+    }
+    if (builder == 0) {
+        if (dump) {
+            val tree: String = generateAST(t);
+            csec_token_buffer_release(t);
+            return tree;
+        }
+        return t;
+    }
+    tmCopy(builder, t, copied, i);
+    appendTokenTo(builder, kindEof(), "<eof>");
+    csec_token_buffer_release(t);
+    val clean: String = csec_token_builder_finish(builder);
+    if (dump) {
+        val output: String = generateAST(clean) + summary;
+        csec_token_buffer_release(clean);
+        return output;
+    }
+    return clean;
+}
+
 def validateBalanced(tokens: String): Boolean {
     var cursor: Int = 0;
     var paren: Int = 0;
@@ -6833,9 +6971,6 @@ def compileTokenBuffer(tokens: String, mode: String): String {
     if (mode.startsWith("tokenlen")) {
         return "tokens=" + tokens.length + "\n";
     }
-    if (mode.startsWith("ast")) {
-        return generateAST(tokens);
-    }
     if (mode.startsWith("symbols")) {
         return generateSymbolTable(tokens);
     }
@@ -6858,7 +6993,10 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
-    val folded: String = ceFold(tokens, "", source);
+    val expanded: String = ceFold(tokens, "", source);
+    if (expanded.length == 0) { return ""; }
+    if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
+    val folded: String = parseFunctionMetadata(expanded, false);
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);
@@ -6869,7 +7007,9 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
-        val tokens: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        if (expanded.length == 0) { return 1; }
+        val tokens: String = parseFunctionMetadata(expanded, false);
         if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {

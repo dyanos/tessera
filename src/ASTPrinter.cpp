@@ -22,6 +22,18 @@ public:
 
     void visit(FunctionDeclarationNode& node) override {
         std::cout << "FunctionDeclaration: " << node.name << std::endl;
+        if (node.metadata) {
+            const auto& m = *node.metadata;
+            if (m.effects) {
+                std::cout << "effects {";
+                const auto& names = m.effects->names;
+                for (size_t i = 0; i < names.size(); ++i) std::cout << (i ? ", " : "") << names[i];
+                std::cout << "}\n";
+            }
+            if (m.cost) std::cout << "cost O(" << m.cost->text << ")\n";
+            if (m.memory) std::cout << "memory O(" << m.memory->text << ")\n";
+            if (m.parallelizable) std::cout << "parallelizable\n";
+        }
         std::cout << "Parameters:" << std::endl;
         for (auto& param : node.parameters) {
             param->accept(*this);

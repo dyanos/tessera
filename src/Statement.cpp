@@ -4,6 +4,7 @@
 #include "sugar.h"
 
 #include <string>
+#include <unordered_set>
 
 namespace {
 std::unique_ptr<ValueNode> intLiteral(int value) {
@@ -28,13 +29,20 @@ std::unique_ptr<ASTNode> Parser::parseStatement() {
 	return parseLocated(&Parser::parseStatementWithoutLine);
 }
 
-void Parser::parseContractClauses(ASTNode& node, bool functionClauses) {
-	parseContractClauseList(node, functionClauses);
-	while (match(TokenType::OPERATOR, "[%")) {
+void Parser::parseContractClauses(ASTNode& node, bool functionClauses, FunctionMetadata* metadata) {
+	while (true) {
+		parseContractClauseList(node, functionClauses);
+		if (metadata && (checkWord("effects") || checkWord("cost") || checkWord("memory") || checkWord("parallelizable"))) {
+			parseFunctionMetadata(*metadata);
+			continue;
+		}
+		if (!match(TokenType::OPERATOR, "[%")) break;
 		while (!isAtEnd() && !check(TokenType::OPERATOR, "%]")) {
 			if (match(TokenType::OPERATOR, ";")) continue;
 			if (functionClauses && match(TokenType::KEYWORD, "def")) {
+				++specificationParseDepth;
 				auto definition = parseFunctionDeclaration();
+				--specificationParseDepth;
 				if (definition) {
 					definition->isSpecification = true;
 					if (!node.contracts) node.contracts = std::make_shared<ContractClauses>();
@@ -51,8 +59,64 @@ void Parser::parseContractClauses(ASTNode& node, bool functionClauses) {
 			}
 		}
 		expect(TokenType::OPERATOR, "%]");
-		parseContractClauseList(node, functionClauses);
 	}
+}
+
+void Parser::parseFunctionMetadata(FunctionMetadata& metadata) {
+	const size_t start = position;
+	const auto word = macros::baseName(peek().value);
+	const FunctionMetadata::Location location{peek().line, peek().column};
+	auto fail = [&](const std::string& reason) {
+		position = start;
+		error(word + ": " + reason);
+	};
+	advance();
+	if (word == "parallelizable") {
+		if (metadata.parallelizable) fail("duplicate clause");
+		if (check(TokenType::OPERATOR, "(")) fail("does not take arguments");
+		metadata.parallelizable = location;
+		return;
+	}
+	if (word == "effects") {
+		if (metadata.effects) fail("duplicate clause");
+		if (!match(TokenType::OPERATOR, "{")) fail("expected '{'");
+		FunctionMetadata::Effects effects{location, {}};
+		std::unordered_set<std::string> seen;
+		if (!match(TokenType::OPERATOR, "}")) {
+			do {
+				if (!matchIdentifierName()) fail("expected effect name");
+				auto name = macros::baseName(previous().value);
+				if (!seen.insert(name).second) fail("duplicate effect '" + name + "'");
+				effects.names.push_back(name);
+			} while (match(TokenType::OPERATOR, ","));
+			if (!match(TokenType::OPERATOR, "}")) fail("expected ',' or '}'");
+		}
+		metadata.effects = std::move(effects);
+		return;
+	}
+
+	auto& field = word == "cost" ? metadata.cost : metadata.memory;
+	if (field) fail("duplicate clause");
+	if (!matchWord("O") || !match(TokenType::OPERATOR, "(")) fail("expected O(expression)");
+	FunctionMetadata::Complexity expr{location, {peek().line, peek().column}, {}, {}};
+	size_t depth = 0;
+	while (true) {
+		while (match(TokenType::OPERATOR, "(")) {
+			++depth;
+			expr.text += "(";
+		}
+		if (!(matchIdentifierName() || match(TokenType::INTEGER_LITERAL))) fail("expected name or unsigned integer");
+		expr.text += macros::baseName(previous().value);
+		while (depth && match(TokenType::OPERATOR, ")")) {
+			--depth;
+			expr.text += ")";
+		}
+		if (!match(TokenType::OPERATOR, "+") && !match(TokenType::OPERATOR, "*")) break;
+		expr.text += " " + previous().value + " ";
+	}
+	if (depth || !match(TokenType::OPERATOR, ")")) fail("expected '+', '*' or ')'");
+	expr.end = {previous().line, previous().column};
+	field = std::move(expr);
 }
 
 void Parser::parseSpecificationDeclarations(std::vector<std::unique_ptr<ASTNode>>& out) {

@@ -529,9 +529,6 @@ def compileTokenBuffer(tokens: String, mode: String): String {
     if (mode.startsWith("tokenlen")) {
         return "tokens=" + tokens.length + "\n";
     }
-    if (mode.startsWith("ast")) {
-        return generateAST(tokens);
-    }
     if (mode.startsWith("symbols")) {
         return generateSymbolTable(tokens);
     }
@@ -554,7 +551,10 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
-    val folded: String = ceFold(tokens, "", source);
+    val expanded: String = ceFold(tokens, "", source);
+    if (expanded.length == 0) { return ""; }
+    if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
+    val folded: String = parseFunctionMetadata(expanded, false);
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);
@@ -565,7 +565,9 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
-        val tokens: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        if (expanded.length == 0) { return 1; }
+        val tokens: String = parseFunctionMetadata(expanded, false);
         if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {

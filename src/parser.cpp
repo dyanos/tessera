@@ -56,6 +56,7 @@ std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
 			if (tokens[i].value == "{") ++braces;
 			if (tokens[i].value == "}" && braces) --braces;
 		}
+		if (checkWord("effects") && peek(1).value == "{") position += 2;
 		while (!isAtEnd()) {
 			if (!braces && position > start && (check(TokenType::KEYWORD, "def") ||
 				check(TokenType::KEYWORD, "var") || check(TokenType::KEYWORD, "val") ||
@@ -318,27 +319,7 @@ std::unique_ptr<ASTNode> Parser::parseInterfaceDeclaration() {
 		}
 		if (match(TokenType::OPERATOR, ";")) continue;
 		expect(TokenType::KEYWORD, "def");
-		auto method = parseFunctionDeclaration(true);  // the signature; the body is optional
-		if (!method) {
-			error("Expected a method signature in interface '" + node->name + "'");
-			return nullptr;
-		}
-		if (match(TokenType::OPERATOR, "{")) {
-			method->body = parseBlock();
-		}
-		else if (match(TokenType::OPERATOR, "=")) {
-			auto expr = parseExpression();
-			auto body = std::make_unique<BlockNode>();
-			if (method->returnType && !method->returnType->isVoidTy() && method->returnType->getName() != "Unit") {
-				auto ret = std::make_unique<ReturnStatementNode>();
-				ret->expression = std::move(expr);
-				body->statements.push_back(std::move(ret));
-			}
-			else {
-				body->statements.push_back(std::move(expr));
-			}
-			method->body = std::move(body);
-		}
+		auto method = parseFunctionDeclaration(false, true);
 		node->methods.push_back(std::move(method));
 	}
 	expect(TokenType::OPERATOR, "}");

@@ -633,8 +633,14 @@ Functions and loops may carry specifications that `tess --verify` proves with th
 and checked at run time.
 
 ```
-function   = ... 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body ;
+function   = ... 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec | extra } fn-body ;
 contract   = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] expr ;
+extra        = 'effects' '{' [ identifier { ',' identifier } ] '}'
+             | ( 'cost' | 'memory' ) 'O' '(' cost-sum ')'
+             | 'parallelizable' ;
+cost-sum     = cost-product { '+' cost-product } ;
+cost-product = cost-atom { '*' cost-atom } ;
+cost-atom    = identifier | unsigned-integer | '(' cost-sum ')' ;
 fn-spec    = '[%' { contract [ ';' ] } '%]' ;
 while-stmt = 'while' '(' expr ')' { loop-spec | loop-block } block ;
 for-stmt   = 'for' '(' identifier '<-' iterable ')' { loop-spec | loop-block } block ;
@@ -646,6 +652,22 @@ assert     = 'assert' '(' expr [ ',' expr ] ')' ;
 `requires`, `ensures`, `invariant`, `decreases`, and `result` are contextual words: they keep
 working as ordinary identifiers elsewhere. A clause expression ends where the body starts (`{`, or
 `=` for an expression body), so `def twice(x: Int): Int requires x < 1000 = x * 2` is valid.
+
+A function or method with a body may include any subset of the four metadata clauses,
+each at most once, in any order among inline contracts and specification blocks.
+They are contextual only after the complete signature, outside `[% ... %]`.
+External declarations and lambdas retain their existing syntax.
+
+`effects { IO, Allocate }` lists distinct, case-sensitive names with no trailing comma.
+`effects {}` explicitly claims no effects. An omitted clause makes no claim.
+`cost O(n * m)` and `memory O((n + m) * 2)` use symbolic identifiers and unsigned
+decimal integers. Names need no declaration or registry. Calls and assignments are invalid.
+`parallelizable` marks a candidate. These four annotations are unverified documentation.
+They do not change overload resolution, Z3 assumptions, generated code, ABI or scheduling.
+
+```ts
+def keep(cost: Int): Int requires cost > 0 cost O(cost) effects {} = cost;
+```
 
 Long specifications can be grouped in a `[% ... %]` block between the signature (or loop header)
 and the body. Everything inside `[% ... %]` is specification only and is never compiled. Inline
