@@ -3,6 +3,22 @@
 
 #include "ParameterNode.h"
 #include "BlockNode.h"
+#include <optional>
+
+struct FunctionMetadata {
+    struct Location { int line, column; };
+    struct Effects {
+        Location start;
+        std::vector<std::string> names;
+    };
+    struct Complexity {
+        Location start, first, end;
+        std::string text;
+    };
+    std::optional<Effects> effects;
+    std::optional<Complexity> cost, memory;
+    std::optional<Location> parallelizable;
+};
 
 class CodeGenerator;
 void markOwnership(CodeGenerator& cg, const std::string& functionName, const Type* returnType,
@@ -31,6 +47,8 @@ public:
         }
     }
     FunctionDeclarationNode(const FunctionDeclarationNode& other) {
+        contracts = other.contracts;
+        metadata = other.metadata;
         mandatory = other.mandatory;
         line = other.line;
         column = other.column;
@@ -55,6 +73,8 @@ public:
     FunctionDeclarationNode& operator=(const FunctionDeclarationNode& other) {
         if (this != &other) {
             nodeType = ASTNodeType::FUNCTION_DECLARATION;
+            contracts = other.contracts;
+            metadata = other.metadata;
             name = other.name;
             parameters.clear();
             parameters.reserve(other.parameters.size());
@@ -75,6 +95,7 @@ public:
         return *this;
     }
 
+    std::optional<FunctionMetadata> metadata;
     bool isExternal = false;
     bool isSpecification = false;
     bool isLemma = false;

@@ -108,6 +108,11 @@ echo "debug info: $debug_bad failure(s)"
 if "$compiler" --verify tests/verify/04_wrap_mode.csec 2>&1 | grep -q "built without Z3"; then
   echo "verify: skipped (tess was built without Z3)"
 else
+  python_cmd=python3
+  if ! python3 --version >/dev/null 2>&1; then python_cmd=python; fi
+  for test in tests/test_function_metadata.py tests/metadata_behavior.py; do
+    TESS="$compiler" "$python_cmd" "$test" || failures=$((failures + 1))
+  done
   passed=0; failed=0
   for f in tests/verify/*.csec; do
     flags="$(tr -d '\r' < "$f" | sed -n 's#^// verify-flags:[[:space:]]*##p' | head -n 1)"

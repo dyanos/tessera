@@ -879,13 +879,25 @@ static char* csec_strip_contract_clauses(char* tokens) {
         const std::string& t = items[i].second;
         return function ? (t == "requires" || t == "ensures" || t == "decreases") : (t == "invariant" || t == "decreases");
     };
-    // Drops the clauses starting at `i`; returns the index of the body ('{' or, for functions, '=').
+    auto metadata = [&](size_t i) {
+        return is(i, 'I', "effects") || is(i, 'I', "cost") || is(i, 'I', "memory") || is(i, 'I', "parallelizable");
+    };
     std::vector<bool> keep(items.size(), true);
     bool stripped = false;
     for (size_t i = 0; i < items.size(); ++i) {
         if (!is(i, 'O', "[%")) continue;
         stripped = true;
-        for (; i < items.size() && !is(i, 'O', "%]"); ++i) keep[i] = false;
+        int depth = 0;
+        for (; i < items.size() && !is(i, 'O', "%]"); ++i) {
+            if (depth == 0 && metadata(i) && (is(i - 1, 'O', "[%") || is(i - 1, 'O', ";"))) {
+                std::fprintf(stderr, "invalid %s in contract block at token %zu\n", items[i].second.c_str(), i);
+                tokens[0] = '\0';
+                return tokens;
+            }
+            if (is(i, 'O', "{") || is(i, 'O', "(") || is(i, 'O', "[")) ++depth;
+            else if (depth > 0 && (is(i, 'O', "}") || is(i, 'O', ")") || is(i, 'O', "]"))) --depth;
+            keep[i] = false;
+        }
         if (i < items.size()) keep[i] = false;
     }
     auto skipDropped = [&](size_t i) {
@@ -894,11 +906,27 @@ static char* csec_strip_contract_clauses(char* tokens) {
     };
     auto dropClauses = [&](size_t i, bool function) {
         i = skipDropped(i);
-        while (clauseWord(i, function)) {
+        while (clauseWord(i, function) || (function && metadata(i))) {
+            if (metadata(i)) {
+                if (is(i, 'I', "effects") && is(i + 1, 'O', "{")) {
+                    i += 2;
+                    while (i < items.size() && !is(i, 'O', "}") && !is(i, 'K', "def")) ++i;
+                    if (is(i, 'O', "}")) ++i;
+                } else if (is(i + 1, 'I', "O") && is(i + 2, 'O', "(")) {
+                    i = closing(i + 2) + 1;
+                } else ++i;
+                i = skipDropped(i);
+                continue;
+            }
             int depth = 0;
             keep[i++] = false;
+            const size_t start = i;
             stripped = true;
             for (; i < items.size(); ++i) {
+                if (function && depth == 0 && i > start && metadata(i) &&
+                    ((items[i - 1].first != 'O' && items[i - 1].first != 'K' && !is(i - 1, 'I', "implies")) ||
+                     is(i - 1, 'K', "null") || is(i - 1, 'K', "this") ||
+                     is(i - 1, 'O', ")") || is(i - 1, 'O', "]"))) break;
                 if (depth == 0 && (clauseWord(i, function) || is(i, 'O', "{") || is(i, 'O', "[%") || (function && is(i, 'O', "=")))) break;
                 if (is(i, 'O', "(") || is(i, 'O', "[")) ++depth;
                 else if ((is(i, 'O', ")") || is(i, 'O', "]")) && depth > 0) --depth;
@@ -916,8 +944,10 @@ static char* csec_strip_contract_clauses(char* tokens) {
             if (is(j, 'O', ":")) {
                 // Skip the return type: up to the body or a clause word, outside brackets.
                 int depth = 0;
-                for (++j; j < items.size(); ++j) {
-                    if (depth == 0 && (is(j, 'O', "{") || is(j, 'O', "=") || is(j, 'O', ";") || is(j, 'O', "[%") || clauseWord(j, true))) break;
+                const size_t typeStart = ++j;
+                for (; j < items.size(); ++j) {
+                    if (depth == 0 && (is(j, 'O', "{") || is(j, 'O', "=") || is(j, 'O', ";") || is(j, 'O', "[%") ||
+                        (j > typeStart && !is(j - 1, 'O', ".") && (clauseWord(j, true) || metadata(j))))) break;
                     if (is(j, 'O', "(") || is(j, 'O', "[") || is(j, 'O', "<")) ++depth;
                     else if ((is(j, 'O', ")") || is(j, 'O', "]") || is(j, 'O', ">")) && depth > 0) --depth;
                     else if (is(j, 'O', ">>")) depth = depth > 1 ? depth - 2 : 0;

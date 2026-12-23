@@ -157,6 +157,40 @@ tess --mangle msvc "int add(int, int)"
 tess --mangle itanium "double Math::cos(double) const"
 ```
 
+## Optional function metadata
+
+Place any of these four clauses after the parameters and optional return type, before
+`{` or `=`. Each can appear once, in any order, alongside contracts or between
+`[% ... %]` blocks. They also work on methods with bodies.
+
+```ts
+def keep(n: Int): Int
+    requires n >= 0
+    ensures result == n
+    effects {}
+    cost O(1)
+    memory O(1)
+    parallelizable
+{
+    return n;
+}
+
+def plain(n: Int): Int { return n; }
+def fast(n: Int): Int cost O(1) = n;
+def main(): Int { return keep(7); }
+```
+
+`plain` leaves effects unspecified. `keep` explicitly lists none. A nonempty list
+such as `effects { IO, Random }` uses distinct, case-sensitive names.
+Time and memory bounds can use names, unsigned integers, `+`, `*` and parentheses,
+as in `cost O((n + 1) * m)`. The names are documentation symbols.
+`parallelizable` marks a candidate for parallel execution.
+
+The compiler checks the syntax only. These claims are unverified and have no effect
+on execution, optimization or contract proofs. Omitting any clause leaves that
+property unknown. The words remain identifiers elsewhere, including the parameter
+and both uses of its value in `def f(cost: Int): Int requires cost > 0 cost O(cost) = cost;`.
+
 ## Contracts And Verification
 
 Functions can state what they need (`requires`) and promise (`ensures`, where `result` is the

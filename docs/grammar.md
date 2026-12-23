@@ -58,7 +58,8 @@ molecule cfd ode protein
 
 Everything else is a free identifier. Some identifiers act as words only in
 one position and stay usable as names elsewhere: `interface` and `implements`
-(§2), `requires ensures decreases invariant` (contracts), `cpu simd openmp gpu`
+(§2), `requires ensures decreases invariant` (contracts),
+`effects cost memory parallelizable` (function metadata), `cpu simd openmp gpu`
 (policies), and the operator words of §5 (`is in notin subset superset
 properSubset properSuperset union diff without symdiff intersect inner outer
 tensor div mod implies iff`). The physics-DSL *body* words
@@ -144,10 +145,16 @@ attr-expr    = member-name [ '(' [ call-arg { ',' call-arg } ] ')' ] | string-li
 
 function     = 'def' function-rest ;
 function-rest= fn-name '(' [ params ] ')' [ ':' type ]
-               { contract | '[%' { contract [ ';' ] } '%]' } fn-body ;
+               { contract | extra | '[%' { contract [ ';' ] } '%]' } fn-body ;
                                                             (* no ': type' -> Unit *)
 contract     = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] pipeline-expr ;
                                                             (* contextual words; see LANGUAGE_SPEC.md 12 *)
+extra        = 'effects' '{' [ identifier { ',' identifier } ] '}'
+             | ( 'cost' | 'memory' ) 'O' '(' cost-sum ')'
+             | 'parallelizable' ;
+cost-sum     = cost-product { '+' cost-product } ;
+cost-product = cost-atom { '*' cost-atom } ;
+cost-atom    = identifier | unsigned-integer | '(' cost-sum ')' ;
 fn-name      = member-name | 'operator' operator ;        (* a keyword may name a method: def filter(...) *)
                                                             (* operator - / + / ! / ~ with no parameters overloads the unary form *)
 member-name  = identifier | keyword ;                      (* after '.' or 'def' only *)
