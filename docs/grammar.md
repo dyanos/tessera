@@ -124,7 +124,7 @@ is evaluated as a `Float`; `1.5f` is a `Float` anywhere.
 ```
 program      = { top-item } ;
 top-item     = ';'
-             | macro-def | macro-call | macro-attribute top-item | macro-import
+             | macro-def | typed-def | macro-call | macro-attribute top-item | macro-import
              | template-decl | enum-decl | interface-decl | spec-decls
              | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
              | [ attribute ] modifiers ( import | class | struct | object | function )
@@ -206,6 +206,12 @@ macro-def    = 'macro' identifier '{' { macro-rule [ ';' ] } '}' ;
                                                             (* top level only; `macro` is a word only before a
                                                                name and '{'; collected before parsing, so a macro
                                                                may be used before its definition *)
+typed-def    = 'typed' 'macro' identifier '(' [ identifier { ',' identifier } ] ')'
+               [ ':' identifier ] '{' { typed-check } { typed-yield } '}' ;
+typed-check  = 'require' ( type-test | dimension '==' dimension ) ';' ;
+type-test    = 'type' '(' identifier ')' '==' identifier ;
+dimension    = 'dim' '(' identifier ',' dec-int ')' ;
+typed-yield  = [ 'when' ( type-test | 'known' '(' identifier ')' ) ] 'yield' expr ';' ;
 macro-rule   = delimited '=>' delimited ;                   (* pattern => body; first matching rule wins *)
 delimited    = '(' { tt } ')' | '[' { tt } ']' | '{' { tt } '}' ;
 tt           = delimited | token ;                          (* any token except unbalanced delimiters *)
@@ -224,8 +230,9 @@ macro-attribute = '[@' identifier [ '(' { tt } ')' ] ']'    (* an attribute macr
 macro-import = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ] ;
 ```
 
-Macro calls are expanded while parsing: the call's tokens are replaced by the expansion and parsing
-continues there. Identifiers written in a macro body are hygienic (see LANGUAGE_SPEC.md §20).
+Typed calls use parentheses. Their arguments are checked before expansion.
+A typed definition needs at least one check or yield. A declared result needs
+a yield. Other macro calls expand into tokens during parsing. Identifiers written in a macro body are hygienic (see LANGUAGE_SPEC.md §20).
 
 ---
 
@@ -368,7 +375,7 @@ call-arg     = [ identifier '=' ] expr ;                     (* `name = value`: 
 index-list   = index { ',' index } ;
 index        = expr | [ expr ] ':' [ expr ] [ ':' [ expr ] ] ;  (* Fortran section t[i:j:k], t[:] *)
 
-primary      = literal | '_'
+primary      = literal | '_' | 'constexpr' '(' expr ')'
              | macro-call                                   (* the expansion, parenthesized *)
              | path [ call-args | derivative ]
              | identifier '<' type-arg { ',' type-arg } '>' call-args       (* explicit template call: f<Int>(x) *)

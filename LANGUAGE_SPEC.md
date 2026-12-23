@@ -1301,11 +1301,26 @@ another typed macro. The native compiler limits a generated expansion chain
 to 16 levels and 128 generated AST nodes, including temporary declarations
 and their enclosing block. Cycles and unresolved circular inference are errors.
 
+If every yield returns the same parameter directly, its expected result type
+also constrains that input. For example, given `typed macro pass(x) { yield x; }`,
+`val a: Array[Int] = pass!(pass!([]));` infers the empty array's element type
+from the annotation. Without the annotation the type checker reports
+`TM_INFERENCE_CYCLE` at the call that depends on the unresolved argument.
+The same rule applies to empty dictionaries and generic enum variants whose
+payload does not determine all type arguments.
+
 ## 5. Self-hosted compiler support
 
 The source compiler supports integer and Boolean constant evaluation and a
 subset of typed expression macros. The prebuilt bootstrap IR is separate.
-Procedural derive macros require the direct compiler.
+For the source compiler, put typed definitions first or start the file with
+one relative `import macro "file.t";`. A procedural module can define
+`[@Macro]` and `[@DeriveMacro("Name")]` functions that return a chain built
+with `tokens()`. Supported operations include `code`, `append`, `ident`,
+`keyword`, `op`, `str`, `int`, input slices and token queries such as `text`,
+`len` and `parts`. See `tests/metaprogramming/T16b.t` and its module.
+Use the direct compiler for general procedural control flow, mixed modules
+and the full macro hygiene rules.
 
 The self-hosted compiler (`selfhost/`, whose emitter lives in `src/native_runtime/*.inc`) implements:
 

@@ -1773,6 +1773,22 @@ void TypeChecker::visit(ProgramNode& node) {
             stmt->accept(*this);
         }
     }
+    if (nextMacroBinding && !hasErrors()) {
+        ast_walk::walk(&node, nullptr, [](ASTNode*, std::unique_ptr<ASTNode>* slot) {
+            while (slot && *slot) {
+                auto* call = dynamic_cast<FunctionCallNode*>(slot->get());
+                if (!call || call->functionName != "$expanded") break;
+                auto* block = dynamic_cast<BlockNode*>(call->arguments.front().get());
+                if (!block || block->statements.size() != 2) break;
+                auto* binding = dynamic_cast<VariableDeclarationNode*>(block->statements.front().get());
+                auto* result = dynamic_cast<IdentifierNode*>(block->statements.back().get());
+                if (!binding || !result || binding->name != result->value) break;
+                auto input = std::move(binding->initializer);
+                *slot = std::move(input);
+            }
+            return true;
+        });
+    }
     checkTensorLifetimes(node);
     checkingProgram = false;
     exitOwnershipScope();
@@ -2380,6 +2396,7 @@ void TypeChecker::visit(EnumConstructNode& node) {
         if (!allBound) {
             for (size_t i = 0; i < bound.size(); ++i) {
                 if (!bound[i] || !isResolvedType(bound[i])) {
+                    if (missingInputContext()) return;
                     reportError("Type error: cannot infer type argument '" + info->typeParameters[i] + "' of " +
                                 display + " here; declare the type (val x: " + info->name + "<...> = ...) or write " +
                                 info->name + "<...>." + variant->name);
@@ -3028,6 +3045,13 @@ void TypeChecker::visit(ValueNode& node) {
     checkTypeResolved(node.getType(), "value literal");
 }
 
+bool TypeChecker::missingInputContext() {
+    if (!pendingMacroResult) return false;
+    DiagnosticScope site(currentLine, currentColumn, *pendingMacroResult);
+    if (!hasErrors()) reportError("TM_INFERENCE_CYCLE: argument needs the unresolved result type");
+    return true;
+}
+
 void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
     const auto name = node.functionName.substr(7);
     const auto* definition = macros::findTyped(name);
@@ -3039,13 +3063,15 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
     auto& symbols = CodeGenerator::getInstance().symbolTable;
     std::string signature;
     std::vector<typed::Argument> inputs;
-    for (auto& argument : node.arguments) {
-        auto* array = dynamic_cast<ArrayLiteralNode*>(argument.get());
-        if (array && array->elements.empty() && definition->result.empty() && !expectedType) {
-            reportError("TM_INFERENCE_CYCLE: input requires an expected element type");
-            return;
-        }
-        visitExpecting(argument.get(), nullptr);
+    const Type* resultContext = expectedType;
+    for (size_t i = 0; i < node.arguments.size(); ++i) {
+        auto& argument = node.arguments[i];
+        const auto& parameter = definition->parameters[i];
+        const auto relation = typed::resultDependency(*definition, parameter);
+        const Type* inputContext = relation == typed::Dependency::Direct ? resultContext : nullptr;
+        const bool pending = !inputContext && relation != typed::Dependency::None;
+        llvm::SaveAndRestore<const FunctionCallNode*> constraint(pendingMacroResult, pending ? &node : nullptr);
+        visitExpecting(argument.get(), inputContext);
         if (hasErrors()) return;
         auto type = argument->getType();
         if (!isResolvedType(type)) {
@@ -3156,7 +3182,7 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
             }
             return true;
         });
-        visitExpecting(expression.get(), nullptr);
+        visitExpecting(expression.get(), definition->result.empty() ? resultContext : nullptr);
         if (hasErrors()) return;
         auto result = expression->getType();
         if (!isResolvedType(result) || (!definition->result.empty() && definition->result != result->getName())) {
@@ -3479,6 +3505,9 @@ std::string TypeChecker::typeDisplayName(const Type* type) {
 
 void TypeChecker::visit(DictLiteralNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    if (!node.type && (isDictType(expectedType) || isSetType(expectedType))) node.type = cloneType(expectedType);
+    llvm::SaveAndRestore<const Type*> clearExpected(expectedType, nullptr);
+    if (node.keys.empty() && !isDictType(node.type.get()) && !isSetType(node.type.get()) && missingInputContext()) return;
     if (isSetType(node.type.get()) || node.isSet) {
         for (auto& element : node.keys) {
             if (element) element->accept(*this);
@@ -4176,6 +4205,7 @@ void TypeChecker::visit(ArrayLiteralNode& node) {
             checkOwnedValueUse(element.get(), "array literal");
         }
     }
+    if (node.elements.empty() && !expectedElement && !node.type && missingInputContext()) return;
     if (expectedElement && (node.elements.empty() || isInterfaceType(expectedElement))) {
         std::unique_ptr<Type> elementType = const_cast<Type*>(expectedElement)->clone();
         node.type = std::make_unique<ArrayType>(elementType, static_cast<int>(node.elements.size()));

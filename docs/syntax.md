@@ -28,6 +28,20 @@ Windows, DWARF elsewhere), so debuggers can set breakpoints and step by line.
 
 ## Declarations
 
+`constexpr def` makes a function eligible for compile-time evaluation.
+An ordinary call can still use runtime arguments. Both `constexpr val` and
+`constexpr(expr)` require a compile-time result.
+
+```ts
+constexpr def square(x: Int): Int = x * x
+
+def main(): Int {
+    constexpr val n = square(5);
+    println(constexpr(n + 1));
+    return 0;
+}
+```
+
 Variables are declared with `val` or `var`. Use `val` for single-assignment
 bindings and `var` for values that are reassigned:
 
@@ -1483,6 +1497,27 @@ struct Point(x: Int, y: Int) {}
 
 def main(): Int = count!(a, b, c)     // 3; PointName() == "Point"
 ```
+
+### Typed expression macros
+
+A typed macro sees the types of its arguments before it selects a result.
+For example, this macro forwards its input and lets the surrounding declaration
+supply the missing element type.
+
+```ts
+typed macro pass(x) { yield x; }
+
+def main(): Int {
+    val values: Array[Int] = pass!(pass!([]));
+    return 0;
+}
+```
+
+Removing the annotation leaves both the input and the result unresolved.
+The compiler reports `TM_INFERENCE_CYCLE`. A validator can use
+`require type(x) == Int;` or compare static axes with `dim(x, 1)`.
+A result-producing macro can use `when known(x) yield value(x);` followed
+by a fallback `yield`. A runtime function call is unknown at compile time.
 
 See LANGUAGE_SPEC.md §20 for the full rules.
 

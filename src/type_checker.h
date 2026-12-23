@@ -199,6 +199,8 @@ private:
     std::unordered_map<std::string, FunctionDeclarationNode*> constantFunctions;
     std::unordered_map<std::string, std::variant<int32_t, bool>> constants, globalConstants;
     void checkTypedMacro(FunctionCallNode& node);
+    const FunctionCallNode* pendingMacroResult = nullptr;
+    bool missingInputContext();
     size_t nextMacroBinding = 0;
     std::vector<std::pair<std::string, std::string>> macroStack;
     size_t generatedNodes = 0;

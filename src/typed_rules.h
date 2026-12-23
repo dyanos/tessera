@@ -7,6 +7,32 @@
 #include <algorithm>
 
 namespace typed {
+enum class Dependency { None, Direct, Computed };
+
+inline Dependency resultDependency(const macros::TypedDefinition& definition, const std::string& parameter) {
+    if (!definition.result.empty()) return Dependency::None;
+    const auto& tokens = definition.body;
+    bool used = false;
+    bool direct = true;
+    bool emitted = false;
+    bool inRequirement = false;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        if (token.type == TokenType::STRING_LITERAL) continue;
+        if (token.value == "require") inRequirement = true;
+        if (token.value == ";") inRequirement = false;
+        if (inRequirement) continue;
+        if (token.value == "yield") {
+            emitted = true;
+            if (i + 2 >= tokens.size() || tokens[i + 1].type != TokenType::IDENTIFIER ||
+                tokens[i + 1].value != parameter || tokens[i + 2].value != ";") direct = false;
+        }
+        if (token.type == TokenType::IDENTIFIER && token.value == parameter) used = true;
+    }
+    if (!used || !emitted) return Dependency::None;
+    return direct ? Dependency::Direct : Dependency::Computed;
+}
+
 struct Argument {
     std::unique_ptr<const Type> type;
     const Symbol* declaration;
