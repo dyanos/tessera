@@ -38,7 +38,7 @@ std::unique_ptr<Type> flattened(const Type* type) {
     return item ? arrayOf(item) : nullptr;
 }
 
-static llvm::Value* sourceBuffer(ASTNode& source, const Type* type) {
+llvm::Value* sourceBuffer(ASTNode& source, const Type* type) {
     auto& cg = CodeGenerator::getInstance();
     auto* data = source.codegen();
     if (data && dynamic_cast<ArrayLiteralNode*>(&source) && cg.stackArrayBase(data)) {

@@ -1549,7 +1549,7 @@ def inferExpressionType(tokens: String, rawStart: Int, rawEnd: Int): String {
     if (dot > start) {
         val method = tokenTextAt(tokens, dot + 1);
         if (strEq(method, "toInt")) { return "Int"; }
-        if (strEq(method, "flatten")) { return "Array[Int]"; }
+        if (strEq(method, "flatten") or strEq(method, "filter")) { return "Array[Int]"; }
         if (strEq(method, "map")) {
             if (inferExpressionType(tokens, dot + 3, end - 1).startsWith("Array")) { return "Array[Array[Int]]"; }
             return "Array[Int]";

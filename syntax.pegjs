@@ -244,7 +244,11 @@ CoalesceExpression
   = PipelineExpression (_ "??" _ CoalesceExpression)?   // Some/Ok payload, else the right side
 
 PipelineExpression
-  = OrExpression (_ (">>|" / "<<|") _ OrExpression)*
+  = (CollectionStage _ "<<|" _ OrExpression / OrExpression)
+    (_ (">>|" _ (CollectionStage / OrExpression) / "<<|" _ OrExpression))*
+
+CollectionStage
+  = ("map" / "filter") _ "(" _ Expression _ ")"
 
 OrExpression
   = AndExpression (_ "or" __ AndExpression)*

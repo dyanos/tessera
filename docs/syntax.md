@@ -1115,6 +1115,15 @@ def sum(values: &Array<Int>): Int {
 }
 ```
 
+Use `>>|` to chain collection methods. The current element in `map` and `filter` is `_`.
+The filter keeps elements whose predicate is true, in their original order.
+
+```ts
+val positive = "1,-2,3" >>| split(",") >>| map(_.toInt) >>| filter(_ > 0);
+val even = [1..6].filter(_ % 2 == 0);
+val doubled = map(_ * 2) <<| even;
+```
+
 Mapping, filtering, and reduction syntax:
 
 ```ts

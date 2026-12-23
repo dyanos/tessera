@@ -815,6 +815,7 @@ static size_t csec_lex_number_end(const std::string& source, size_t index) {
 }
 
 static size_t csec_lex_operator_width(const std::string& source, size_t index) {
+    if (csec_lex_starts_with(source, index, ">>|") || csec_lex_starts_with(source, index, "<<|")) return 3;
     // Multi-character operators for the self-host lexer. The canonical set lives in docs/grammar.md and
     // the tess lexer's initializeOperators() (src/lexer.cpp); keep the three in sync. Single-character
     // operators are handled separately by the caller.

@@ -1212,7 +1212,7 @@ def mapInput(tokens: String, start: Int): String {
         if (tokenIs(tokens, cursor, kindOperator(), ")")) { depth = depth + 1; }
         if (tokenIs(tokens, cursor, kindOperator(), "(")) {
             if (depth > 0) { depth = depth - 1; }
-            else if (strEq(tokenTextAt(tokens, cursor - 1), "map") and
+            else if ((strEq(tokenTextAt(tokens, cursor - 1), "map") or strEq(tokenTextAt(tokens, cursor - 1), "filter")) and
                 tokenIs(tokens, cursor - 2, kindOperator(), ".")) { return "%map.item." + (cursor - 2); }
         }
         cursor = cursor - 1;
@@ -2376,7 +2376,18 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
         code = generateLLVMExpressionPtr(tokens, start, dot, source);
     }
     var bodyCode = "";
-    if (inferExpressionType(tokens, body, end - 1).startsWith("Array")) {
+    var length = r + ".n";
+    var index = r + ".i";
+    if (strEq(tokenTextAt(tokens, dot + 1), "filter")) {
+        length = "0";
+        index = r + ".kept";
+        bodyCode = generateLLVMConditionI1(tokens, body, end - 1, r + ".keep") +
+            "  " + index + " = load i64, ptr " + r + ".header\n" +
+            "  " + r + ".inc = zext i1 " + r + ".keep to i64\n" +
+            "  " + r + ".count = add i64 " + index + ", " + r + ".inc\n" +
+            "  store i64 " + r + ".count, ptr " + r + ".header\n" +
+            "  " + r + ".value = add i32 0, " + item + "\n";
+    } else if (inferExpressionType(tokens, body, end - 1).startsWith("Array")) {
         output = "ptr";
         width = 8;
         bodyCode = generateLLVMExpressionPtr(tokens, body, end - 1, r + ".value");
@@ -2390,7 +2401,7 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
         "  " + r + ".total = add i64 " + r + ".bytes, 16\n" +
         "  " + r + ".buffer = call ptr @csec_alloc(i64 " + r + ".total)\n" +
         "  " + r + ".header = getelementptr i64, ptr " + r + ".buffer, i64 1\n" +
-        "  store i64 " + r + ".n, ptr " + r + ".header\n" +
+        "  store i64 " + length + ", ptr " + r + ".header\n" +
         "  " + r + " = getelementptr i64, ptr " + r + ".buffer, i64 2\n" +
         "  call void @csec_selfhost_range_track(ptr %tess.managed.scope, ptr " + r + ")\n" +
         "  br label %" + label + ".start\n" + label + ".start:\n  br label %" + label + ".test\n" + label + ".test:\n" +
@@ -2400,7 +2411,7 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
         "  " + r + ".ip = getelementptr " + input + ", ptr " + source + ", i64 " + r + ".i\n" +
         "  " + item + " = load " + input + ", ptr " + r + ".ip\n" +
         bodyCode +
-        "  " + r + ".op = getelementptr " + output + ", ptr " + r + ", i64 " + r + ".i\n" +
+        "  " + r + ".op = getelementptr " + output + ", ptr " + r + ", i64 " + index + "\n" +
         "  store " + output + " " + r + ".value, ptr " + r + ".op\n" + release +
         "  br label %" + label + ".step\n" + label + ".step:\n" +
         "  " + r + ".next = add i64 " + r + ".i, 1\n  br label %" + label + ".test\n" + label + ".done:\n" + cleanup;
@@ -2409,7 +2420,7 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
 def generateLLVMExpressionPtr(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
     val dot = chainDot(tokens, start, end);
-    if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "map")) {
+    if (dot > start and (strEq(tokenTextAt(tokens, dot + 1), "map") or strEq(tokenTextAt(tokens, dot + 1), "filter"))) {
         return generateArrayMap(tokens, start, dot, end, resultName);
     }
     if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "flatten")) {

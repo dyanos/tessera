@@ -6,6 +6,7 @@
 #include "sugar.h"
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 
 namespace {
@@ -929,6 +930,7 @@ namespace {
 // Desugaring here preserves the usual call type checking and overload lookup.
 std::unique_ptr<ASTNode> applyPipeline(std::unique_ptr<ASTNode> callable,
                                        std::unique_ptr<ASTNode> value) {
+    const bool tupleInput = dynamic_cast<TupleExpressionNode*>(value.get()) != nullptr;
     std::vector<std::unique_ptr<ASTNode>> values;
     if (auto* tuple = dynamic_cast<TupleExpressionNode*>(value.get())) {
         values = std::move(tuple->elements);
@@ -941,29 +943,56 @@ std::unique_ptr<ASTNode> applyPipeline(std::unique_ptr<ASTNode> callable,
             arguments.insert(arguments.begin(), std::move(*it));
         }
     };
+    if (auto* identifier = dynamic_cast<IdentifierNode*>(callable.get())) {
+        auto call = std::make_unique<FunctionCallNode>();
+        call->functionName = identifier->value;
+        call->line = identifier->line;
+        call->column = identifier->column;
+        callable = std::move(call);
+    }
     if (auto* call = dynamic_cast<FunctionCallNode*>(callable.get())) {
         prependValues(call->arguments);
+        static const std::set<std::string> methods = {
+            "split", "replace", "trim", "toUpper", "toLower", "toInt", "isBlank",
+            "map", "filter", "flatten", "readLine", "readline", "readLines", "readText", "readBytes"
+        };
+        if (!tupleInput && call->explicitTypeArgs.empty() && methods.count(call->functionName)) {
+            auto stage = std::make_unique<PipelineCallNode>();
+            stage->line = call->line;
+            stage->column = call->column;
+            stage->functionName = std::move(call->functionName);
+            stage->arguments = std::move(call->arguments);
+            return stage;
+        }
         return callable;
     }
     if (auto* method = dynamic_cast<MethodCallNode*>(callable.get())) {
         prependValues(method->arguments);
         return callable;
     }
-    if (auto* identifier = dynamic_cast<IdentifierNode*>(callable.get())) {
-        auto call = std::make_unique<FunctionCallNode>();
-        call->functionName = identifier->value;
-        call->arguments = std::move(values);
-        return call;
-    }
     return nullptr;
 }
 }
 
 std::unique_ptr<ASTNode> Parser::parsePipelineExpression() {
-    auto expr = parseOrExpression();
+    auto operand = [&](bool forward) -> std::unique_ptr<ASTNode> {
+        if ((check(TokenType::KEYWORD, "map") || check(TokenType::KEYWORD, "filter")) &&
+            peek(1).value == "(" && peek(3).value != "<-") {
+            auto call = std::make_unique<FunctionCallNode>();
+            call->functionName = advance().value;
+            call->line = previous().line;
+            call->column = previous().column;
+            advance();
+            call->arguments = parseCallParameterList();
+            if (!forward && !check(TokenType::OPERATOR, "<<|")) error("Expected '<-' in collection expression");
+            return call;
+        }
+        return parseOrExpression();
+    };
+    auto expr = operand(false);
     while (match(TokenType::OPERATOR, ">>|") || match(TokenType::OPERATOR, "<<|")) {
         const std::string op = previous().value;
-        auto other = requireOperand(parseOrExpression(), op);
+        auto other = requireOperand(operand(op == ">>|"), op);
         auto piped = op == ">>|"
             ? applyPipeline(std::move(other), std::move(expr))
             : applyPipeline(std::move(expr), std::move(other));

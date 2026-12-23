@@ -1739,6 +1739,19 @@ void TypeChecker::visit(ProgramNode& node) {
         auto type = method->getType();
         if (containsNamedAxes(type.get())) reportError("Type error: interface methods cannot bind named tensor dimensions");
     });
+    ast_walk::walk(&node, nullptr, [&](ASTNode* part, std::unique_ptr<ASTNode>* slot) {
+        auto* stage = dynamic_cast<PipelineCallNode*>(part);
+        if (!stage || !slot || functionCounts.count(stage->functionName)) return true;
+        auto method = std::make_unique<MethodCallNode>();
+        method->line = stage->line;
+        method->column = stage->column;
+        method->methodName = std::move(stage->functionName);
+        method->object = std::move(stage->arguments.front());
+        stage->arguments.erase(stage->arguments.begin());
+        method->arguments = std::move(stage->arguments);
+        *slot = std::move(method);
+        return true;
+    });
     indexCallSignatures(&node);
     expandTemplateBodies(&node, callReport());
     for (auto& statement : node.statements) {
@@ -2950,7 +2963,7 @@ void TypeChecker::visit(MethodCallNode& node) {
     if (node.object) {
         node.object->accept(*this);
     }
-    if (node.object && (node.methodName == "map" || node.methodName == "flatten")) {
+    if (node.object && (node.methodName == "map" || node.methodName == "filter" || node.methodName == "flatten")) {
         auto receiver = stripBorrow(node.object->getType());
         if (auto* item = array_methods::element(receiver.get())) {
             if (node.methodName == "flatten") {
@@ -2959,7 +2972,7 @@ void TypeChecker::visit(MethodCallNode& node) {
                 return;
             }
             if (node.arguments.size() != 1) {
-                reportError("Array.map requires one expression");
+                reportError("Array." + node.methodName + " requires one expression");
                 return;
             }
             auto& body = node.arguments.front();
@@ -2979,10 +2992,16 @@ void TypeChecker::visit(MethodCallNode& node) {
             forgetMutableShapes();
             body->accept(*this);
             auto result = body->getType();
-            checkOwnedValueUse(body.get(), "Array.map result");
-            if (!isResolvedType(result) || result->getName() == "Unit" || result->getName() == "Void") {
+            if (node.methodName == "filter") {
+                if (item->getKind() != Type::Kind::BASIC) reportError("Array.filter requires scalar or String elements");
+                if (!result || (result->getName() != "Boolean" && result->getName() != "Bool")) {
+                    reportError("Array.filter predicate must return Boolean");
+                }
+                node.type = array_methods::arrayOf(item);
+            } else if (!isResolvedType(result) || result->getName() == "Unit" || result->getName() == "Void") {
                 reportError("Array.map expression must produce a value");
             } else {
+                checkOwnedValueUse(body.get(), "Array.map result");
                 node.type = array_methods::arrayOf(result.get());
             }
             forgetMutableShapes();

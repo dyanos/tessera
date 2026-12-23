@@ -376,7 +376,9 @@ expr         = coalesce-expr [ assignment expr ]           (* right-assoc; a**=b
              | coalesce-expr 'match' '{' { match-arm } '}' ;
 coalesce-expr= pipeline-expr [ '??' coalesce-expr ] ;       (* right-assoc; the right side runs only
                                                                for None/Err *)
-pipeline-expr= or-expr { ( '>>|' | '<<|' ) or-expr } ;
+pipeline-expr= ( or-expr | collection-stage '<<|' or-expr )
+               { '>>|' ( or-expr | collection-stage ) | '<<|' or-expr } ;
+collection-stage = ( 'map' | 'filter' ) '(' expr ')' ;
 or-expr      = and-expr { ( 'or' | 'implies' ) and-expr } ;
 and-expr     = bitor-expr { 'and' bitor-expr } ;
 bitor-expr   = xor-expr { '|' xor-expr } ;

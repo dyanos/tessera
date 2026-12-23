@@ -1072,6 +1072,31 @@ val values = "1,2,3".split(",").map(_.toInt).map(_ + 1);
 val chunks = [0..chunkCount-1].map([0..height-1].map(fp.readLine().split("\t").map(_.toInt)).flatten);
 ```
 
+#### Method pipelines
+
+The forward pipe `value >>| f(args)` inserts the value as the first function argument.
+The reverse pipe `f(args) <<| value` has the same effect. A declared top-level function
+takes precedence. Tuple inputs retain their argument expansion.
+
+For a single input and no matching function name, the following stages call a method on
+the input. A stage with no arguments can omit parentheses.
+
+- Arrays accept `map(expr)`, `filter(predicate)` and `flatten`.
+- Strings accept `split`, `replace`, `trim`, `toUpper`, `toLower`, `toInt` and `isBlank`.
+- Files accept `readLine`, `readline`, `readLines`, `readText` and `readBytes`.
+
+`xs.filter(predicate)` evaluates a Boolean expression once per element. It returns a new
+array of the matching scalars or strings, in input order. Inside a map or filter, `_`
+denotes the current element of the innermost operation.
+
+```csec
+val positive = fp.readLine()
+    >>| split("\t")
+    >>| map(_.toInt)
+    >>| filter(_ > 0);
+val odds = filter(_ % 2 == 1) <<| [1..5];
+```
+
 An empty literal takes its element type from the expected array type. For example,
 `val names: Array[String] = [];` creates a string array of length zero.
 Without an expected element type, `val names = [];` is a type error.

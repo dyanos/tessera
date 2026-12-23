@@ -720,6 +720,74 @@ def tmExpand(tokens: String, path: String, source: String): String {
     return "";
 }
 
+def collectionPipeTarget(tokens: String, at: Int): Boolean {
+    if (tokenKindAt(tokens, at) != kindIdentifier() and tokenKindAt(tokens, at) != kindKeyword()) { return false; }
+    val name = tokenTextAt(tokens, at);
+    if (!strEq(name, "map") and !strEq(name, "filter") and !strEq(name, "flatten") and !strEq(name, "split")) { return false; }
+    return strEq(lookupFunctionReturnType(tokens, name), "unknown");
+}
+
+def collectionPipes(tokens: String): String {
+    if (!tokens.contains(">>|") and !tokens.contains("<<|")) { return tokens; }
+    var t = tokens;
+    var cursor = 0;
+    var begin = 0;
+    var builder: Long = 0;
+    while (tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenIs(tokens, cursor, kindOperator(), ">>|") and collectionPipeTarget(tokens, cursor + 1)) {
+            if (builder == 0) { builder = csec_token_builder_new(); }
+            tmCopy(builder, tokens, begin, cursor);
+            appendTokenTo(builder, kindOperator(), ".");
+            begin = cursor + 1;
+        }
+        cursor = cursor + 1;
+    }
+    if (builder != 0) {
+        tmCopy(builder, tokens, begin, cursor);
+        appendTokenTo(builder, kindEof(), "<eof>");
+        csec_token_buffer_release(tokens);
+        t = csec_token_builder_finish(builder);
+    }
+    if (!t.contains("<<|")) { return t; }
+    cursor = 0;
+    while (tokenKindAt(t, cursor) != kindEof()) {
+        if (tokenIs(t, cursor, kindOperator(), "<<|") and cursor > 0) {
+            var target = cursor - 1;
+            var depth = 0;
+            while (target > 0 and (depth > 0 or tokenIs(t, target, kindOperator(), ")"))) {
+                if (tokenIs(t, target, kindOperator(), ")")) { depth = depth + 1; }
+                if (tokenIs(t, target, kindOperator(), "(")) { depth = depth - 1; }
+                target = target - 1;
+            }
+            if (collectionPipeTarget(t, target)) {
+                var stop = cursor + 1;
+                while (tokenKindAt(t, stop) != kindEof()) {
+                    if (tokenKindAt(t, stop) == kindOperator()) {
+                        val op = tokenTextAt(t, stop);
+                        if (depth == 0 and (strEq(op, ";") or strEq(op, ",") or strEq(op, "}") or
+                            strEq(op, ")") or strEq(op, "]") or strEq(op, ">>|"))) { break; }
+                        if (strEq(op, "(") or strEq(op, "[")) { depth = depth + 1; }
+                        if (strEq(op, ")") or strEq(op, "]")) { depth = depth - 1; }
+                    }
+                    stop = stop + 1;
+                }
+                val out = csec_token_builder_new();
+                tmCopy(out, t, 0, target);
+                tmCopy(out, t, cursor + 1, stop);
+                appendTokenTo(out, kindOperator(), ".");
+                tmCopy(out, t, target, cursor);
+                tmCopy(out, t, stop, t.length);
+                appendTokenTo(out, kindEof(), "<eof>");
+                csec_token_buffer_release(t);
+                t = csec_token_builder_finish(out);
+                cursor = target;
+            }
+        }
+        cursor = cursor + 1;
+    }
+    return t;
+}
+
 def nativeOnlyFeature(tokens: String): String {
     var cursor: Int = skipTrivia(tokens, 0);
     while (tokenKindAt(tokens, cursor) != kindEof()) {
@@ -752,7 +820,8 @@ def nativeOnlyFeature(tokens: String): String {
             if ((strEq(text, "@") or strEq(text, "[@")) and strEq(tokenTextAt(tokens, next), "Derive")) {
                 return "derive macros";
             }
-            if (strEq(text, "flatten") and cursor > 1 and tokenIs(tokens, cursor - 1, kindOperator(), ".")) {
+            if ((strEq(text, "flatten") or strEq(text, "filter")) and cursor > 1 and
+                tokenIs(tokens, cursor - 1, kindOperator(), ".")) {
                 val dot = cursor - 1;
                 var start = dot - 1;
                 var depth = 0;
@@ -768,7 +837,9 @@ def nativeOnlyFeature(tokens: String): String {
                 }
                 var rows = inferExpressionType(tokens, start + 1, dot);
                 if (dot == start + 2) { rows = lookupVisibleValueType(tokens, dot, tokenTextAt(tokens, start + 1)); }
-                if (!strEq(rows, "Array[Array[Int]]") and !strEq(rows, "Array<Array<Int>>")) {
+                if (strEq(text, "filter")) {
+                    if (!selfhostIntArray(rows)) { return "filter without an Int array"; }
+                } else if (!strEq(rows, "Array[Array[Int]]") and !strEq(rows, "Array<Array<Int>>")) {
                     return "flatten without a nested Int array";
                 }
             }
@@ -829,7 +900,7 @@ def compileSource(source: String, mode: String): String {
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
     if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
-    val folded: String = parseFunctionMetadata(expanded, false);
+    val folded: String = parseFunctionMetadata(collectionPipes(expanded), false);
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);
@@ -842,7 +913,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     if (mode.startsWith("llvm")) {
         val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
         if (expanded.length == 0) { return 1; }
-        val tokens: String = parseFunctionMetadata(expanded, false);
+        val tokens: String = parseFunctionMetadata(collectionPipes(expanded), false);
         if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {

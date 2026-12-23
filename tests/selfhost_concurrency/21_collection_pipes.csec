@@ -1,0 +1,10 @@
+def main(): Int {
+    val mixed = "1\t-2\t3" >>| split("\t") >>| map(_.toInt) >>| filter(_ > 0);
+    if (mixed.length != 2 or mixed[1] != 3) { return 1; }
+    val direct = [1..6].filter(_ % 2 == 0).map(_ * 3);
+    if (direct.length != 3 or direct[2] != 18) { return 2; }
+    val flat = [1..2] >>| map([3..4] >>| map(_ * 2)) >>| flatten;
+    if (flat.length != 4 or flat[2] != 6) { return 3; }
+    val reverse = map(_ * 7) <<| [5..6];
+    return reverse[1];
+}

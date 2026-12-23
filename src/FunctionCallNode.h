@@ -58,3 +58,10 @@ public:
 		return std::make_unique<FunctionCallNode>(*this);
     }
 };
+
+class PipelineCallNode final : public FunctionCallNode {
+public:
+    std::unique_ptr<ASTNode> clone() override {
+        return std::make_unique<PipelineCallNode>(*this);
+    }
+};

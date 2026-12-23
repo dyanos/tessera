@@ -1,0 +1,20 @@
+import std.io
+
+def main(): Int {
+    val fp = openFile("tests/stdlib/fixtures/chunks.tsv");
+    if (!fp.isOpen()) { return 1; }
+    val first = fp.readLine()
+        >>| split("\t")
+        >>| map(_.toInt)
+        >>| filter(_ > 0);
+    val second = fp >>| readLine >>| split("\t") >>| map(_.toInt) >>| filter(_ % 2 == 0);
+    if (!fp.seek(0)) { return 5; }
+    val chunks = [0..1] >>| map([0..1] >>| map(fp.readLine() >>| split("\t") >>| map(_.toInt)) >>| flatten);
+    if (chunks.length != 2 or chunks[0][3] != 4 or chunks[1][0] != 5 or !fp.atEnd()) { return 6; }
+    fp.close();
+    if (first.length != 2 or first[0] != 1 or first[1] != 2) { return 2; }
+    if (second.length != 1 or second[0] != 4) { return 3; }
+    val xs = " 2 ,-1,,3,0" >>| split(",") >>| filter(!_.isBlank()) >>| map(_.toInt) >>| filter(_ > 0);
+    if (xs.length != 2 or xs[0] != 2 or xs[1] != 3) { return 4; }
+    return 0;
+}

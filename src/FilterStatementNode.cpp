@@ -2,6 +2,8 @@
 #include "FilterStatementNode.h"
 #include "ASTVisitor.h"
 #include "ArrayLiteralNode.h"
+#include "array_methods.h"
+#include "type_utils.h"
 
 #include <iostream>
 #include <llvm/IR/Function.h>
@@ -26,15 +28,19 @@ void FilterStatementNode::accept(ASTVisitor& visitor) {
     visitor.visit(*this);
 }
 
-llvm::Value* FilterStatementNode::codegen() {
+static llvm::Value* emitFilter(ASTNode& source, ASTNode& predicate, const std::string& variable, bool method) {
     auto& cg = CodeGenerator::getInstance();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
-    llvm::Value* arrayPtr = iterableExpr->codegen();
-    if (!arrayPtr) return nullptr;
-
-    auto iterType = iterableExpr->getType();
+    auto iterType = stripBorrow(source.getType());
     if (!iterType) return nullptr;
+    auto* item = array_methods::element(iterType.get());
+    if (method && (!item || item->getKind() != Type::Kind::BASIC)) {
+        cg.reportError("Array.filter requires scalar or String elements");
+        return nullptr;
+    }
+    auto* arrayPtr = method ? array_methods::sourceBuffer(source, iterType.get()) : source.codegen();
+    if (!arrayPtr) return nullptr;
 
     // Extract element type and array size
     llvm::Type* elementType = nullptr;
@@ -48,8 +54,8 @@ llvm::Value* FilterStatementNode::codegen() {
     } else if (auto* genType = dynamic_cast<GenericType*>(iterType.get())) {
         if (genType->baseType && genType->baseType->getName() == "Array" && !genType->typeArguments.empty()) {
             elementType = cg.getLLVMType(genType->typeArguments[0].get());
-            if (iterableExpr && iterableExpr->nodeType == ASTNodeType::ARRAY_LITERAL) {
-                auto* arrayLiteral = static_cast<ArrayLiteralNode*>(iterableExpr.get());
+            if (source.nodeType == ASTNodeType::ARRAY_LITERAL) {
+                auto* arrayLiteral = static_cast<ArrayLiteralNode*>(&source);
                 arraySize = static_cast<int>(arrayLiteral->elements.size());
                 sizeKnown = true;
             }
@@ -76,15 +82,18 @@ llvm::Value* FilterStatementNode::codegen() {
         arrayPtr = cg.builder.CreateInBoundsGEP(llvmArrayTy, arrayPtr, { zero, zero }, "filter_arr_decay");
     }
 
-    if (!elementType || !sizeKnown || arraySize < 0) {
+    if (!elementType || (!method && !sizeKnown) || arraySize < 0) {
         std::cerr << "Error: Cannot determine array element type or size for filter" << std::endl;
         return nullptr;
     }
 
     // Allocate all variables before the loop
-    llvm::Value* resultPtr = cg.allocateArray(elementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "filterresult");
+    llvm::Value* length = cg.builder.getInt32(arraySize);
+    if (method && !sizeKnown) length = cg.builder.CreateTrunc(cg.arrayLength(arrayPtr), cg.builder.getInt32Ty());
+    auto storage = method ? CodeGenerator::ArrayStorage::Heap : CodeGenerator::ArrayStorage::Stack;
+    auto* resultPtr = cg.allocateArray(elementType, length, storage, "filterresult");
     llvm::Value* nullElem = llvm::Constant::getNullValue(elementType);
-    for (int i = 0; i < arraySize; ++i) {
+    for (int i = 0; !method && i < arraySize; ++i) {
         llvm::Value* initIdx = cg.builder.getInt32(i);
         llvm::Value* initElemPtr = cg.builder.CreateGEP(elementType, resultPtr, initIdx, "filter_init_ptr");
         cg.builder.CreateStore(nullElem, initElemPtr);
@@ -113,7 +122,7 @@ llvm::Value* FilterStatementNode::codegen() {
     // Condition
     cg.builder.SetInsertPoint(condBB);
     llvm::Value* counter = cg.builder.CreateLoad(cg.builder.getInt32Ty(), counterPtr, "i");
-    llvm::Value* cond = cg.builder.CreateICmpSLT(counter, cg.builder.getInt32(arraySize), "filtercmp");
+    llvm::Value* cond = cg.builder.CreateICmpSLT(counter, length, "filtercmp");
     cg.builder.CreateCondBr(cond, bodyBB, afterBB);
 
     // Body: evaluate predicate
@@ -126,7 +135,9 @@ llvm::Value* FilterStatementNode::codegen() {
     cg.builder.CreateStore(elemValue, varPtr);
 
     // Evaluate predicate
-    llvm::Value* predResult = body->codegen();
+    if (method) cg.enterTemporaryFrame();
+    llvm::Value* predResult = predicate.codegen();
+    if (method) cg.exitTemporaryFrame();
     if (!predResult) {
         std::cerr << "Error: filter predicate evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
@@ -157,6 +168,7 @@ llvm::Value* FilterStatementNode::codegen() {
     llvm::Value* count = cg.builder.CreateLoad(cg.builder.getInt32Ty(), countPtr, "count");
     llvm::Value* resultElemPtr = cg.builder.CreateGEP(elementType, resultPtr, count, "resultptr");
     llvm::Value* elemReload = cg.builder.CreateLoad(elementType, varPtr, "elem_reload");
+    if (method && cg.isRefcountedType(item)) elemReload = cg.takeOwnedString(elemReload);
     cg.builder.CreateStore(elemReload, resultElemPtr);
     llvm::Value* nextCount = cg.builder.CreateAdd(count, cg.builder.getInt32(1), "next_count");
     cg.builder.CreateStore(nextCount, countPtr);
@@ -180,5 +192,19 @@ llvm::Value* FilterStatementNode::codegen() {
     cg.arrayRuntimeLength[resultPtr] = survivingCount;
     cg.storeArrayLength(resultPtr, survivingCount);
 
+    if (method) {
+        auto output = array_methods::arrayOf(item);
+        auto* drop = cg.arrayDropFunction(output.get());
+        if (drop) cg.trackArrayElements(resultPtr, survivingCount);
+        cg.registerOwnedTemporary(resultPtr, drop ? drop : cg.arrayFreeFunction());
+    }
     return resultPtr;
+}
+
+llvm::Value* FilterStatementNode::codegen() {
+    return emitFilter(*iterableExpr, *body, variable, false);
+}
+
+llvm::Value* array_methods::filter(ASTNode& source, ASTNode& predicate) {
+    return emitFilter(source, predicate, parameter, true);
 }

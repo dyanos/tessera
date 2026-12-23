@@ -277,11 +277,12 @@ void MethodCallNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* MethodCallNode::codegen() {
     auto& cg = CodeGenerator::getInstance();
-    if (object && (methodName == "map" || methodName == "flatten")) {
+    if (object && (methodName == "map" || methodName == "filter" || methodName == "flatten")) {
         auto receiver = stripBorrow(object->getType());
         if (array_methods::element(receiver.get())) {
             if (methodName == "flatten") return array_methods::flatten(*object);
             if (arguments.size() != 1) return nullptr;
+            if (methodName == "filter") return array_methods::filter(*object, *arguments.front());
             MapStatementNode map(array_methods::parameter, std::move(object), std::move(arguments.front()));
             auto* result = map.codegen();
             object = std::move(map.iterableExpr);
