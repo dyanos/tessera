@@ -5,6 +5,14 @@ prototype. The language is still experimental, so this file describes the
 implemented surface rather than a stable specification. For the normative
 grammar, see [grammar.md](grammar.md).
 
+| Task | Start here |
+|---|---|
+| Run a function during compilation | [Constant evaluation](#constant-evaluation) |
+| Describe effects and complexity | [Optional function metadata](#optional-function-metadata) |
+| Prove a precondition or postcondition | [Contracts and verification](#contracts-and-verification) |
+| Reduce a borrowed slice without copying the slice | [Read-only tensor views](#read-only-tensor-views) |
+| Generate an expression based on argument types | [Typed expression macros](#typed-expression-macros) |
+
 ## Files And Entry Point
 
 Source files use the `.t` extension (`.csec` is still accepted). The native compiler accepts
@@ -28,6 +36,8 @@ Windows, DWARF elsewhere), so debuggers can set breakpoints and step by line.
 
 ## Declarations
 
+### Constant evaluation
+
 `constexpr def` makes a function eligible for compile-time evaluation.
 An ordinary call can still use runtime arguments. Both `constexpr val` and
 `constexpr(expr)` require a compile-time result.
@@ -41,6 +51,20 @@ def main(): Int {
     return 0;
 }
 ```
+
+This prints `26`. The compiler evaluates `square(5)` and then `n + 1`.
+In a function with a runtime parameter `x: Int`, the choice of call site matters.
+
+| Expression | Behavior |
+|---|---|
+| `val y = square(x);` | Calls the function with the runtime value of `x`. |
+| `constexpr val y = square(x);` | Reports `CE_NONCONST` because the initializer needs `x` at compile time. |
+| `constexpr(square(5))` | Produces the integer `25` during compilation. |
+
+Only the selected branch of an `if` and the necessary operands of `&&` and
+`||` are evaluated. See the [evaluation rules and limits](../LANGUAGE_SPEC.md#required-constant-evaluation).
+
+### Local bindings
 
 Variables are declared with `val` or `var`. Use `val` for single-assignment
 bindings and `var` for values that are reassigned:
@@ -182,11 +206,14 @@ def main(): Int { return keep(7); }
 
 `plain` leaves effects unspecified. `keep` explicitly lists none. A nonempty list
 such as `effects { IO, Random }` uses distinct, case-sensitive names.
-Time and memory bounds can use names, unsigned integers, `+`, `*` and parentheses,
+Time and memory bounds can use names, unsigned decimal integers, `+`, `*` and parentheses,
 as in `cost O((n + 1) * m)`. The names are documentation symbols.
 `parallelizable` marks a candidate for parallel execution.
 
-The compiler checks the syntax only. These claims are unverified and have no effect
+Keep metadata outside `[% ... %]`. For example, `[% requires n >= 0 %] cost O(n)`
+is valid. A second `cost` clause, `cost O(0x10)`, or `parallelizable()` is rejected.
+
+The compiler checks metadata syntax only. These claims are unverified and have no effect
 on execution, optimization or contract proofs. Omitting any clause leaves that
 property unknown. The words remain identifiers elsewhere, including the parameter
 and both uses of its value in `def f(cost: Int): Int requires cost > 0 cost O(cost) = cost;`.
@@ -1250,17 +1277,30 @@ Rank-1 tensors expose named components `x`/`y`/`z`/`w` (elements 0–3), so
 `v.x`, `v.y = …` work alongside `v[i]`. Fortran-style sections assign a scalar
 or matching tensor into a slice, e.g. `row[0:3] = 1.0`.
 
+### Read-only tensor views
+
 A slice read by value copies elements. In strict ownership mode, bind a
 read-only view with an inferred local `val` and a borrowed slice.
 
 ```ts
-val m = new Tensor<Double, 4, 3>(1.0);
-{
-    val v = &m[0:4:2, 1];
-    val x = v[1];
+def main(): Int {
+    val m = new Tensor<Double, 4, 3>(1.0);
+    m[2, 1] = 9.0;
+    {
+        val v = &m[0:4:2, 1];
+        if (v[1] != 9.0) { return 1; }
+        if (sum(v) != 10.0) { return 2; }
+        if (innerProduct(v, v) != 82.0) { return 3; }
+    }
+    m[2, 1] = 5.0;
+    return 0;
 }
-m[2, 1] = 5.0;
 ```
+
+The view selects rows 0 and 2 of column 1, so its values are `1.0` and
+`9.0`. Its sum is 10 and its inner product with itself is 1 + 81 = 82.
+The program exits with status 0. The final assignment is legal because the
+view goes out of scope at the closing brace of the inner block.
 
 Here `v[1]` reads `m[2, 1]`. Each scalar index removes an axis. A slice retains
 its axis with the selected length and step. The stack descriptor holds the
@@ -1547,7 +1587,43 @@ def main(): Int = count!(a, b, c)     // 3; PointName() == "Point"
 ### Typed expression macros
 
 A typed macro sees the types of its arguments before it selects a result.
-For example, this macro forwards its input and lets the surrounding declaration
+The first matching `yield` supplies one expression. At runtime, the program evaluates
+the original arguments once each, in source order, even if the selected
+expression ignores an argument or uses it more than once.
+
+```ts
+typed macro knownValue(x): Int {
+    when known(x) yield value(x);
+    yield -1;
+}
+
+constexpr def square(n: Int): Int = n * n
+
+def nextValue(): Int {
+    println(99);
+    return 3;
+}
+
+def main(): Int {
+    println(knownValue!(constexpr(square(5))));
+    println(knownValue!(nextValue()));
+    return 0;
+}
+```
+
+The first call sees the compile-time value `25`. The second sees a runtime
+`Int` and selects `-1`. The argument still runs once before the fallback
+result is printed. The output is
+
+```text
+25
+99
+-1
+```
+
+#### Inferring the input from the result
+
+This macro forwards its input and lets the surrounding declaration
 supply the missing element type.
 
 ```ts
@@ -1562,10 +1638,8 @@ def main(): Int {
 Removing the annotation leaves both the input and the result unresolved.
 The compiler reports `TM_INFERENCE_CYCLE`. A validator can use
 `require type(x) == Int;` or compare static axes with `dim(x, 1)`.
-A result-producing macro can use `when known(x) yield value(x);` followed
-by a fallback `yield`. A runtime function call is unknown at compile time.
-
-See LANGUAGE_SPEC.md §20 for the full rules.
+Axes start at zero. See the [macro grammar](grammar.md#21-macros) and
+[typed macro rules](../LANGUAGE_SPEC.md#204-typed-expression-macros).
 
 ## Notes
 

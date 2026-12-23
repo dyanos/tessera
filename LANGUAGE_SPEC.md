@@ -494,6 +494,15 @@ ordinary functions are unavailable. A repeated active call with identical
 arguments is a cycle. Each required evaluation allows up to 64 active calls
 and 100000 evaluation steps. Ordinary `val` keeps its runtime semantics.
 
+| Native diagnostic | Cause during required evaluation |
+|---|---|
+| `CE_NONCONST` | A required value is unavailable at compile time. |
+| `CE_NOT_ELIGIBLE` | A call targets an ordinary function without `constexpr`. |
+| `CE_EFFECT` | An operation such as I/O or an external call is forbidden. |
+| `CE_DIV_ZERO`, `CE_OVERFLOW` | The selected path divides by zero or exceeds the signed Int range. |
+| `CE_CYCLE` | A constant depends on itself or the same call is already active. |
+| `CE_DEPTH`, `CE_BUDGET` | The evaluation exceeds the active call limit or the step limit, respectively. |
+
 ### 10.2 Dictionary literals and `Dict<K, V>`
 
 ```
@@ -640,7 +649,7 @@ extra        = 'effects' '{' [ identifier { ',' identifier } ] '}'
              | 'parallelizable' ;
 cost-sum     = cost-product { '+' cost-product } ;
 cost-product = cost-atom { '*' cost-atom } ;
-cost-atom    = identifier | unsigned-integer | '(' cost-sum ')' ;
+cost-atom    = identifier | dec-int | '(' cost-sum ')' ;
 fn-spec    = '[%' { contract [ ';' ] } '%]' ;
 while-stmt = 'while' '(' expr ')' { loop-spec | loop-block } block ;
 for-stmt   = 'for' '(' identifier '<-' iterable ')' { loop-spec | loop-block } block ;
@@ -1103,12 +1112,21 @@ parameters and enum payloads keep their existing syntax.
 
 ### 17.1 Tensor builtins
 
-The [tensor syntax guide](docs/syntax.md) specifies read-only local slice
+The [tensor syntax guide](docs/syntax.md#read-only-tensor-views) specifies read-only local slice
 borrows (`val v = &m[:, 1]`) and explicit matrix/vector addition
 (`addAxis(m, bias, 1)`). Reading `m[:, 1]` by value still makes a copy.
 [Named dimensions](docs/named-runtime.md) impose equality constraints at
 direct calls. The caller checks unresolved equalities before entering the
 callee. Conflicting constants are compile errors.
+
+A local read-only view has two sets of bounds. Construction checks that the
+selected elements fit the source allocation. An index into the view must
+also fit its logical length, even when a larger index would still address
+allocated memory. In a free function, the native `sum(v)` and
+`innerProduct(v, w)` builtins accept local rank-one `Double` views.
+The inner product uses the shorter length. Both reductions visit elements
+in increasing logical index order and return zero for an empty range.
+See the [executable example](tests/positive/11_tensor/133_view_reduction.csec).
 
 For a tensor `t`: `sum`/`mean`/`max`/`min`/`prod(t, axis)` reduce along a constant axis (negative
 counts from the last) to a tensor without that axis (a rank-1 tensor gives one element);
@@ -1287,6 +1305,10 @@ Identifiers a procedural macro creates are hygienic as in §20.2; identifiers co
 their meaning; `callSiteIdent(name)` creates an identifier as if the caller had written it.
 
 ### 20.4 Typed expression macros
+
+The [grammar](docs/grammar.md#21-macros) defines the available clauses.
+The [syntax guide](docs/syntax.md#typed-expression-macros) shows how constant
+queries interact with runtime evaluation.
 
 Define a typed macro at file scope or load a file of definitions with
 `import macro "typed.t";`. Each call uses parentheses and accepts positional
