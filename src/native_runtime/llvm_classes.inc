@@ -1269,12 +1269,20 @@ static std::string csec_class_method_symbol(const char* tokens, int classStart, 
 }
 
 // Class of the local `name` visible at `ordinal`, when it was initialized from `new Class(...)`.
+static int csec_operator_result_class(const char* tokens, int function);
+
 static int csec_local_instance_class(const char* tokens, int ordinal, const char* name) {
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) return -1;
     const int declarationEnd = csec_advance_statement(tokens, declaration, 1000000000);
     const int initializer = csec_find_top_level_operator(tokens, declaration, declarationEnd, 1);
-    if (initializer < declaration || !csec_native_token_is(tokens, initializer + 1, 'K', "new") ||
+    if (initializer < declaration) return -1;
+    if (csec_token_kind_at(tokens, initializer+1) == 'I' && csec_native_token_is(tokens, initializer+2, 'O', "(")) {
+        const auto* callee = csec_token_text_at(tokens, initializer+1);
+        if (std::strncmp(callee, "__tess_op_", 10) == 0)
+            return csec_operator_result_class(tokens, csec_top_level_function_declaration(tokens, callee));
+    }
+    if (!csec_native_token_is(tokens, initializer + 1, 'K', "new") ||
         csec_token_kind_at(tokens, initializer + 2) != 'I') return -1;
     return csec_find_class_declaration(tokens, csec_token_text_at(tokens, initializer + 2));
 }

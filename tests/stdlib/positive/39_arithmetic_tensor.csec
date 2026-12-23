@@ -1,0 +1,42 @@
+import std.math.arithmetic_tensor
+
+def closeTensorValue(x: Double, y: Double): Boolean = abs(x - y) < 1.0e-10
+
+def main(): Int {
+    val a = new ArithmeticTensor(2, 4, 6, 8);
+    val b = new ArithmeticTensor(3, 6, 0, 0);
+    val z = new ArithmeticTensor(0, 0, 0, 0);
+    val s = a.smith();
+    if (s.first != 2 or s.second != 4 or s.rank() != 2) { return 1; }
+    val t = b.smith();
+    if (t.first != 3 or t.second != 0 or t.rank() != 1) { return 2; }
+    if (z.smith().rank() != 0 or z.smith().rankAt(2) != 0) { return 3; }
+    val x = a.measure(2, 1.0);
+    if (x.rankModP != 0 or !closeTensorValue(x.local, ln(0.75))) { return 4; }
+    if (!closeTensorValue(x.logNorm, 0.5 * ln(120.0)) or !closeTensorValue(x.geometric(), ln(2.0))) { return 5; }
+    if (!closeTensorValue(a.measure(3, 0.5).loss(), 0.0)) { return 6; }
+    val y = b.measure(3, 2.0);
+    if (y.rankModP != 0 or !closeTensorValue(y.loss(), 2.0 * ln(3.0))) { return 7; }
+    val product = a ⊗ b;
+    val sum = a ⊕ b;
+    if (product.entry(2, 3) != 48 or product.entry(0, 2) != 12) { return 8; }
+    if (sum.entry(2, 3) != 6 or sum.entry(1, 2) != 0 or sum.entry(1, 0) != 6) { return 9; }
+    val xy = product.measure(2, 1.0);
+    val both = sum.measure(2, 1.0);
+    if (xy.rank != 2 or xy.rankModP != 0 or !closeTensorValue(xy.local, ln(0.75))) { return 10; }
+    if (both.rank != 3 or both.rankModP != 1 or !closeTensorValue(both.local, ln(1.75))) { return 11; }
+    if (!closeTensorValue(both.logNorm, 0.5 * ln(165.0))) { return 12; }
+    if (!closeTensorValue(xy.logNorm, 0.5 * ln(5400.0))) { return 13; }
+    if (!closeTensorValue((a ⊕ z).measure(2, 1.0).local, x.local)) { return 14; }
+    if (!closeTensorValue(a.measure(2, 2000.0).local, -2000.0 * ln(2.0))) { return 15; }
+    val wide = new ArithmeticTensor(100000, 0, 0, 100001);
+    if (wide.smith().second != 10000100000) { return 16; }
+    val signed = new ArithmeticTensor(-6, 0, 0, 12);
+    val factors = signed.smith();
+    if (factors.first != 6 or factors.second != 12) { return 17; }
+    if (!closeTensorValue(signed.measure(3, 0.5).loss(), 0.5 * ln(3.0))) { return 18; }
+    if ((a ⊗ z).measure(2, 1.0).rank != 0) { return 19; }
+    val unit = new ArithmeticTensor(1, 0, 0, 0);
+    if (!closeTensorValue(unit.measure(5, 1.0).loss(), 0.0)) { return 20; }
+    return 0;
+}

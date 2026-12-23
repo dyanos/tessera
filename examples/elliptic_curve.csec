@@ -1,0 +1,99 @@
+import std.math.algebra
+
+struct Point(x: Long, y: Long, infinity: Boolean) {
+    def onCurve(): Boolean {
+        if (infinity) { return true; }
+        if (x < 0 or x >= 17 or y < 0 or y >= 17) { return false; }
+        return (y * y) % 17 == (x * x * x + 2 * x + 2) % 17;
+    }
+
+    def toString(): String {
+        if (infinity) { return "O"; }
+        return "(" + x + ", " + y + ")";
+    }
+}
+
+def affine(x: Long, y: Long): Point = new Point(x, y, false)
+def identity(): Point = new Point(0, 0, true)
+
+def operator ==(p: Point, q: Point): Boolean {
+    if (p.infinity or q.infinity) { return p.infinity and q.infinity; }
+    return p.x == q.x and p.y == q.y;
+}
+
+def operator -(p: Point): Point {
+    if (p.infinity) { return p; }
+    return affine(p.x, (17 - p.y) % 17);
+}
+
+def operator +(p: Point, q: Point): Point {
+    if (p.infinity) { return q; }
+    if (q.infinity) { return p; }
+    if (p.x == q.x and (p.y + q.y) % 17 == 0) { return identity(); }
+    val x = new GF<17>(p.x);
+    val y = new GF<17>(p.y);
+    val u = new GF<17>(q.x);
+    val v = new GF<17>(q.y);
+    var slope = new GF<17>(0);
+    if (p == q) {
+        slope = (x * x * 3 + 2) / (y * 2);
+    } else {
+        slope = (v - y) / (u - x);
+    }
+    val rx = slope * slope - x - u;
+    val ry = slope * (x - rx) - y;
+    return affine(rx.value(), ry.value());
+}
+
+def operator -(p: Point, q: Point): Point = p + (-q)
+
+def operator *(scalar: Int, p: Point): Point {
+    var result = identity();
+    var addend = p;
+    if (scalar < 0) { addend = -p; }
+    var k = scalar;
+    while (k != 0) {
+        if (k % 2 != 0) { result = result + addend; }
+        k = k / 2;
+        if (k != 0) { addend = addend + addend; }
+    }
+    return result;
+}
+
+def operator *(p: Point, scalar: Int): Point = scalar * p
+
+def main(): Int {
+    println("Toy ECDH over GF(17) for learning only");
+    println("y^2 = x^3 + 2x + 2");
+    val g = affine(5, 1);
+    val zero = identity();
+    if (!g.onCurve() or affine(5, 2).onCurve()) { return 1; }
+    if (!(g + g == affine(6, 3)) or !(3 * g == affine(10, 6))) { return 2; }
+    if (!(0 * g == zero) or !(19 * g == zero) or !((-3) * g == -(3 * g))) { return 3; }
+    var i = 0;
+    var p = zero;
+    while (i < 19) {
+        if (!p.onCurve() or !(p == i * g) or !(p == g * i)) { return 4; }
+        if (i > 0 and p.infinity) { return 5; }
+        if (!(p + zero == p) or !(zero + p == p) or !(p - p == zero)) { return 6; }
+        var j = 0;
+        var q = zero;
+        while (j < 19) {
+            if (!(p + q == q + p) or !(p + q == ((i + j) % 19) * g)) { return 7; }
+            q = q + g;
+            j = j + 1;
+        }
+        p = p + g;
+        i = i + 1;
+    }
+    val alice = 5 * g;
+    val bob = 7 * g;
+    val sharedA = 5 * bob;
+    val sharedB = 7 * alice;
+    if (!(alice == affine(9, 16)) or !(bob == affine(0, 6))) { return 8; }
+    if (!(sharedA == sharedB) or !(sharedA == affine(10, 11))) { return 9; }
+    println("5G = " + alice.toString() + ", 7G = " + bob.toString());
+    println("5(7G) = 7(5G) = " + sharedA.toString());
+    println("Passed all 361 point pairs");
+    return 0;
+}

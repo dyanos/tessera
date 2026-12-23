@@ -545,6 +545,8 @@ char* csec_generate_llvm_string_literal_globals(const char* tokens) {
 }
 
 #include "struct_inheritance.inc"
+#include "operator_templates.inc"
+#include "global_operators.inc"
 
 static bool csec_check_field_writes(const char* tokens) {
     auto op = [&](int i, const char* value) { return csec_native_token_is(tokens, i, 'O', value); };
@@ -598,15 +600,28 @@ static bool csec_check_field_writes(const char* tokens) {
 
 int csec_generate_llvm_module_into(const char* tokens, long long builder) {
     if (tokens && std::string_view(tokens).find("I:__tess_partial_error\n") == 0) return 1;
-    std::string lowered;
-    if (tokens && std::strstr(tokens, "K:struct\n")) {
-        if (!csec_lower_structs(tokens, lowered)) return -1;
-        tokens = lowered.c_str();
-    }
     struct TokenScope {
         const char* buffer;
         ~TokenScope() { if (buffer) clearTokenCachesFor(buffer); }
-    } scope{lowered.empty() ? nullptr : tokens};
+    };
+    std::string specialized;
+    TokenScope templateScope{nullptr};
+    if (tokens && std::strstr(tokens, "K:template\n")) {
+        if (!csec_specialize_operator_templates(tokens, specialized)) return -1;
+        if (!specialized.empty()) tokens = templateScope.buffer = specialized.c_str();
+    }
+    std::string lowered;
+    TokenScope scope{nullptr};
+    if (tokens && std::strstr(tokens, "K:struct\n")) {
+        if (!csec_lower_structs(tokens, lowered)) return -1;
+        tokens = scope.buffer = lowered.c_str();
+    }
+    std::string operators;
+    TokenScope operatorScope{nullptr};
+    if (tokens && (std::strstr(tokens, "K:operator\n") || std::strstr(tokens, "I:precedencegroup\n"))) {
+        if (!csec_lower_global_operators(tokens, operators)) return -1;
+        if (!operators.empty()) tokens = operatorScope.buffer = operators.c_str();
+    }
     if (tokens && !csec_check_field_writes(tokens)) return -1;
     static constexpr const char* header =
         "; ModuleID = 'csec.selfhost'\n"

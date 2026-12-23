@@ -1,0 +1,13 @@
+import std.math.algebra
+
+def primeMultiplicity(n: Long, p: Long): Int {
+    val prime = csec_alg_require_prime(p);
+    if (n == 0) { return -1; }
+    var remaining = n;
+    var exponent = 0;
+    while (remaining % prime == 0) {
+        remaining = remaining / prime;
+        exponent = exponent + 1;
+    }
+    return exponent;
+}

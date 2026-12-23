@@ -46,6 +46,8 @@ The [syntax guide](../syntax.md) covers compiler built-ins.
 | [std.math.real](std.math.real.md) | Evaluate real-valued mathematical functions. |
 | [std.math.complex](std.math.complex.md) | Construct and manipulate complex numbers. |
 | [std.math.algebra](std.math.algebra.md) | Compute in rings and fields. |
+| [std.math.arithmetic_tensor](std.math.arithmetic_tensor.md) | Measure two-site integer tensors, tensor products and direct sums. |
+| [std.math.valuation and std.math.arithmetic_derivative](std.math.arithmetic_tensor.md#multiplicity-and-arithmetic-derivative) | Count prime multiplicities and differentiate products of known primes. |
 | [std.random](std.random.md) | Draw random samples with shared or seeded generators. |
 | [std.autodiff](std.autodiff.md) | Differentiate computations and read gradients. |
 | [std.symbolic](std.symbolic.md) | Parse and transform symbolic expressions. |

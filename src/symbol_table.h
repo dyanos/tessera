@@ -43,6 +43,7 @@ public:
     ClassSymbol* lookupClass(const std::string& name);
     StructSymbol* lookupStruct(const std::string& name);
     NamespaceSymbol* lookupNamespace(const std::string& name);
+    FunctionSymbol* lookupOperator(const std::string& op, Type& lhs, Type* rhs, bool& ambiguous, bool& member);
     FunctionSymbol* lookupFunction(const std::string& name, const std::vector<std::unique_ptr<Type>>& argTypes);
     // The function whose parameter types are exactly `parameterTypes` (by type name), or null.
     FunctionSymbol* lookupFunctionExact(const std::string& name, const std::vector<std::unique_ptr<Type>>& parameterTypes);

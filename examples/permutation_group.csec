@@ -1,0 +1,89 @@
+precedencegroup Composition {
+    higherThan: Multiplication;
+    associativity: right;
+}
+infix operator ∘: Composition;
+
+struct Permutation(a: Int, b: Int, c: Int) {
+    def apply(i: Int): Int {
+        if (i == 1) { return a; }
+        if (i == 2) { return b; }
+        return c;
+    }
+
+    def preimage(i: Int): Int {
+        if (a == i) { return 1; }
+        if (b == i) { return 2; }
+        return 3;
+    }
+
+    def valid(): Boolean {
+        return a >= 1 and a <= 3 and b >= 1 and b <= 3 and c >= 1 and c <= 3
+            and a != b and a != c and b != c;
+    }
+
+    def toString(): String = "[" + a + ", " + b + ", " + c + "]"
+}
+
+def operator ∘(p: Permutation, q: Permutation): Permutation =
+    new Permutation(p.apply(q.a), p.apply(q.b), p.apply(q.c))
+
+def operator ~(p: Permutation): Permutation =
+    new Permutation(p.preimage(1), p.preimage(2), p.preimage(3))
+
+def operator ==(p: Permutation, q: Permutation): Boolean =
+    p.a == q.a and p.b == q.b and p.c == q.c
+
+def element(i: Int): Permutation {
+    if (i == 0) { return new Permutation(1, 2, 3); }
+    if (i == 1) { return new Permutation(2, 1, 3); }
+    if (i == 2) { return new Permutation(1, 3, 2); }
+    if (i == 3) { return new Permutation(3, 2, 1); }
+    if (i == 4) { return new Permutation(2, 3, 1); }
+    return new Permutation(3, 1, 2);
+}
+
+def main(): Int {
+    val e = element(0);
+    val s = element(1);
+    val t = element(2);
+    val st = s ∘ t;
+    val ts = t ∘ s;
+    if (st == ts or !(st == element(4)) or !(ts == element(5))) { return 1; }
+    if (!(st ∘ st ∘ st == e) or !(~st == ts)) { return 2; }
+    println("S3 in one-line notation [p(1), p(2), p(3)]");
+    println("s = (12), t = (23)");
+    println("s after t = " + st.toString());
+    println("t after s = " + ts.toString());
+    var i = 0;
+    var commutingPairs = 0;
+    var triples = 0;
+    while (i < 6) {
+        val p = element(i);
+        if (!p.valid()) { return 3; }
+        if (!(e ∘ p == p) or !(p ∘ e == p)) { return 4; }
+        if (!(p ∘ ~p == e) or !(~p ∘ p == e)) { return 5; }
+        var j = 0;
+        while (j < 6) {
+            val q = element(j);
+            if (i != j and p == q) { return 6; }
+            val pq = p ∘ q;
+            if (!pq.valid()) { return 7; }
+            if (pq == q ∘ p) { commutingPairs = commutingPairs + 1; }
+            if (!(~pq == ~q ∘ ~p)) { return 8; }
+            var k = 0;
+            while (k < 6) {
+                val r = element(k);
+                if (!((p ∘ q) ∘ r == p ∘ (q ∘ r))) { return 9; }
+                triples = triples + 1;
+                k = k + 1;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if (commutingPairs != 18 or triples != 216) { return 10; }
+    println("Commuting ordered pairs = " + commutingPairs + " of 36");
+    println("Associativity checks passed = " + triples);
+    return 0;
+}

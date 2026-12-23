@@ -140,6 +140,8 @@ tests/positive/06_templates/070_template_pair_tuple.csec 0 3
 tests/positive/06_templates/071_template_instantiation_reuse.csec 0 36
 tests/positive/06_templates/072_template_constructor_values.csec 0 49
 tests/positive/06_templates/073_template_self_reference.csec 0 0
+tests/positive/06_templates/074_global_template_operators.csec 0 0
+tests/positive/06_templates/075_operator_specialization.csec 0 0
 tests/positive/07_math_latex/070_inline_math.csec 0 0
 tests/positive/07_math_latex/071_block_math_sum_prod.csec 0 0
 tests/positive/07_math_latex/072_greek_sets_and_limits.csec 0 0
@@ -209,6 +211,9 @@ tests/positive/10_integration/117_method_overloading.csec 0 0
 tests/positive/10_integration/118_method_overriding.csec 0 0
 tests/positive/10_integration/119_operator_overloading_and_overriding.csec 0 0
 tests/positive/10_integration/120_string_members.csec 0 0
+tests/positive/10_integration/121_global_operators.csec 0 0
+tests/positive/10_integration/122_global_operator_resolution.csec 0 0
+tests/positive/10_integration/123_operator_widening.csec 0 0
 tests/positive/10_integration/140_system_style_builtins.csec 0 0
 tests/positive/10_integration/141_string_length_execution.csec 0 10
 tests/positive/10_integration/142_string_equality_execution.csec 0 42
@@ -438,4 +443,6 @@ tests/stdlib/positive/35_pipe_free_wakes_reader.csec 0 0
 tests/stdlib/positive/36_thread_self_join.csec 0 0
 tests/stdlib/positive/37_dataframe_npy_malformed.csec 0 0
 tests/stdlib/positive/38_polynomial_lifetime.csec 0 0
+tests/stdlib/positive/39_arithmetic_tensor.csec 0 0
+tests/stdlib/positive/40_arithmetic_derivative.csec 0 0
 tests/stdlib/positive/tui.csec 0 0

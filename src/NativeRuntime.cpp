@@ -41,6 +41,7 @@
 
 #include "import_alias.h"
 #include "partial_types.h"
+#include "operator_groups.h"
 
 // Implementation remains one translation unit so internal helpers retain private linkage.
 #include "native_runtime/leak_check.inc"

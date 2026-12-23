@@ -1,0 +1,4 @@
+infix operator ⊗: Multiplication;
+struct Item(value: Int) {}
+def operator ⊗(a: Int, b: Item): Int = a * b.value
+def main(): Int = new Item(2) ⊗ 10

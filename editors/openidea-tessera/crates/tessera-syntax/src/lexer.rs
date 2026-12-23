@@ -73,12 +73,16 @@ impl Tok {
     }
 }
 
+fn is_math_symbol(c: char) -> bool {
+    matches!(c, '\u{2200}'..='\u{22ff}' | '\u{2a00}'..='\u{2aff}')
+}
+
 fn is_ident_start(c: char) -> bool {
-    c == '_' || c.is_ascii_alphabetic() || !c.is_ascii()
+    c == '_' || c.is_ascii_alphabetic() || (!c.is_ascii() && !is_math_symbol(c))
 }
 
 fn is_ident_continue(c: char) -> bool {
-    c == '_' || c.is_ascii_alphanumeric() || !c.is_ascii()
+    is_ident_start(c) || c.is_ascii_digit()
 }
 
 /// Tokenizes the whole source. Whitespace is dropped; everything else
@@ -261,6 +265,11 @@ pub fn tokenize(src: &str) -> Vec<Tok> {
 
         // Identifiers and keywords (ASCII plus any non-ASCII code point).
         let ch = src[pos..].chars().next().unwrap();
+        if is_math_symbol(ch) {
+            pos += ch.len_utf8();
+            push(&mut toks, TokKind::Op, start, pos, true);
+            continue;
+        }
         if is_ident_start(ch) {
             pos += ch.len_utf8();
             while pos < len {
@@ -375,6 +384,15 @@ mod tests {
 
     fn kinds(src: &str) -> Vec<(TokKind, &str)> {
         tokenize(src).iter().map(|t| (t.kind, t.text(src))).collect()
+    }
+
+    #[test]
+    fn math_symbols_between_identifiers() {
+        let tokens = kinds("α⊗β⨁γ");
+        assert_eq!(tokens, vec![
+            (TokKind::Ident, "α"), (TokKind::Op, "⊗"), (TokKind::Ident, "β"),
+            (TokKind::Op, "⨁"), (TokKind::Ident, "γ")
+        ]);
     }
 
     #[test]

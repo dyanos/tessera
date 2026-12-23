@@ -1,0 +1,2 @@
+def operator *(a: Int, b: Int): Int = 0
+def main(): Int = 0

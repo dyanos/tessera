@@ -1,6 +1,10 @@
 #pragma once
 #include "ast.h"
 
+class FunctionDeclarationNode;
+class TemplateDeclarationNode;
+std::unique_ptr<FunctionDeclarationNode> specializeOperator(TemplateDeclarationNode& declaration,
+                                                           Type& lhs, Type* rhs);
 
 class ClassInstanceCreationNode : public ASTNode {
 public:

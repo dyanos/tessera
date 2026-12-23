@@ -1,0 +1,3 @@
+precedencegroup Pair { associativity: none; }
+infix operator ⊗: Pair;
+def main(): Int = 1 ⊗ 2 ⊗ 3

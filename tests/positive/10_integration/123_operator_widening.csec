@@ -1,0 +1,11 @@
+struct Count(value: Int) {}
+def operator *(a: Long, b: Count): Int {
+    if (a == 10) { return b.value; }
+    return 0;
+}
+
+def main(): Int {
+    val n = new Count(3);
+    if (10 * n != 3) { return 1; }
+    return 0;
+}

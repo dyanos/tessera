@@ -939,6 +939,66 @@ known there falls back to the array's runtime length (§14.7). For the ownership
 
 `&&` and `||` are the keywords `and` and `or`.
 
+#### Global and custom operators
+
+A top-level `def operator` takes one operand for a unary operator or two for an
+infix operator. At least one operand must have a user-defined class or struct
+type. The operand order is significant. A matching member of the left operand
+takes priority, followed by a global overload and then the built-in operation.
+Global overloads use ordinary function conversion costs. Duplicate signatures
+and ties for the best global match are errors.
+
+```csec
+struct Digit(value: Int) {}
+def operator *(n: Int, d: Digit): Int = n * d.value
+def operator *(d: Digit, n: Int): Int = n * d
+```
+
+An operand can name a concrete template instance such as `Wrapper<Int>`.
+An operator template can instead infer its type parameter from the operands.
+Repeated uses of a parameter must agree. A concrete overload for the same
+signature takes precedence over the template.
+
+```csec
+template<typename T>
+struct Wrapper(value: T) {}
+
+template<typename T>
+def operator *(lhs: T, rhs: Wrapper<T>): T = lhs * rhs.value
+```
+
+For `10 * new Wrapper<Int>(3)`, both operands bind `T` to `Int` and the
+result is `30`. The self-hosted LLVM path supports a single type parameter
+on these records with an explicit simple type argument.
+
+The declaration of a new symbol specifies its position and, for infix
+operators, its precedence group. The implementation is a separate function.
+Declarations apply throughout the source file. Each new symbol has one position.
+Adjacent operator characters such as `!!` can form a new symbol. Mathematical
+symbols in U+2200–U+22FF and U+2A00–U+2AFF are operator tokens.
+
+```csec
+precedencegroup Join {
+    higherThan: Multiplication;
+    associativity: right;
+}
+infix operator ⊗: Join;
+postfix operator !!;
+prefix operator ~;
+def operator ⊗(a: Digit, b: Digit): Digit = new Digit(10 * a.value + b.value)
+def operator !!(a: Digit): Int = a.value + 1
+def operator ~(a: Digit): Int = 9 - a.value
+```
+
+Here `2 * a ⊗ b ⊗ c` groups as `2 * (a ⊗ (b ⊗ c))`. The built-in arithmetic
+groups, from weakest to strongest, are `Shift`, `Addition`, and `Multiplication`.
+They associate to the left. Existing `**` stays in `Multiplication`. A new
+group can use `higherThan` and `lowerThan` with comma-separated group names.
+Cycles and unknown groups are errors. Associativity is `left`, `right`, or
+`none` (the default). Parentheses are required when chaining non-associative
+operators or mixing groups with no declared ordering. Prefix and postfix
+operators bind more tightly than these infix groups.
+
 ### 14.4 Decimal literals
 
 A decimal literal is a `Double`; `1.5f` (also `1e3f`) is a `Float`. Where a `Float` is expected —

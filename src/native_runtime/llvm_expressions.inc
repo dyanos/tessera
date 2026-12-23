@@ -288,7 +288,8 @@ static std::string csec_emit_external_call(const char* tokens, int start, int en
     if (close < 0) return "";
     const char* name = csec_token_text_at(tokens, start);
     int declaration = csec_top_level_function_declaration(tokens, name);
-    if (declaration >= 0) {
+    const bool operatorCall = declaration >= 0 && std::strncmp(name, "__tess_op_", 10) == 0;
+    if (declaration >= 0 && !operatorCall) {
         // A `def` callee takes this path only when it has a Long parameter (which the older call paths
         // pass as i32) and every parameter is a plain scalar or String.
         // The i64 call path also passes String arguments as i64, so String parameters qualify there.
@@ -301,7 +302,7 @@ static std::string csec_emit_external_call(const char* tokens, int start, int en
             hasString = hasString || type == "String";
         }
         if (!hasWide && !(contextType == "i64" && hasString)) return "";
-    } else {
+    } else if (declaration < 0) {
         declaration = csec_top_level_external_function_declaration(tokens, name);
     }
     if (declaration < 0) return "";
@@ -319,9 +320,24 @@ static std::string csec_emit_external_call(const char* tokens, int start, int en
     for (size_t index = 0; index < arguments.size(); ++index) {
         const std::string type = csec_llvm_type_for_name(parameters[index].second);
         const std::string value = resultName + ".x" + std::to_string(index);
-        output += csec_emit_value_of_llvm_type(tokens, arguments[index].first, arguments[index].second, type, value);
+        const auto [begin, finish] = arguments[index];
+        if (operatorCall && csec_token_kind_at(tokens, begin) == 'I' &&
+            std::strncmp(csec_token_text_at(tokens, begin), "__tess_widen_", 13) == 0 &&
+            csec_whole_call_close(tokens, begin, finish) == finish - 1) {
+            const std::string source = csec_llvm_type_for_name(csec_token_text_at(tokens, begin) + 13);
+            const std::string cast = source == "float" ? "fpext" : type == "i64" ? "sext" : "sitofp";
+            output += csec_emit_value_of_llvm_type(tokens, begin + 2, finish - 1, source, value + ".src");
+            output += "  " + value + " = " + cast + " " + source + " " + value + ".src to " + type + "\n";
+        } else output += csec_emit_value_of_llvm_type(tokens, begin, finish, type, value);
         if (!argumentList.empty()) argumentList += ", ";
         argumentList += type + " " + value;
+    }
+    if (operatorCall && returnType == "ptr") {
+        const int owner = csec_find_class_declaration(tokens, csec_function_return_type_at(tokens, declaration));
+        if (owner >= 0) {
+            output += "  " + resultName + ".storage = alloca %class." + csec_top_level_decl_name(tokens, owner) + "\n";
+            argumentList += ", ptr " + resultName + ".storage";
+        }
     }
     const std::string raw = returnType == contextType ? resultName : resultName + ".raw";
     output += "  " + raw + " = call " + returnType + " @" + csec_task_callee_symbol(name) + "(" + argumentList + ")\n";
@@ -352,8 +368,49 @@ static std::string csec_emit_string_index(const char* tokens, int start, int end
 }
 } // extern "C++"
 
+static int csec_operator_result_class(const char* tokens, int function) {
+    if (function < 0 || std::strncmp(csec_token_text_at(tokens, function + 1), "__tess_op_", 10) != 0) return -1;
+    return csec_find_class_declaration(tokens, csec_function_return_type_at(tokens, function));
+}
+
+static int csec_class_parameter(const char* tokens, int start, const char* name) {
+    const int function = csec_enclosing_function_declaration(tokens, start);
+    if (function >= 0) {
+        for (const auto& parameter : csec_function_params(tokens, function))
+            if (parameter.first == name) return csec_find_class_declaration(tokens, parameter.second.c_str());
+    }
+    return -1;
+}
+
 static std::string csec_emit_ptr_expression(const char* tokens, int start, int end, const std::string& resultName) {
     end = csec_i32_expression_end(tokens, start, end);
+    while (start < end && csec_native_token_is(tokens, start, 'O', "(") &&
+           csec_find_closing_token(tokens, start, end, "(", ")") == end-1) {
+        ++start;
+        --end;
+    }
+    if (csec_native_token_is(tokens, start, 'K', "new") && csec_native_token_is(tokens, start + 2, 'O', "(")) {
+        const int function = csec_enclosing_function_declaration(tokens, start);
+        const int owner = csec_operator_result_class(tokens, function);
+        if (owner >= 0 && std::strcmp(csec_top_level_decl_name(tokens, owner), csec_token_text_at(tokens, start+1)) == 0) {
+            const auto fields = csec_class_constructor_params(tokens, owner);
+            const int close = csec_find_closing_token(tokens, start+2, end, "(", ")");
+            std::string code;
+            size_t slot = 0;
+            int arg = start+3;
+            for (int i = arg; i <= close && slot < fields.size(); ++i) {
+                if (i != close && !csec_is_argument_separator(tokens, close, i)) continue;
+                const std::string value = resultName + ".field" + std::to_string(slot);
+                const std::string type = csec_llvm_type_for_name(fields[slot].second);
+                code += csec_emit_value_of_llvm_type(tokens, arg, i, type, value);
+                code += "  " + value + ".slot = getelementptr inbounds %class." + csec_top_level_decl_name(tokens, owner) +
+                    ", ptr %op.result, i32 0, i32 " + std::to_string(slot++) + "\n";
+                code += "  store " + type + " " + value + ", ptr " + value + ".slot\n";
+                arg = i+1;
+            }
+            return code + "  " + resultName + " = getelementptr i8, ptr %op.result, i32 0\n";
+        }
+    }
     {
         const std::string dictValue = csec_emit_dict_expression(tokens, start, end, "ptr", resultName);
         if (!dictValue.empty()) return dictValue;
@@ -445,7 +502,8 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
          csec_is_string_parameter(tokens, start, csec_token_text_at(tokens, start)) ||
          csec_is_string_class_constructor_param(tokens, start, csec_token_text_at(tokens, start)) ||
          csec_is_pointer_local(tokens, start, csec_token_text_at(tokens, start)) ||
-         csec_is_pointer_parameter(tokens, start, csec_token_text_at(tokens, start)))) {
+         csec_is_pointer_parameter(tokens, start, csec_token_text_at(tokens, start)) ||
+         csec_local_instance_class(tokens, start, csec_token_text_at(tokens, start)) >= 0)) {
         const char* storage = csec_lookup_visible_storage_name(tokens, start, csec_token_text_at(tokens, start));
         return "  " + resultName + " = load ptr, ptr %" + std::string(storage) + "\n";
     }
@@ -526,7 +584,10 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
 static std::string csec_struct_i32_address(const char* tokens, int start, const std::string& resultName) {
     if (csec_token_kind_at(tokens, start) != 'I' || !csec_native_token_is(tokens, start + 1, 'O', ".")) return {};
     const char* receiver = csec_token_text_at(tokens, start);
-    const int owner = csec_local_instance_class(tokens, start, receiver);
+    int owner = csec_local_instance_class(tokens, start, receiver);
+    if (owner < 0 && csec_find_visible_local(tokens, start, receiver) < 0) {
+        owner = csec_class_parameter(tokens, start, receiver);
+    }
     if (owner < 0 || !csec_class_uses_pointer_receiver(tokens, owner)) return {};
     const int slot = csec_class_field_index(tokens, owner, csec_token_text_at(tokens, start + 2));
     const auto params = csec_class_constructor_params(tokens, owner);
@@ -544,6 +605,22 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
     if (slots && end == start + 1 && csec_token_kind_at(tokens, start) == 'I') {
         auto it = slots->find(csec_token_text_at(tokens, start));
         if (it != slots->end()) return "  " + resultName + " = load i32, ptr " + it->second + "\n";
+    }
+    if (end > start + 3 && csec_native_token_is(tokens, end-2, 'O', ".")) {
+        int a = start, b = end-2;
+        while (a < b && csec_native_token_is(tokens, a, 'O', "(") && csec_find_closing_token(tokens, a, b, "(", ")") == b-1) {
+            ++a;
+            --b;
+        }
+        if (a < b && csec_token_kind_at(tokens, a) == 'I' && csec_native_token_is(tokens, a+1, 'O', "(") &&
+            csec_find_closing_token(tokens, a+1, b, "(", ")") == b-1) {
+            const int owner = csec_operator_result_class(tokens, csec_top_level_function_declaration(tokens, csec_token_text_at(tokens, a)));
+            const int slot = owner < 0 ? -1 : csec_class_field_index(tokens, owner, csec_token_text_at(tokens, end-1));
+            if (slot >= 0) return csec_emit_ptr_expression(tokens, a, b, resultName + ".obj") +
+                "  " + resultName + ".slot = getelementptr inbounds %class." + csec_top_level_decl_name(tokens, owner) +
+                ", ptr " + resultName + ".obj, i32 0, i32 " + std::to_string(slot) + "\n" +
+                "  " + resultName + " = load i32, ptr " + resultName + ".slot\n";
+        }
     }
     if (end == start + 3) {
         const auto address = csec_struct_i32_address(tokens, start, resultName);
@@ -646,10 +723,9 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
             const int declaration = csec_find_visible_local(tokens, start, leftIdentifier);
             const int declarationEnd = declaration >= 0 ? csec_advance_statement(tokens, declaration, 1000000000) : -1;
             const int initializer = declaration >= 0 ? csec_find_top_level_operator(tokens, declaration, declarationEnd, 1) : -1;
-            if (initializer >= declaration && csec_native_token_is(tokens, initializer + 1, 'K', "new") &&
-                csec_token_kind_at(tokens, initializer + 2) == 'I') {
-                const std::string className = csec_token_text_at(tokens, initializer + 2);
-                const int classStart = csec_find_class_declaration(tokens, className.c_str());
+            const int classStart = declaration < 0 ? csec_class_parameter(tokens, start, leftIdentifier)
+                : csec_local_instance_class(tokens, start, leftIdentifier);
+            if (classStart >= 0 && (declaration >= 0 || csec_class_uses_pointer_receiver(tokens, classStart))) {
                 const std::string operatorMethod = std::string("operator") + op;
                 const int method = classStart >= 0 ?
                     csec_resolve_class_method_by_args(tokens, classStart, operatorMethod.c_str(), operation + 1, end) : -1;
@@ -1058,7 +1134,10 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
                         const bool pointerArgument = argumentIndex < static_cast<int>(parameters.size()) &&
                             std::strcmp(csec_llvm_type_for_name(parameters[argumentIndex].second), "ptr") == 0;
                         if (!arguments.empty()) arguments += ", ";
-                        if (pointerArgument && (parameters[argumentIndex].second == "Dict" || parameters[argumentIndex].second == "Set")) {
+                        if (pointerArgument && csec_find_class_declaration(tokens, parameters[argumentIndex].second.c_str()) >= 0) {
+                            output += csec_emit_ptr_expression(tokens, argumentStart, cursor, argumentName);
+                            arguments += "ptr " + argumentName;
+                        } else if (pointerArgument && (parameters[argumentIndex].second == "Dict" || parameters[argumentIndex].second == "Set")) {
                             // A `Dict<K, V>` / `Set<T>` parameter takes the handle.
                             output += csec_emit_ptr_expression(tokens, argumentStart, cursor, argumentName);
                             arguments += "ptr " + argumentName;
@@ -1114,6 +1193,10 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
 
 static std::string csec_emit_f32_expression(const char* tokens, int start, int end, const std::string& resultName) {
     end = csec_i32_expression_end(tokens, start, end);
+    if (start < end && std::strncmp(csec_token_text_at(tokens, start), "__tess_op_", 10) == 0) {
+        const auto call = csec_emit_external_call(tokens, start, end, resultName, "float");
+        if (!call.empty()) return call;
+    }
     if (end <= start) return "  " + resultName + " = fadd float 0.000000e+00, 0.000000e+00\n";
     {
         const std::string dictValue = csec_emit_dict_expression(tokens, start, end, "float", resultName);

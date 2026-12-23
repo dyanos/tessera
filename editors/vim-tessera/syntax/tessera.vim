@@ -27,6 +27,10 @@ syn keyword tesseraStatement    return import build
 syn match   tesseraDeclaration  /\<partial\>\ze\_s\+\%(class\|struct\)\>/
 syn keyword tesseraDeclaration  def val var class struct object enum interface implements extends override operator
 syn keyword tesseraDeclaration  template typename external inline constexpr
+syn match   tesseraDeclaration  /\<\%(infix\|prefix\|postfix\)\ze\s\+operator\>/
+syn match   tesseraDeclaration  /\<precedencegroup\ze\s\+\h\w*\s*{/
+syn match   tesseraDeclaration  /\<\%(higherThan\|lowerThan\|associativity\)\ze\s*:/
+syn match   tesseraOperator     /[\u2200-\u22ff\u2a00-\u2aff]/ display
 syn keyword tesseraModifier     mut box unsafe unatomic
 syn keyword tesseraConcurrency  async await go
 syn keyword tesseraWordOperator and or xor to until new

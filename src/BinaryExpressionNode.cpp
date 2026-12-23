@@ -1,4 +1,5 @@
 #include "codegen.h"
+#include "FunctionCallNode.h"
 #include "type_checker.h"
 #include "dict_support.h"
 #include "BinaryExpressionNode.h"
@@ -203,7 +204,7 @@ llvm::Value* codegenStringConcat(CodeGenerator& cg, llvm::Value* leftValue, cons
 void collectStringConcatOperands(ASTNode* node, std::vector<ASTNode*>& operands) {
     auto* binary = dynamic_cast<BinaryExpressionNode*>(node);
     auto nodeType = node ? node->getType() : nullptr;
-    if (binary && binary->op == "+" && nodeType && nodeType->isStringTy()) {
+    if (binary && !binary->globalOperator && binary->op == "+" && nodeType && nodeType->isStringTy()) {
         collectStringConcatOperands(binary->left.get(), operands);
         collectStringConcatOperands(binary->right.get(), operands);
         return;
@@ -600,6 +601,16 @@ static llvm::Value* codegenQuaternionOp(const std::string& op, llvm::Value* left
 }
 
 llvm::Value* BinaryExpressionNode::codegen() {
+    if (globalOperator) {
+        FunctionCallNode call;
+        call.functionName = "operator" + op;
+        call.arguments.push_back(std::move(left));
+        call.arguments.push_back(std::move(right));
+        auto* result = call.codegen();
+        left = std::move(call.arguments[0]);
+        right = std::move(call.arguments[1]);
+        return result;
+    }
     {
         auto leftSetType = left->getType();
         auto rightSetType = right->getType();

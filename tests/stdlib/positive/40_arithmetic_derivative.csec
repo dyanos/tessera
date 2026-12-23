@@ -1,0 +1,20 @@
+import std.math.arithmetic_derivative
+
+def main(): Int {
+    val zero = arithmeticZero();
+    val one = arithmeticOne();
+    val two = arithmeticPrime(2);
+    val three = arithmeticPrime(3);
+    if (∂zero != 0 or ∂one != 0 or ∂(-one) != 0) { return 1; }
+    if (∂two != 1 or ∂three != 1 or ∂arithmeticPrime(17) != 1) { return 2; }
+    val twelve = two * two * three;
+    if (twelve.value != 12 or ∂twelve != 16 or ∂(-twelve) != -16) { return 3; }
+    if (∂(zero * twelve) != 0 or ∂(one * twelve) != 16) { return 4; }
+    val six = two * three;
+    if (∂(six * twelve) != ∂six * twelve.value + six.value * ∂twelve) { return 5; }
+    if (∂(six * twelve) != 156) { return 6; }
+    if (primeMultiplicity(72, 2) != 3 or primeMultiplicity(-72, 3) != 2) { return 7; }
+    if (primeMultiplicity(72, 5) != 0 or primeMultiplicity(1, 2) != 0) { return 8; }
+    if (primeMultiplicity(0, 2) != -1) { return 9; }
+    return 0;
+}

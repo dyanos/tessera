@@ -1,0 +1,4 @@
+struct Item(value: Int) {}
+def operator *(a: Double, b: Item): Int = 1
+def operator *(a: Real, b: Item): Int = 2
+def main(): Int = 10 * new Item(2)

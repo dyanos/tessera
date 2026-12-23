@@ -1,0 +1,17 @@
+import std.math.valuation
+
+prefix operator ∂;
+
+struct ArithmeticInteger(value: Long, derivative: Long) {}
+
+def arithmeticZero(): ArithmeticInteger = new ArithmeticInteger(0, 0)
+def arithmeticOne(): ArithmeticInteger = new ArithmeticInteger(1, 0)
+def arithmeticPrime(p: Long): ArithmeticInteger = new ArithmeticInteger(csec_alg_require_prime(p), 1)
+
+def operator ∂(x: ArithmeticInteger): Long = x.derivative
+
+def operator -(x: ArithmeticInteger): ArithmeticInteger =
+    new ArithmeticInteger(-x.value, -x.derivative)
+
+def operator *(x: ArithmeticInteger, y: ArithmeticInteger): ArithmeticInteger =
+    new ArithmeticInteger(x.value * y.value, x.derivative * y.value + x.value * y.derivative)

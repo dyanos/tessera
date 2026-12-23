@@ -1,4 +1,5 @@
 #include "codegen.h"
+#include "FunctionCallNode.h"
 
 #include "UnaryExpressionNode.h"
 #include "ASTVisitor.h"
@@ -48,13 +49,21 @@ Symbol* findUnaryOperator(const std::string& op, ASTNode* operand) {
 
 llvm::Value* UnaryExpressionNode::codegen()
 {
+    if (globalOperator) {
+        FunctionCallNode call;
+        call.functionName = "operator" + op;
+        call.arguments.push_back(std::move(expression));
+        auto* result = call.codegen();
+        expression = std::move(call.arguments[0]);
+        return result;
+    }
 	llvm::Value* value = expression->codegen();
 	if (!value) {
 		std::cerr << "Error: Unary expression failed" << std::endl;
 		return nullptr;
 	}
 
-	if (op == "-" || op == "+" || op == "!" || op == "~") {
+	if (customOperator || op == "-" || op == "+" || op == "!" || op == "~") {
 		if (Symbol* method = findUnaryOperator(op, expression.get())) {
 			auto& cg = CodeGenerator::getInstance();
 			auto* function = llvm::dyn_cast_or_null<llvm::Function>(method->value);
@@ -197,11 +206,12 @@ llvm::Value* UnaryExpressionNode::codegen()
 }
 
 std::unique_ptr<Type> UnaryExpressionNode::getType() {
+    if (globalOperator && type) return type->clone();
     auto exprType = expression ? expression->getType() : std::make_unique<UnknownType>();
     if (!exprType) {
         return std::make_unique<UnknownType>();
     }
-    if (op == "-" || op == "+" || op == "!" || op == "~") {
+    if (customOperator || op == "-" || op == "+" || op == "!" || op == "~") {
         if (Symbol* method = findUnaryOperator(op, expression.get())) {
             auto* funcType = dynamic_cast<FunctionType*>(method->type.get());
             if (funcType && funcType->returnType) return funcType->returnType->clone();

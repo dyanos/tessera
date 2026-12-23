@@ -3,6 +3,8 @@
 
 class UnaryExpressionNode : public ASTNode {
 public:
+    bool customOperator = false;
+    bool globalOperator = false;
 	std::string op;
 	std::unique_ptr<ASTNode> expression;
 
@@ -15,12 +17,16 @@ public:
 	}
 	UnaryExpressionNode(const UnaryExpressionNode& other) {
 		this->nodeType = other.nodeType;
+		customOperator = other.customOperator;
+		globalOperator = other.globalOperator;
 		this->op = other.op;
 		this->expression = other.expression ? other.expression->clone() : nullptr;
 	}
 	UnaryExpressionNode& operator=(const UnaryExpressionNode& other) {
 		if (this != &other) {
 			this->nodeType = other.nodeType;
+			customOperator = other.customOperator;
+			globalOperator = other.globalOperator;
 			this->op = other.op;
 			this->expression = other.expression ? other.expression->clone() : nullptr;
 		}

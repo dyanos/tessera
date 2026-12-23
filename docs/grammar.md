@@ -130,6 +130,7 @@ Each may occur once on a function or method with a body, outside contract blocks
 ```
 program      = { top-item } ;
 top-item     = ';'
+             | precedence-decl | operator-decl
              | macro-def | typed-def | macro-call | macro-attribute top-item | macro-import
              | template-decl | enum-decl | interface-decl | spec-decls
              | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
@@ -138,6 +139,14 @@ top-item     = ';'
              | statement ;                                  (* top-level statements are allowed *)
 modifiers    = 'constexpr' | [ 'external' ] [ 'async' ] [ 'unsafe' ] ;
                                                             (* constexpr, async and unsafe apply to functions here. *)
+
+precedence-decl = 'precedencegroup' identifier '{' { group-field ';' } '}' ;
+group-field  = ( 'higherThan' | 'lowerThan' ) ':' identifier { ',' identifier }
+             | 'associativity' ':' ( 'left' | 'right' | 'none' ) ;
+operator-decl = 'infix' 'operator' symbol ':' identifier ';'
+             | ( 'prefix' | 'postfix' ) 'operator' symbol ';' ;
+symbol       = operator-char { operator-char } ;
+operator-char = ? one of +-*/%&|^~!=<>@ or U+2200–U+22FF or U+2A00–U+2AFF ? ;
 
 import       = 'import' ( string-lit | dotted-name ) [ '=' identifier ] [ ';' ] ;
                (* import std.io ;  import std.dataframe = df ;  import "util.t" ;  see LANGUAGE_SPEC.md 1.1 *)
@@ -351,6 +360,13 @@ Comprehensions and DSL blocks are also expressions (§5).
 ---
 
 ## 5. Expressions (by precedence, lowest → highest)
+
+The productions below show the built-in levels. File-level `infix operator`
+declarations extend the arithmetic levels `Shift`, `Addition` and
+`Multiplication` or introduce a group ordered relative to them. A declared
+prefix symbol extends `unary-expr`, and a declared postfix symbol extends
+the suffixes of `postfix-expr`. See [global and custom operators](../LANGUAGE_SPEC.md#global-and-custom-operators)
+for overload selection, grouping and examples.
 
 Recursive-descent cascade in `Expression.cpp` and `sugar.cpp`. Each level is
 left-associative unless noted.

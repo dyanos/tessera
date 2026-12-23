@@ -3833,7 +3833,8 @@ def generateMainCall(tokens: String, decl: Int): String {
 def generateLLVMModuleInto(tokens: String, builder: Long): Int {
     var decl: Int = 0;
     while (tokenKindAt(tokens, decl) != kindEof()) {
-        if (tokenIs(tokens, decl, kindKeyword(), "struct") or tokenIs(tokens, decl, kindKeyword(), "class")) {
+        if (tokenIs(tokens, decl, kindKeyword(), "struct") or tokenIs(tokens, decl, kindKeyword(), "class") or
+            tokenIs(tokens, decl, kindKeyword(), "operator") or tokenIs(tokens, decl, kindIdentifier(), "precedencegroup")) {
             return csec_generate_llvm_module_into(tokens, builder);
         }
         decl = decl + 1;
