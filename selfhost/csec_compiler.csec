@@ -700,8 +700,16 @@ def metadataBound(t: String, start: Int): Int {
     while (depth > 0) {
         if (atom) {
             if (tokenIs(t, i, kindOperator(), "(")) { depth = depth + 1; }
-            else if (tokenKindAt(t, i) == kindInteger() or tokenKindAt(t, i) == kindIdentifier() or
-                tokenIs(t, i, kindKeyword(), "box")) { atom = false; }
+            else if (tokenKindAt(t, i) == kindInteger()) {
+                val digits: String = tokenTextAt(t, i);
+                var j: Int = 0;
+                while (j < digits.length) {
+                    if (!isDigit(digits.charAt(j))) { return -1; }
+                    j = j + 1;
+                }
+                atom = false;
+            }
+            else if (tokenKindAt(t, i) == kindIdentifier() or tokenIs(t, i, kindKeyword(), "box")) { atom = false; }
             else { return -1; }
         }
         else if (tokenIs(t, i, kindOperator(), ")")) { depth = depth - 1; }

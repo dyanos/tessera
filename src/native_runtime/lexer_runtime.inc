@@ -882,14 +882,23 @@ static char* csec_strip_contract_clauses(char* tokens) {
     auto metadata = [&](size_t i) {
         return is(i, 'I', "effects") || is(i, 'I', "cost") || is(i, 'I', "memory") || is(i, 'I', "parallelizable");
     };
+    auto endsOperand = [&](size_t i) {
+        if (items[i].first == 'O') return is(i, 'O', ")") || is(i, 'O', "]");
+        if (items[i].first == 'K') return is(i, 'K', "null") || is(i, 'K', "this");
+        return !is(i, 'I', "implies") && !is(i, 'I', "iff") && !is(i, 'I', "notin");
+    };
     std::vector<bool> keep(items.size(), true);
     bool stripped = false;
     for (size_t i = 0; i < items.size(); ++i) {
         if (!is(i, 'O', "[%")) continue;
         stripped = true;
         int depth = 0;
+        size_t expression = items.size();
         for (; i < items.size() && !is(i, 'O', "%]"); ++i) {
-            if (depth == 0 && metadata(i) && (is(i - 1, 'O', "[%") || is(i - 1, 'O', ";"))) {
+            if (depth == 0 && clauseWord(i, true)) expression = i + 1;
+            if (depth == 0 && is(i, 'O', ";")) expression = items.size();
+            if (depth == 0 && metadata(i) && (is(i - 1, 'O', "[%") || is(i - 1, 'O', ";") ||
+                (i > expression && endsOperand(i - 1)))) {
                 std::fprintf(stderr, "invalid %s in contract block at token %zu\n", items[i].second.c_str(), i);
                 tokens[0] = '\0';
                 return tokens;
@@ -923,10 +932,7 @@ static char* csec_strip_contract_clauses(char* tokens) {
             const size_t start = i;
             stripped = true;
             for (; i < items.size(); ++i) {
-                if (function && depth == 0 && i > start && metadata(i) &&
-                    ((items[i - 1].first != 'O' && items[i - 1].first != 'K' && !is(i - 1, 'I', "implies")) ||
-                     is(i - 1, 'K', "null") || is(i - 1, 'K', "this") ||
-                     is(i - 1, 'O', ")") || is(i - 1, 'O', "]"))) break;
+                if (function && depth == 0 && i > start && metadata(i) && endsOperand(i - 1)) break;
                 if (depth == 0 && (clauseWord(i, function) || is(i, 'O', "{") || is(i, 'O', "[%") || (function && is(i, 'O', "=")))) break;
                 if (is(i, 'O', "(") || is(i, 'O', "[")) ++depth;
                 else if ((is(i, 'O', ")") || is(i, 'O', "]")) && depth > 0) --depth;
