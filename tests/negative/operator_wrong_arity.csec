@@ -1,0 +1,3 @@
+struct Item(value: Int) {}
+def operator /(a: Item): Int = a.value
+def main(): Int = 0

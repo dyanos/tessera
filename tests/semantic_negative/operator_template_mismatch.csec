@@ -1,0 +1,10 @@
+template<typename T>
+struct Amount(value: T) {}
+
+template<typename T>
+def operator *(a: T, b: Amount<T>): T { return b.value; }
+
+def main(): Int {
+    val n = new Amount<Int>(3);
+    return "abc" * n;
+}

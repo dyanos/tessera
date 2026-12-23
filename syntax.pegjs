@@ -10,7 +10,9 @@ Program
   = TopStatement*
 
 TopStatement
-  = MacroDefinition
+  = PrecedenceGroup
+  / OperatorDeclaration
+  / MacroDefinition
   / MacroAttribute TopStatement
   / MacroCall StatementEnd?
   / EnumDeclaration
@@ -21,6 +23,20 @@ TopStatement
   / Attribute? Modifier* ObjectDeclaration
   / Attribute? Modifier* FunctionDeclaration
   / Statement
+
+PrecedenceGroup
+  = "precedencegroup" __ Identifier _ "{" _ (PrecedenceField _ ";" _)* "}" _
+
+PrecedenceField
+  = ("higherThan" / "lowerThan") _ ":" _ Identifier
+  / "associativity" _ ":" _ ("left" / "right" / "none")
+
+OperatorDeclaration
+  = "infix" __ "operator" _ OperatorSymbol _ ":" _ Identifier _ ";" _
+  / ("prefix" / "postfix") __ "operator" _ OperatorSymbol _ ";" _
+
+OperatorSymbol
+  = [+\-*/%&|^~!=<>@\u2200-\u22FF\u2A00-\u2AFF]+
 
 Modifier
   = "constexpr" __
@@ -117,7 +133,7 @@ FunctionDeclaration
   = "def" __ FunctionRest
 
 FunctionRest
-  = MemberName _ "(" _ Parameters? _ ")" _ (":" _ Type)? _ ((ContractClause / FunctionSpecBlock) _)*
+  = ("operator" _ OperatorSymbol / MemberName) _ "(" _ Parameters? _ ")" _ (":" _ Type)? _ ((ContractClause / FunctionSpecBlock) _)*
     ("=" _ Expression / "{" _ Statement* _ "}")?
 
 ContractClause

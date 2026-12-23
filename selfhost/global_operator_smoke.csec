@@ -1,0 +1,13 @@
+precedencegroup Product { higherThan: Multiplication; associativity: right; }
+infix operator ⊗: Product;
+prefix operator ~;
+postfix operator !!;
+struct Count(value: Int) {}
+def operator *(a: Int, b: Count): Int { return a * b.value; }
+def operator ⊗(a: Count, b: Int): Int { return a.value + b; }
+def operator ~(a: Count): Int { return a.value + 2; }
+def operator !!(a: Count): Int { return a.value + 1; }
+def main(): Int {
+    val n = new Count(3);
+    return 10 * n + n ⊗ n ⊗ 1 + ~n + n!! - 46;
+}

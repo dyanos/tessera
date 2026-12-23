@@ -6,6 +6,7 @@
 #include <vector>
 #include <memory>
 #include <stdexcept>
+#include "operator_groups.h"
 
 class ClassBodyNode;
 class FunctionDeclarationNode;
@@ -40,6 +41,11 @@ private:
     void expandMacroAttribute();
     void skipMacroCall();
     void collectMacroDefinitions();
+    OperatorGroups operatorGroups;
+    std::unordered_map<std::string, std::string> infixGroups;
+    std::unordered_set<std::string> customPrefix, customPostfix;
+    void collectOperatorDeclarations();
+    void validateGlobalOperator(const FunctionDeclarationNode& function);
     std::vector<Token>& tokens;
     size_t position;
     std::vector<size_t> positionStack;
@@ -125,10 +131,8 @@ private:
     std::unique_ptr<ASTNode> parseAssignmentExpression();
 	std::unique_ptr<ASTNode> parsePrimaryExpression();
 	std::unique_ptr<ASTNode> parseStringBuildExpression();
-	std::unique_ptr<ASTNode> parseMulDivExpression();
-	std::unique_ptr<ASTNode> parseAddSubExpression();
 	std::unique_ptr<ASTNode> parseComparisonExpression();
-    std::unique_ptr<ASTNode> parseShiftExpression();
+    std::unique_ptr<ASTNode> parseShiftExpression(const std::string& parent = {});
 	std::unique_ptr<ASTNode> parseEqualityExpression();
     std::unique_ptr<ASTNode> parseConditionExpression();
 	std::unique_ptr<ASTNode> parseAndExpression();

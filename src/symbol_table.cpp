@@ -526,6 +526,31 @@ NamespaceSymbol* SymbolTable::lookupNamespace(const std::string& name) {
     return nullptr;
 }
 
+FunctionSymbol* SymbolTable::lookupOperator(const std::string& op, Type& lhs, Type* rhs,
+                                            bool& ambiguous, bool& member) {
+    ambiguous = member = false;
+    const auto name = "operator" + op;
+    std::vector<std::unique_ptr<Type>> args;
+    if (rhs) args.push_back(rhs->clone());
+    if (auto* owner = lookupClass(lhs.getName())) {
+        member = lookupMethod(*owner, name, args) != nullptr;
+        if (member) return nullptr;
+    }
+    args.insert(args.begin(), lhs.clone());
+    FunctionSymbol* best = nullptr;
+    int bestCost = 0;
+    for (auto* candidate : functionOverloads(name)) {
+        const int cost = functionArgumentCost(candidate, name, args);
+        if (cost < 0) continue;
+        if (!best || cost < bestCost) {
+            best = candidate;
+            bestCost = cost;
+            ambiguous = false;
+        } else if (cost == bestCost) ambiguous = true;
+    }
+    return best;
+}
+
 FunctionSymbol* SymbolTable::lookupFunction(const std::string& name, const std::vector<std::unique_ptr<Type>>& argTypes) {
     // Innermost scope first; within a scope the overload needing the least conversion wins.
     Scope* curScope = this->currentScope;

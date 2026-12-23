@@ -1483,8 +1483,82 @@ bool TypeChecker::checkClassOperatorOperand(const std::string& op, const Type* l
     return false;
 }
 
+static bool isOperatorName(const std::string& name) {
+    return name.size() > 8 && name.rfind("operator", 0) == 0 &&
+        !std::isalnum(static_cast<unsigned char>(name[8])) && name[8] != '_';
+}
+
+static bool isOperatorRecord(const Type& type) {
+    return type.getKind() == Type::Kind::CLASS && type.getName() != "Nat" && type.getName() != "String";
+}
+
+FunctionDeclarationNode* TypeChecker::matchOperatorTemplate(const std::string& name, Type& lhs,
+                                                            Type* rhs, bool& ambiguous) {
+    for (auto& entry : operatorInstances) {
+        auto* fn = static_cast<FunctionDeclarationNode*>(entry.get());
+        if (fn->name == name && fn->parameters.size() == (rhs ? 2 : 1) &&
+            fn->parameters[0]->getType()->getName() == lhs.getName() &&
+            (!rhs || fn->parameters[1]->getType()->getName() == rhs->getName())) return fn;
+    }
+    std::unique_ptr<FunctionDeclarationNode> match;
+    for (auto& entry : operatorTemplates) {
+        auto& declaration = static_cast<TemplateDeclarationNode&>(*entry);
+        auto& function = static_cast<FunctionDeclarationNode&>(*declaration.declaration);
+        if (function.name != name) continue;
+        auto instance = specializeOperator(declaration, lhs, rhs);
+        if (!instance) continue;
+        if (match) {
+            ambiguous = true;
+            return nullptr;
+        }
+        match = std::move(instance);
+    }
+    auto* result = match.get();
+    if (result) operatorInstances.push_back(std::move(match));
+    return result;
+}
+
+bool TypeChecker::resolveOperator(ASTNode& node, const std::string& op, bool custom, bool& global,
+                                  ASTNode* lhs, ASTNode* rhs) {
+    auto left = lhs ? lhs->getType() : nullptr;
+    auto right = rhs ? rhs->getType() : nullptr;
+    if (!left || (rhs && !right)) return false;
+    if (!custom && left->getKind() != Type::Kind::CLASS && (!right || right->getKind() != Type::Kind::CLASS))
+        return false;
+    auto& table = CodeGenerator::getInstance().symbolTable;
+    bool ambiguous, member;
+    auto* symbol = table.lookupOperator(op, *left, right.get(), ambiguous, member);
+    if (member) return false;
+    FunctionDeclarationNode* instance = nullptr;
+    if (!symbol && !operatorTemplates.empty() &&
+        (table.lookupClass(left->getName()) || (right && table.lookupClass(right->getName()))))
+        instance = matchOperatorTemplate("operator" + op, *left, right.get(), ambiguous);
+    if ((!symbol && !instance) || ambiguous) {
+        if (custom || ambiguous) {
+            reportError(std::string("Type error: ") + (ambiguous ? "ambiguous" : "no matching") + " operator '" + op + "'");
+            return true;
+        }
+        return false;
+    }
+    global = true;
+    node.type = instance ? instance->returnType->clone()
+                         : static_cast<FunctionType*>(symbol->type.get())->returnType->clone();
+    for (auto* operand : {lhs, rhs}) {
+        if (!operand || !isMoveCheckedType(operand->getType().get())) continue;
+        if (isFieldPath(operand)) checkOwnedValueUse(operand, "the operator '" + op + "'");
+        else if (auto* id = dynamic_cast<IdentifierNode*>(operand)) markMoved(id->value);
+    }
+    return true;
+}
+
 void TypeChecker::visit(BinaryExpressionNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    if (node.left) node.left->accept(*this);
+    const bool shortCircuit = node.op == "and" || node.op == "or" || node.op == "&&" || node.op == "||";
+    if (shortCircuit) forgetMutableShapes();
+    if (node.right) node.right->accept(*this);
+    if (shortCircuit) forgetMutableShapes();
+    if (resolveOperator(node, node.op, node.customOperator, node.globalOperator, node.left.get(), node.right.get())) return;
     narrowFloatOperands(node);
     visitBinaryExpression(node);
     if (node.op == "@" || node.op == "inner" || node.op == "outer" || node.op == "tensor" ||
@@ -1527,11 +1601,6 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
 }
 
 void TypeChecker::narrowFloatOperands(BinaryExpressionNode& node) {
-    if (node.left) node.left->accept(*this);
-    const bool shortCircuit = node.op == "and" || node.op == "or" || node.op == "&&" || node.op == "||";
-    if (shortCircuit) forgetMutableShapes();
-    if (node.right) node.right->accept(*this);
-    if (shortCircuit) forgetMutableShapes();
     const std::string& op = node.op;
     const bool numeric = op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "**" ||
         op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=";
@@ -1572,7 +1641,6 @@ void TypeChecker::narrowFloatOperands(BinaryExpressionNode& node) {
 }
 
 void TypeChecker::visitBinaryExpression(BinaryExpressionNode& node) {
-    // The operands were visited by narrowFloatOperands.
     if (node.left && node.right) {
         auto leftType = node.left->getType();
         auto rightType = node.right->getType();
@@ -1630,6 +1698,9 @@ void TypeChecker::visit(ProgramNode& node) {
     enterOwnershipScope();
     std::unordered_map<std::string, size_t> functionCounts;
     std::set<std::string> shapeFunctions;
+    std::set<std::vector<std::string>> operators;
+    operatorTemplates.clear();
+    operatorInstances.clear();
     for (auto& statement : node.statements) {
         ASTNode* declaration = statement.get();
         while (auto* attribute = dynamic_cast<AttributeNode*>(declaration)) declaration = attribute->target.get();
@@ -1668,6 +1739,20 @@ void TypeChecker::visit(ProgramNode& node) {
     });
     indexCallSignatures(&node);
     expandTemplateBodies(&node, callReport());
+    for (auto& statement : node.statements) {
+        auto* declaration = dynamic_cast<TemplateDeclarationNode*>(statement.get());
+        if (!declaration) continue;
+        auto* fn = dynamic_cast<FunctionDeclarationNode*>(declaration->declaration.get());
+        if (!fn || !isOperatorName(fn->name)) continue;
+        bool hasRecord = false;
+        for (auto& parameter : fn->parameters) {
+            auto type = parameter->getType();
+            if (type->getKind() == Type::Kind::GENERIC || isOperatorRecord(*type)) hasRecord = true;
+        }
+        if (!hasRecord) reportError("Type error: " + fn->name + " requires a user-defined operand");
+        operatorTemplates.push_back(std::move(statement));
+    }
+    node.statements.erase(std::remove(node.statements.begin(), node.statements.end(), nullptr), node.statements.end());
     // Templates and class names first, so that applied template types in signatures (`Opt<Int>`) can
     // be resolved to their instance classes before function signatures are registered.
     for (auto& stmt : node.statements) {
@@ -1731,7 +1816,18 @@ void TypeChecker::visit(ProgramNode& node) {
         if (auto* functionNode = dynamic_cast<FunctionDeclarationNode*>(stmtNode)) {
             if (functionCounts[functionNode->name] == 1) constantFunctions.emplace(functionNode->name, functionNode);
             if (functionNode->isSpecification) specificationFunctions.insert(functionNode->name);
-            ensureFunctionSymbol(*functionNode);
+            if (isOperatorName(functionNode->name)) {
+                auto type = functionNode->getType();
+                const auto& params = static_cast<const FunctionType&>(*type).parameterTypes;
+                std::vector<std::string> key{functionNode->name};
+                bool userType = false;
+                for (const auto& param : params) {
+                    key.push_back(param->getName());
+                    if (isOperatorRecord(*param)) userType = true;
+                }
+                if (!userType) reportError("Type error: " + functionNode->name + " requires a user-defined operand");
+                if (!operators.insert(key).second) reportError("Type error: duplicate " + functionNode->name + " overload");
+            }
             auto* symbol = ensureFunctionSymbol(*functionNode);
             if (!importedFunction && functionNode->body && !functionNode->isExternal &&
                 !functionNode->isIntrinsic && !functionNode->isAsync && !functionNode->isUnsafe) {
@@ -1773,6 +1869,18 @@ void TypeChecker::visit(ProgramNode& node) {
             stmt->accept(*this);
         }
     }
+    for (size_t i = 0; i < operatorInstances.size() && !hasErrors(); ++i) {
+        auto& fn = static_cast<FunctionDeclarationNode&>(*operatorInstances[i]);
+        for (auto& parameter : fn.parameters) {
+            auto type = parameter->getType();
+            std::string base;
+            std::vector<std::unique_ptr<Type>> args;
+            if (templateInstanceArguments(type->getName(), &base, &args)) instantiateTemplateClass(base, args);
+        }
+        fn.accept(*this);
+    }
+    for (auto& instance : operatorInstances) node.statements.push_back(std::move(instance));
+    operatorInstances.clear();
     if (nextMacroBinding && !hasErrors()) {
         ast_walk::walk(&node, nullptr, [](ASTNode*, std::unique_ptr<ASTNode>* slot) {
             while (slot && *slot) {
@@ -3802,6 +3910,7 @@ void TypeChecker::visit(UnaryExpressionNode& node) {
     if (node.expression) {
         node.expression->accept(*this);
     }
+    if (resolveOperator(node, node.op, node.customOperator, node.globalOperator, node.expression.get(), nullptr)) return;
     if (node.op == "*") {
         auto exprType = node.expression ? node.expression->getType() : std::make_unique<UnknownType>();
         if (!exprType || exprType->getKind() != Type::Kind::UNSAFE_POINTER) {

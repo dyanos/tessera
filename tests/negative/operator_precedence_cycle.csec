@@ -1,0 +1,3 @@
+precedencegroup A { higherThan: B; }
+precedencegroup B { higherThan: A; }
+def main(): Int = 0

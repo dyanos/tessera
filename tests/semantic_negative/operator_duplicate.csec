@@ -1,0 +1,4 @@
+struct Item(value: Int) {}
+def operator *(a: Int, b: Item): Int = 0
+def operator *(a: Int, b: Item): Int = 1
+def main(): Int = 0

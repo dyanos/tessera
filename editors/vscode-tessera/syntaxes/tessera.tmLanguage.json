@@ -135,6 +135,10 @@
     "declarations": {
       "patterns": [
         {
+          "name": "storage.modifier.tessera",
+          "match": "(?<!\\.)\\b(?:(?:infix|prefix|postfix)(?=\\s+operator\\b)|precedencegroup(?=\\s+\\w+\\s*\\{)|(?:higherThan|lowerThan|associativity)(?=\\s*:))"
+        },
+        {
           "match": "(?<![A-Za-z0-9_\\x80-\\x{10FFFF}])(def)\\s+(?!operator\\s*[^\\w\\s(])([A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*)",
           "captures": {
             "1": { "name": "storage.type.function.tessera" },
@@ -242,6 +246,10 @@
     },
     "operators": {
       "patterns": [
+        {
+          "name": "keyword.operator.tessera",
+          "match": "[\\x{2200}-\\x{22ff}\\x{2a00}-\\x{2aff}]+"
+        },
         {
           "name": "keyword.operator.word.tessera",
           "match": "(?<=[\\w\\])}\"']\\s)\\s*\\b(?:is|in|notin|subset|superset|properSubset|properSuperset|union|diff|without|symdiff|intersect|inner|outer|tensor|div|mod|implies|iff)\\b"

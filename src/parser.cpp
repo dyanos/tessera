@@ -14,7 +14,130 @@
 
 // parser占쏙옙占쏙옙占쏙옙 parsing占쏙옙 占쏙옙占쏙옙構占? symbol 占쏙옙占?占쏙옙 占싯삼옙占쏙옙 codegen占쌀띰옙 占쏙옙占?
 Parser::Parser(std::vector<Token>& tokens)
-	: tokens(tokens), position(0) {}
+	: tokens(tokens), position(0), operatorGroups(builtinOperatorGroups()) {
+    for (const auto* op : {"*", "**", "/", "%", "@", "inner", "outer", "tensor", "intersect", "div", "mod"})
+        infixGroups.emplace(op, "Multiplication");
+    for (const auto* op : {"+", "-", "union", "diff", "without", "symdiff"})
+        infixGroups.emplace(op, "Addition");
+    for (const auto* op : {"<<", ">>"}) infixGroups.emplace(op, "Shift");
+    operatorGroups.at("Multiplication").lower.insert("Shift");
+}
+
+void Parser::collectOperatorDeclarations() {
+    std::vector<std::pair<std::string, std::string>> lowerThan;
+    std::unordered_set<std::string> symbols;
+    size_t maxLength = 0;
+    int depth = 0;
+    bool found = false;
+    auto identifier = [&]() {
+        expect(TokenType::IDENTIFIER);
+        return previous().value;
+    };
+    auto adjacent = [](const Token& a, const Token& b) {
+        return a.line == b.line && a.column + static_cast<int>(a.value.size()) == b.column;
+    };
+    while (!isAtEnd()) {
+        const auto start = position;
+        if (depth == 0 && checkWord("precedencegroup") && peek(1).type == TokenType::IDENTIFIER) {
+            advance();
+            auto name = identifier();
+            if (!operatorGroups.emplace(name, OperatorGroup{}).second)
+                error("Duplicate precedence group " + name);
+            auto& group = operatorGroups.at(name);
+            expect(TokenType::OPERATOR, "{");
+            bool hasAssociativity = false;
+            while (!match(TokenType::OPERATOR, "}")) {
+                const auto field = identifier();
+                expect(TokenType::OPERATOR, ":");
+                if (field == "associativity") {
+                    if (hasAssociativity) error("Duplicate associativity");
+                    hasAssociativity = true;
+                    if (!checkWord("left") && !checkWord("right") && !checkWord("none"))
+                        error("Expected left, right or none");
+                    group.associativity = advance().value;
+                } else if (field == "higherThan" || field == "lowerThan") {
+                    do {
+                        auto target = identifier();
+                        if (field == "higherThan") group.lower.insert(target);
+                        else lowerThan.emplace_back(target, name);
+                    } while (match(TokenType::OPERATOR, ","));
+                } else error("Unknown precedence group field " + field);
+                expect(TokenType::OPERATOR, ";");
+            }
+        } else if (depth == 0 && (checkWord("prefix") || checkWord("postfix") || checkWord("infix"))
+                && peek(1).type == TokenType::KEYWORD && peek(1).value == "operator") {
+            const auto fixity = advance().value;
+            advance();
+            std::string symbol;
+            const auto first = position;
+            while (check(TokenType::OPERATOR) && (position == first || adjacent(previous(), peek()))) {
+                const auto& part = peek().value;
+                if (part.empty() || (static_cast<unsigned char>(part.front()) < 128 &&
+                    part.find_first_not_of("+-*/%&|^~!=<>@") != std::string::npos)) break;
+                symbol += advance().value;
+            }
+            if (symbol.empty()) error("Expected operator symbol");
+            if (position == first + 1 && static_cast<unsigned char>(symbol.front()) < 128) {
+                if (fixity != "prefix" || (symbol != "~" && symbol != "!" && symbol != "+" &&
+                    symbol != "-" && symbol != "*")) error("Cannot redeclare built-in operator " + symbol);
+            }
+            if (!symbols.insert(symbol).second) error("Duplicate operator declaration " + symbol);
+            maxLength = std::max(maxLength, symbol.size());
+            if (fixity == "infix") {
+                expect(TokenType::OPERATOR, ":");
+                infixGroups.emplace(symbol, identifier());
+            } else {
+                (fixity == "prefix" ? customPrefix : customPostfix).insert(symbol);
+            }
+            expect(TokenType::OPERATOR, ";");
+        } else {
+            if (check(TokenType::OPERATOR, "{")) ++depth;
+            if (check(TokenType::OPERATOR, "}") && depth) --depth;
+            advance();
+            continue;
+        }
+        found = true;
+        for (auto i = start; i < position; ++i) tokens[i].type = TokenType::COMMENT;
+    }
+    position = 0;
+    if (!found) return;
+    for (const auto& [higher, lower] : lowerThan) {
+        if (!operatorGroups.count(higher)) error("Unknown precedence group " + higher);
+        operatorGroups.at(higher).lower.insert(lower);
+    }
+    std::string diagnostic;
+    if (!resolveOperatorGroups(operatorGroups, diagnostic)) error(diagnostic);
+    for (const auto& [symbol, group] : infixGroups)
+        if (!operatorGroups.count(group)) error("Unknown precedence group " + group);
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].type != TokenType::OPERATOR) continue;
+        auto candidate = tokens[i].value;
+        size_t end = i;
+        for (size_t j = i + 1; j < tokens.size() && candidate.size() < maxLength &&
+                tokens[j].type == TokenType::OPERATOR && adjacent(tokens[j - 1], tokens[j]); ++j) {
+            candidate += tokens[j].value;
+            if (symbols.count(candidate)) end = j;
+        }
+        for (auto j = i + 1; j <= end; ++j) {
+            tokens[i].value += tokens[j].value;
+            tokens[j].type = TokenType::COMMENT;
+        }
+        i = end;
+    }
+    tokens.erase(std::remove_if(tokens.begin(), tokens.end(), [](const Token& token) {
+        return token.type == TokenType::COMMENT;
+    }), tokens.end());
+}
+
+void Parser::validateGlobalOperator(const FunctionDeclarationNode& function) {
+    const auto op = function.name.substr(8);
+    const auto count = function.parameters.size();
+    if (count == 1 && (customPrefix.count(op) || customPostfix.count(op) ||
+            op == "+" || op == "-" || op == "!" || op == "~" || op == "*")) return;
+    if (count == 2 && (infixGroups.count(op) || op == "<" || op == ">" || op == "<=" ||
+            op == ">=" || op == "==" || op == "!=" || op == "&" || op == "|" || op == "^")) return;
+    error("Undeclared operator or wrong operand count for " + op);
+}
 
 std::unique_ptr<ASTNode> Parser::parse(bool recover) {
 	recoverErrors = recover;
@@ -23,6 +146,7 @@ std::unique_ptr<ASTNode> Parser::parse(bool recover) {
 	}), tokens.end());
 	auto program = std::make_unique<ProgramNode>();
 	collectMacroDefinitions();
+    collectOperatorDeclarations();
 	while (!isAtEnd()) {
 		if (check(TokenType::OPERATOR, "[%")) {
 			parseSpecificationDeclarations(program->statements);
@@ -404,7 +528,10 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 
 		// Parse the inner declaration (def, class, or struct)
 		if (match(TokenType::KEYWORD, "def")) {
-			templateNode->declaration = parseFunctionDeclaration();
+			const bool isOperator = check(TokenType::KEYWORD, "operator");
+			auto function = parseFunctionDeclaration();
+			if (isOperator) validateGlobalOperator(*function);
+			templateNode->declaration = std::move(function);
 		}
 		else if (match(TokenType::KEYWORD, "class")) {
 			templateNode->declaration = parseClassDeclaration();
@@ -518,7 +645,9 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		objectNode->isExternal = isExternal;
 	}
 	else if (match(TokenType::KEYWORD, "def")) {
+        const bool isOperator = check(TokenType::KEYWORD, "operator");
 		auto targetNode = parseFunctionDeclaration(isExternal);
+        if (isOperator) validateGlobalOperator(*targetNode);
 		targetNode->isExternal = isExternal;
 		targetNode->isConstexpr = isConstexpr;
 		if (isConstexpr) targetNode->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};

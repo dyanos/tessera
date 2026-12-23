@@ -1,0 +1,37 @@
+precedencegroup Join {
+    higherThan: Multiplication;
+    associativity: right;
+}
+
+infix operator ⊗: Join;
+precedencegroup Combine {
+    higherThan: Addition;
+    lowerThan: Multiplication;
+    associativity: left;
+}
+infix operator ⊕: Combine;
+prefix operator ~;
+postfix operator !!;
+
+struct Digit(value: Int) {
+    def operator *(rhs: Int): Int = value * rhs
+}
+
+def operator *(lhs: Int, rhs: Digit): Int = rhs * lhs
+def operator *(lhs: Digit, rhs: Digit): Int = lhs.value * rhs.value
+def operator ⊗(lhs: Digit, rhs: Digit): Digit = new Digit(lhs.value * 10 + rhs.value)
+def operator ⊕(lhs: Digit, rhs: Int): Digit = new Digit(lhs.value * 10 + rhs)
+def operator ~(x: Digit): Int = 9 - x.value
+def operator !!(x: Digit): Int = x.value + 1
+
+def main(): Int {
+    val a = new Digit(2);
+    val b = new Digit(3);
+    val c = new Digit(4);
+    if (10 * a != 20 or a * 10 != 20 or a * b != 6) { return 1; }
+    if (2 * a ⊗ b ⊗ c != 108) { return 2; }
+    if (((a ⊗ b) ⊗ c).value != 234) { return 3; }
+    if (~a != 7 or b!! != 4) { return 4; }
+    if ((a ⊕ 3 ⊕ 2 * 2).value != 234) { return 5; }
+    return 0;
+}

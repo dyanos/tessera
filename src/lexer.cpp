@@ -47,6 +47,13 @@ bool consumeUtf8CodePoint(const std::string& text, size_t pos, int* outLen) {
     return true;
 }
 
+bool isMathOperator(const std::string& text, size_t pos) {
+    if (pos + 3 > text.size() || static_cast<unsigned char>(text[pos]) != 0xe2) return false;
+    const unsigned char middle = text[pos + 1];
+    return ((middle >= 0x88 && middle <= 0x8b) || (middle >= 0xa8 && middle <= 0xab))
+        && isUtf8Continuation(text[pos + 2]);
+}
+
 bool isBlank(const std::string& text) {
     for (char ch : text) {
         if (!std::isspace(static_cast<unsigned char>(ch))) return false;
@@ -536,6 +543,11 @@ bool Lexer::matchNumberLiteral(std::vector<Token>& tokens) {
 }
 
 bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {
+    if (isMathOperator(source, position)) {
+        tokens.push_back(Token{TokenType::OPERATOR, source.substr(position, 3), line, column});
+        advance(3);
+        return true;
+    }
     unsigned char first = static_cast<unsigned char>(peek());
     bool startsWithAsciiIdentifier = isAsciiIdentifierStart(first);
     bool startsWithUtf8 = first >= 0x80;
@@ -563,6 +575,7 @@ bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {
             continue;
         }
         if (ch >= 0x80) {
+            if (isMathOperator(source, position)) break;
             int len = 0;
             if (!consumeUtf8CodePoint(source, position, &len)) {
                 break;

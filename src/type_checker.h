@@ -76,6 +76,7 @@ public:
     // 이항 표현식 노드를 방문합니다.
     void visit(BinaryExpressionNode& node) override;
     void narrowFloatOperands(BinaryExpressionNode& node);
+    bool resolveOperator(ASTNode& node, const std::string& op, bool custom, bool& global, ASTNode* lhs, ASTNode* rhs);
     void visitBinaryExpression(BinaryExpressionNode& node);
 
     // 할당 노드를 방문합니다.
@@ -158,6 +159,9 @@ public:
 	CallReport callReport();
 
 private:
+    std::vector<std::unique_ptr<ASTNode>> operatorTemplates;
+    std::vector<std::unique_ptr<ASTNode>> operatorInstances;
+    FunctionDeclarationNode* matchOperatorTemplate(const std::string& name, Type& lhs, Type* rhs, bool& ambiguous);
     struct Borrow {
         size_t scopeDepth;
         bool isMutable;

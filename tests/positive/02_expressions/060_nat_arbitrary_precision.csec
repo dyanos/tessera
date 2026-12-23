@@ -29,7 +29,10 @@ def main(): Int {
     val big: Nat = 123456789012345678901234567890;
     val ok4: Boolean = (big + 1 == "123456789012345678901234567891");
 
-    if (ok1 and ok2 and ok3 and ok4) {
+    val scaled = big * 10;
+    val ok5: Boolean = (scaled == "1234567890123456789012345678900") and (10 * big == scaled);
+
+    if (ok1 and ok2 and ok3 and ok4 and ok5) {
         return 0;
     }
     return 1;

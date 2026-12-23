@@ -543,56 +543,6 @@ std::unique_ptr<ASTNode> Parser::parsePrimaryExpression() {
 	}
 }
 
-std::unique_ptr<ASTNode> Parser::parseMulDivExpression() {
-	std::unique_ptr<ASTNode> expr = parsePrefixExpression();
-	while (true) {
-        bool matched = match(TokenType::OPERATOR, "*") ||
-            match(TokenType::OPERATOR, "**") ||
-            match(TokenType::OPERATOR, "/") ||
-            match(TokenType::OPERATOR, "%") ||
-            match(TokenType::OPERATOR, "@");
-        if (!matched &&
-            (check(TokenType::IDENTIFIER, "inner") ||
-             check(TokenType::IDENTIFIER, "outer") ||
-             check(TokenType::IDENTIFIER, "tensor") ||
-             check(TokenType::IDENTIFIER, "intersect") ||
-             check(TokenType::IDENTIFIER, "div") ||
-             check(TokenType::IDENTIFIER, "mod"))) {
-            advance();
-            matched = true;
-        }
-        if (!matched) {
-            break;
-        }
-		std::string op = previous().value;
-		auto rightCopy = requireOperand(parsePrefixExpression(), op);
-		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
-	}
-	return expr;
-}
-
-std::unique_ptr<ASTNode> Parser::parseAddSubExpression() {
-	std::unique_ptr<ASTNode> expr = parseMulDivExpression();
-	while (true) {
-        bool matched = match(TokenType::OPERATOR, "+") || match(TokenType::OPERATOR, "-");
-        if (!matched &&
-            (check(TokenType::IDENTIFIER, "union") ||
-             check(TokenType::IDENTIFIER, "diff") ||
-             check(TokenType::IDENTIFIER, "without") ||
-             check(TokenType::IDENTIFIER, "symdiff"))) {
-            advance();
-            matched = true;
-        }
-        if (!matched) {
-            break;
-        }
-		std::string op = previous().value;
-		auto rightCopy = requireOperand(parseMulDivExpression(), op);
-		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
-	}
-	return expr;
-}
-
 std::unique_ptr<ASTNode> Parser::parseComparisonExpression() {
 	std::unique_ptr<ASTNode> expr = parseShiftExpression();
 	std::vector<std::unique_ptr<ASTNode>> chainOperands;
@@ -631,14 +581,31 @@ std::unique_ptr<ASTNode> Parser::parseComparisonExpression() {
 	return expr;
 }
 
-std::unique_ptr<ASTNode> Parser::parseShiftExpression() {
-	std::unique_ptr<ASTNode> expr = parseAddSubExpression();
-	while (match(TokenType::OPERATOR, "<<") || match(TokenType::OPERATOR, ">>")) {
-		std::string op = previous().value;
-		auto rightCopy = requireOperand(parseAddSubExpression(), op);
-		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
-	}
-	return expr;
+std::unique_ptr<ASTNode> Parser::parseShiftExpression(const std::string& parent) {
+    auto expr = parsePrefixExpression();
+    while (check(TokenType::OPERATOR) || check(TokenType::IDENTIFIER)) {
+        auto it = infixGroups.find(peek().value);
+        if (it == infixGroups.end()) break;
+        const auto& group = it->second;
+        if (!parent.empty()) {
+            const auto& outer = operatorGroups.at(parent);
+            if (parent == group) {
+                if (outer.associativity == "none") error("Non-associative operator requires parentheses");
+                if (outer.associativity == "left") break;
+            } else if (outer.lower.count(group)) {
+                break;
+            } else if (!operatorGroups.at(group).lower.count(parent)) {
+                error("Unordered precedence groups " + parent + " and " + group + " require parentheses");
+            }
+        }
+        const auto token = advance();
+        auto rhs = requireOperand(parseShiftExpression(group), token.value);
+        auto node = std::make_unique<BinaryExpressionNode>(std::move(expr), token.value, std::move(rhs));
+        node->customOperator = token.type == TokenType::OPERATOR && token.value.size() > 1 &&
+            token.value != "**" && token.value != "<<" && token.value != ">>";
+        expr = std::move(node);
+    }
+    return expr;
 }
 
 std::unique_ptr<ASTNode> Parser::parseEqualityExpression() {
@@ -763,6 +730,12 @@ std::unique_ptr<ASTNode> Parser::parseBitwiseAndExpression() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseUnaryExpression() {
+    if (check(TokenType::OPERATOR) && customPrefix.count(peek().value)) {
+        const auto op = advance().value;
+        auto node = std::make_unique<UnaryExpressionNode>(op, requireOperand(parsePostfixExpression(), op));
+        node->customOperator = op.size() > 1;
+        return node;
+    }
 	if (match(TokenType::OPERATOR, "-") ||
 		match(TokenType::OPERATOR, "+") ||
 		match(TokenType::OPERATOR, "*") ||
@@ -782,7 +755,12 @@ std::unique_ptr<ASTNode> Parser::parseUnaryExpression() {
 std::unique_ptr<ASTNode> Parser::parsePostfixExpression() {
 	auto expr = parseUnaryExpression();
 	while (true) {
-		if (match(TokenType::OPERATOR, "++") || match(TokenType::OPERATOR, "--")) {
+		if (check(TokenType::OPERATOR) && customPostfix.count(peek().value)) {
+            auto node = std::make_unique<UnaryExpressionNode>(advance().value, std::move(expr));
+            node->customOperator = true;
+            expr = std::move(node);
+        }
+        else if (match(TokenType::OPERATOR, "++") || match(TokenType::OPERATOR, "--")) {
 			std::string op = previous().value;
 			expr = std::make_unique<PostfixExpressionNode>(op, std::move(expr));
 		}

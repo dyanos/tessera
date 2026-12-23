@@ -1,0 +1,23 @@
+prefix operator ~~~;
+
+class Amount(value: Int) {}
+struct UnitCount(value: Int) {
+    def operator *(rhs: Int): Int = value * rhs
+}
+
+def operator *(a: Int, b: Amount): Amount = new Amount(a * b.value)
+def operator *(a: UnitCount, b: Int): Int = 0
+def operator *(a: Int, b: UnitCount): Int = a * b.value
+def operator *(a: Long, b: UnitCount): Int = 0
+def operator +(a: UnitCount, b: UnitCount): String = "sum"
+def operator ~~~(a: UnitCount): Int = a.value + 10
+
+def main(): Int {
+    val a = new Amount(4);
+    val scaled = 10 * a;
+    val b = new UnitCount(3);
+    if (scaled.value != 40 or b * 10 != 30 or 10 * b != 30) { return 1; }
+    if ((b + b) + "!" != "sum!") { return 2; }
+    if (~~~b != 13) { return 3; }
+    return 0;
+}

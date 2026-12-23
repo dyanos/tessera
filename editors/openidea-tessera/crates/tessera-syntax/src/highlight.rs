@@ -187,6 +187,10 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                 let after_dot = prev_text == ".";
                 Some(if prev_text == "\\" && prev.is_some_and(|p| p.range.end == t.range.start) {
                     Class::Macro
+                } else if !after_dot && ((matches!(word, "prefix" | "infix" | "postfix") && next_text == "operator")
+                    || (word == "precedencegroup" && sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{"))
+                    || (matches!(word, "higherThan" | "lowerThan" | "associativity") && next_text == ":")) {
+                    Class::Keyword
                 } else if word == "typed" && next_text == "macro" {
                     typed_header = true;
                     Class::Keyword
@@ -364,6 +368,9 @@ mod tests {
 
     #[test]
     fn contextual_words() {
+        assert_eq!(class_of("infix operator ⊗: Multiplication;", "infix"), Some(Class::Keyword));
+        assert_ne!(class_of("val infix = 1;", "infix"), Some(Class::Keyword));
+        assert_eq!(class_of("a⊗b", "⊗"), Some(Class::Operator));
         assert_eq!(class_of("partial class A {}", "partial"), Some(Class::Keyword));
         assert_eq!(class_of("partial /* part */ struct B {}", "partial"), Some(Class::Keyword));
         assert_eq!(class_of("val partial = 1;", "partial"), None);

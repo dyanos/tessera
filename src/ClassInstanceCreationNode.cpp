@@ -27,6 +27,7 @@
 
 #include "utils.h"
 #include "ast_walk.h"
+#include "interfaces.h"
 
 namespace {
 std::string mangleTemplateClassName(const std::string& className,
@@ -344,6 +345,14 @@ void substituteTemplateConstants(ASTNode* node,
     }
 }
 
+void substituteFunctionBinding(FunctionDeclarationNode& function, const TemplateBinding& binding) {
+    for (auto& param : function.parameters) {
+        if (auto* parameter = dynamic_cast<ParameterNode*>(param.get())) resolveTemplateType(parameter->type, binding);
+    }
+    resolveTemplateType(function.returnType, binding);
+    substituteTemplateBinding(function.body.get(), binding);
+}
+
 void substituteClassTemplateArguments(ClassDeclarationNode* classDecl, const TemplateBinding& binding) {
     if (!classDecl) {
         return;
@@ -375,14 +384,7 @@ void substituteClassTemplateArguments(ClassDeclarationNode* classDecl, const Tem
         if (!methodNode) {
             continue;
         }
-        for (auto& param : methodNode->parameters) {
-            auto* paramNode = dynamic_cast<ParameterNode*>(param.get());
-            if (paramNode) {
-                resolveTemplateType(paramNode->type, binding);
-            }
-        }
-        resolveTemplateType(methodNode->returnType, binding);
-        substituteTemplateBinding(methodNode->body.get(), binding);
+        substituteFunctionBinding(*methodNode, binding);
     }
 }
 
@@ -865,6 +867,48 @@ static bool isConcreteType(const Type* type) {
 static void normalizeType(std::unique_ptr<Type>& type) {
     static const TemplateBinding none;
     if (type && isConcreteType(type.get())) resolveTemplateType(type, none);
+}
+
+std::unique_ptr<FunctionDeclarationNode> specializeOperator(TemplateDeclarationNode& declaration,
+                                                           Type& lhs, Type* rhs) {
+    auto* function = dynamic_cast<FunctionDeclarationNode*>(declaration.declaration.get());
+    if (!function || function->parameters.size() != (rhs ? 2 : 1)) return nullptr;
+    TemplateBinding binding;
+    for (const auto& param : declaration.templateParams) binding.names.push_back(param.name);
+    binding.arguments.resize(binding.names.size());
+    auto match = [&](auto&& self, Type& pattern, Type& actual) -> bool {
+        for (size_t i = 0; i < binding.names.size(); ++i) {
+            if (pattern.getName() != binding.names[i]) continue;
+            auto& argument = binding.arguments[i];
+            if (argument) return argument->getName() == actual.getName();
+            argument = actual.clone();
+            return true;
+        }
+        auto* generic = dynamic_cast<GenericType*>(&pattern);
+        if (!generic) return pattern.getName() == actual.getName();
+        std::string base;
+        std::vector<std::unique_ptr<Type>> arguments;
+        if (!templateInstanceArguments(actual.getName(), &base, &arguments) ||
+            base != generic->getName() || arguments.size() != generic->typeArguments.size()) return false;
+        for (size_t i = 0; i < arguments.size(); ++i) {
+            if (!self(self, *generic->typeArguments[i], *arguments[i])) return false;
+        }
+        return true;
+    };
+    for (size_t i = 0; i < function->parameters.size(); ++i) {
+        auto pattern = function->parameters[i]->getType();
+        if (!pattern || !match(match, *pattern, i ? *rhs : lhs)) return nullptr;
+    }
+    for (size_t i = 0; i < binding.arguments.size(); ++i) {
+        if (!binding.arguments[i]) return nullptr;
+        if (!declaration.templateParams[i].isType)
+            binding.constants[binding.names[i]] = binding.arguments[i]->getName();
+        for (const auto& bound : declaration.templateParams[i].bounds)
+            if (!implementsInterface(binding.arguments[i].get(), bound)) return nullptr;
+    }
+    auto instance = std::make_unique<FunctionDeclarationNode>(*function);
+    substituteFunctionBinding(*instance, binding);
+    return instance;
 }
 
 void normalizeAppliedTemplateTypes(ASTNode* root) {

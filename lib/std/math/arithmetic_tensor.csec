@@ -1,0 +1,90 @@
+import std.math.valuation
+
+infix operator ⊗: Multiplication;
+infix operator ⊕: Addition;
+
+def tensorLogSum(x: Double, y: Double): Double {
+    if (x == y) { return x + ln(2.0); }
+    if (x > y) { return x + ln(1.0 + exp(y - x)); }
+    return y + ln(1.0 + exp(x - y));
+}
+
+struct TensorMeasure(rank: Int, rankModP: Int, local: Double, logNorm: Double) {
+    def geometric(): Double = ln(1.0 * rank)
+    def loss(): Double = ln(1.0 * rank) - local
+}
+
+struct SmithPair(first: Long, second: Long) {
+    def rank(): Int {
+        if (first == 0) { return 0; }
+        if (second == 0) { return 1; }
+        return 2;
+    }
+
+    def rankAt(p: Long): Int {
+        val prime = csec_alg_require_prime(p);
+        var r = 0;
+        if (first % prime != 0) { r = r + 1; }
+        if (second % prime != 0) { r = r + 1; }
+        return r;
+    }
+
+    def localValue(p: Long, scale: Double): Double {
+        val step = -scale * ln(1.0 * csec_alg_require_prime(p));
+        if (first == 0) { return ln(0.0); }
+        val x = step * primeMultiplicity(first, p);
+        if (second == 0) { return x; }
+        return tensorLogSum(x, step * primeMultiplicity(second, p));
+    }
+}
+
+struct ArithmeticTensor(a: Int, b: Int, c: Int, d: Int) {
+    def entry(i: Int, j: Int): Long {
+        if (i == 0 and j == 0) { return a; }
+        if (i == 0 and j == 1) { return b; }
+        if (i == 1 and j == 0) { return c; }
+        return d;
+    }
+
+    def smith(): SmithPair {
+        val g = gcdLong(gcdLong(a, b), gcdLong(c, d));
+        if (g == 0) { return new SmithPair(0, 0); }
+        val x: Long = a;
+        val y: Long = b;
+        val det = x * d - y * c;
+        if (det < 0) { return new SmithPair(g, (-det) / g); }
+        return new SmithPair(g, det / g);
+    }
+
+    def measure(p: Long, scale: Double): TensorMeasure {
+        val s = this.smith();
+        val square = 1.0 * a * a + 1.0 * b * b + 1.0 * c * c + 1.0 * d * d;
+        return new TensorMeasure(s.rank(), s.rankAt(p), s.localValue(p, scale), 0.5 * ln(square));
+    }
+}
+
+struct BlockTensor(left: ArithmeticTensor, right: ArithmeticTensor, directSum: Boolean) {
+    def entry(i: Int, j: Int): Long {
+        if (directSum) {
+            if (i < 2 and j < 2) { return left.entry(i, j); }
+            if (i >= 2 and j >= 2) { return right.entry(i - 2, j - 2); }
+            return 0;
+        }
+        return left.entry(i / 2, j / 2) * right.entry(i % 2, j % 2);
+    }
+
+    def measure(p: Long, scale: Double): TensorMeasure {
+        val x = left.measure(p, scale);
+        val y = right.measure(p, scale);
+        if (directSum) {
+            val norm = 0.5 * tensorLogSum(2.0 * x.logNorm, 2.0 * y.logNorm);
+            return new TensorMeasure(x.rank + y.rank, x.rankModP + y.rankModP,
+                tensorLogSum(x.local, y.local), norm);
+        }
+        return new TensorMeasure(x.rank * y.rank, x.rankModP * y.rankModP,
+            x.local + y.local, x.logNorm + y.logNorm);
+    }
+}
+
+def operator ⊗(x: ArithmeticTensor, y: ArithmeticTensor): BlockTensor = new BlockTensor(x, y, false)
+def operator ⊕(x: ArithmeticTensor, y: ArithmeticTensor): BlockTensor = new BlockTensor(x, y, true)

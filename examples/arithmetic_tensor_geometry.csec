@@ -1,0 +1,39 @@
+import std.math.arithmetic_tensor
+import std.math.arithmetic_derivative
+
+def main(): Int {
+    val one = arithmeticOne();
+    val two = arithmeticPrime(2);
+    val three = arithmeticPrime(3);
+    val eight = two * two * two;
+    val nine = three * three;
+    val abc = one * eight * nine;
+    val v2 = primeMultiplicity(abc.value, 2);
+    val v3 = primeMultiplicity(abc.value, 3);
+    println("1 + 8 = 9, abc = " + abc.value);
+    println("v2(abc) = " + v2 + ", v3(abc) = " + v3);
+    println("D(1) + D(8) = " + (∂one + ∂eight) + ", D(9) = " + ∂nine);
+    println("D(8 * 9) = " + ∂(eight * nine));
+    if (v2 != 3 or v3 != 2 or ∂abc != 156) { return 1; }
+    if (∂one + ∂eight == ∂nine) { return 2; }
+
+    val a = new ArithmeticTensor(8, 0, 0, 9);
+    val b = new ArithmeticTensor(1, 0, 0, 1);
+    val factors = a.smith();
+    val atTwo = a.measure(2, 1.0);
+    val atThree = a.measure(3, 1.0);
+    val loss = atTwo.loss() + atThree.loss();
+    println("Smith factors = " + factors.first + ", " + factors.second);
+    println("Total local loss = " + loss + ", log Frobenius norm = " + atTwo.logNorm);
+    if (factors.first != 1 or factors.second != 72) { return 3; }
+    if (abs(loss - ln(3.2)) > 1.0e-10 or loss > atTwo.logNorm) { return 4; }
+
+    val product = a ⊗ b;
+    val sum = a ⊕ b;
+    val r = product.measure(2, 1.0);
+    val s = sum.measure(2, 1.0);
+    println("Rank mod 2 of tensor product = " + r.rankModP);
+    println("Rank mod 2 of direct sum = " + s.rankModP);
+    if (r.rankModP != 2 or s.rankModP != 3) { return 5; }
+    return 0;
+}

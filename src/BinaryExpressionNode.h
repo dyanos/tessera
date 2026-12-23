@@ -3,6 +3,8 @@
 
 class BinaryExpressionNode : public ASTNode {
 public:
+    bool customOperator = false;
+    bool globalOperator = false;
     BinaryExpressionNode() {
         nodeType = ASTNodeType::BINARY_EXPRESSION;
     }
@@ -13,13 +15,16 @@ public:
         nodeType = ASTNodeType::BINARY_EXPRESSION;
 	}
     BinaryExpressionNode(const BinaryExpressionNode& other)
-        : left(other.left ? other.left->clone() : nullptr),
+        : customOperator(other.customOperator), globalOperator(other.globalOperator),
+          left(other.left ? other.left->clone() : nullptr),
           op(other.op),
           right(other.right ? other.right->clone() : nullptr) {
         nodeType = ASTNodeType::BINARY_EXPRESSION;
 	}
     BinaryExpressionNode& operator=(const BinaryExpressionNode& other) {
         if (this != &other) {
+            customOperator = other.customOperator;
+            globalOperator = other.globalOperator;
             left = other.left ? other.left->clone() : nullptr;
             op = other.op;
             right = other.right ? other.right->clone() : nullptr;
