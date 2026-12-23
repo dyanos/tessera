@@ -3259,6 +3259,28 @@ void TypeChecker::visit(FunctionCallNode& node) {
         }
         if (!expandArguments(node.arguments, kind, owner, node.functionName, node.line)) return;
     }
+    node.viewReduction = false;
+    if (!cg.symbolTable.lookup(node.functionName) && !cg.symbolTable.getEnclosingClassSymbol() &&
+        node.explicitTypeArgs.empty() &&
+        ((node.functionName == "sum" && node.arguments.size() == 1) ||
+         (node.functionName == "innerProduct" && node.arguments.size() == 2))) {
+        bool eligible = true;
+        for (auto& arg : node.arguments) {
+            auto* id = dynamic_cast<IdentifierNode*>(arg.get());
+            auto* state = id ? findShapeBinding(id->value) : nullptr;
+            auto type = id ? id->getType() : nullptr;
+            auto* tensor = TensorShape::tensor(type.get());
+            if (!state || state != findOwnership(id->value) || state->viewRank != 1 ||
+                !tensor || tensor->typeArguments.empty() || tensor->typeArguments.front()->getName() != "Double")
+                eligible = false;
+        }
+        if (eligible) {
+            for (auto& arg : node.arguments) checkIdentifierUse(static_cast<IdentifierNode*>(arg.get())->value);
+            node.viewReduction = true;
+            node.type = std::make_unique<BasicType>("Real");
+            return;
+        }
+    }
     if (auto* symbol = cg.symbolTable.lookup(node.functionName)) {
         if (auto* funcType = dynamic_cast<FunctionType*>(symbol->type.get())) {
             for (const auto& parameterType : funcType->parameterTypes) {

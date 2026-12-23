@@ -1,0 +1,21 @@
+def check(end: Int): Int {
+    val m = new Tensor<Double, 4, 3>(1.0);
+    m[2, 1] = 9.0;
+    val copy = m[0:end:2, 1];
+    val expected = sum(copy);
+    val dot = innerProduct(copy, copy);
+    {
+        val v = &m[0:end:2, 1];
+        val row = &m[3, :];
+        val empty = &m[4:4, 2];
+        if (sum(v) != expected or innerProduct(v, v) != dot) { return 1; }
+        if (sum(empty) != 0.0 or innerProduct(v, empty) != 0.0) { return 2; }
+        if (innerProduct(row, v) != 10.0) { return 3; }
+    }
+    m[0, 0] = 2.0;
+    return 0;
+}
+
+def main(): Int {
+    return check(4);
+}

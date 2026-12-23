@@ -15,6 +15,7 @@ public:
         mandatory = other.mandatory;
         line = other.line;
         column = other.column;
+        viewReduction = other.viewReduction;
         this->axisChecks = other.axisChecks;
         this->nodeType = other.nodeType;
         this->functionName = other.functionName;
@@ -27,6 +28,7 @@ public:
 	}
     FunctionCallNode& operator=(const FunctionCallNode& other) {
         if (this != &other) {
+            viewReduction = other.viewReduction;
             this->axisChecks = other.axisChecks;
             this->nodeType = other.nodeType;
             this->functionName = other.functionName;
@@ -43,6 +45,7 @@ public:
         return *this;
     }
 
+    bool viewReduction = false;
     std::string functionName;
     std::vector<std::unique_ptr<ASTNode>> arguments;
     std::vector<std::unique_ptr<Type>> explicitTypeArgs;  // e.g. identity<Int>(42)

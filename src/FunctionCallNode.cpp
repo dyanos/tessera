@@ -19,6 +19,7 @@
 #include "ReturnStatementNode.h"
 #include "VariableDeclarationNode.h"
 #include "TensorRuntime.h"
+#include "ViewReduction.h"
 #include "tensor_shape.h"
 #include "type_utils.h"
 #include "tensor_builtins.h"
@@ -2071,6 +2072,12 @@ static void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
 }
 
 llvm::Value* FunctionCallNode::codegen() {
+    if (viewReduction) {
+        auto* left = arguments[0]->codegen();
+        auto* right = arguments.size() == 2 ? arguments[1]->codegen() : nullptr;
+        if (!left || (arguments.size() == 2 && !right)) return nullptr;
+        return TensorRuntime::reduceView(CodeGenerator::getInstance(), left, right);
+    }
     if (functionName == "$expanded") return arguments.front()->codegen();
     if (functionName == "$validated") {
         for (auto& argument : arguments) argument->codegen();

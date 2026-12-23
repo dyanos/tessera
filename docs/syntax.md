@@ -1233,10 +1233,22 @@ its axis with the selected length and step. The stack descriptor holds the
 original data pointer, element offset, lengths and strides. Indexing checks
 each bound. The source must be a local `val` initialized by a tensor constructor
 with no outstanding non-view alias. Until the binding block ends, the source
-is restricted to indexed reads and additional views. A view accepts only
-full scalar indexing in its own function. Passing, returning, capturing,
-mutating and re-slicing a view are rejected. Ordinary tensor parameters
-retain their existing `Tensor`, `&Tensor` and `&mut Tensor` ownership modes.
+is restricted to indexed reads and additional views. A view supports full
+scalar indexing in its own function. Returning, capturing, mutating,
+re-slicing and passing a view to user functions are rejected. Ordinary tensor
+parameters retain their existing `Tensor`, `&Tensor` and `&mut Tensor` modes.
+
+In a free function, the LLVM backend also accepts `sum(v)` and
+`innerProduct(v, w)` on local rank-one `Double` views. The builtins read
+in increasing logical index order. As for dense tensors, the inner product
+stops at the shorter length. An empty reduction yields zero. Creation checks
+the reachable storage interval once. The loop condition then guards all
+element reads. See [view reductions](../tests/positive/11_tensor/133_view_reduction.csec).
+
+For benchmarks, set `TESS_VIEW_PLAN` to `fused` or `material` when emitting
+IR to force direct accumulation or a temporary product vector. The default
+kernel chooses at runtime from the lengths and strides. Empty inputs and
+failed temporary allocations use direct accumulation.
 
 `addAxis(matrix, bias, axis)` adds a vector to a matrix of the same element
 type. For shape `[B, H]`, literal `0` selects `bias[i]` of length B and literal
