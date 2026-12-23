@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <variant>
 
 // Opt-in strict-ownership mode (M2). Off by default so the existing corpus is unaffected; when
 // enabled (via `--strict-ownership`) move-checking generalizes from `box` to every non-copy owned
@@ -195,6 +196,15 @@ private:
     bool checkingMatchReturn = false;
     const Type* requiredReturnShape = nullptr;
     const Type* expectedType = nullptr;       // see visitExpecting
+    std::unordered_map<std::string, FunctionDeclarationNode*> constantFunctions;
+    std::unordered_map<std::string, std::variant<int32_t, bool>> constants, globalConstants;
+    void checkTypedMacro(FunctionCallNode& node);
+    const FunctionCallNode* pendingMacroResult = nullptr;
+    bool missingInputContext();
+    size_t nextMacroBinding = 0;
+    std::vector<std::pair<std::string, std::string>> macroStack;
+    size_t generatedNodes = 0;
+    void foldRequired(std::unique_ptr<ASTNode>& expression, const std::string& binding = {});
     int currentLine = 0;                      // line of the statement being checked
     int currentColumn = 0;
     const Type* blockResultExpected = nullptr;  // expected type of the next block's last statement  // enclosing while/for loops of the current function (break/continue targets)

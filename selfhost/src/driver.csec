@@ -140,7 +140,585 @@ def expandImportsFromFile(path: String, seen: String): String {
     return output;
 }
 
-external def csec_token_buffer_release(tokens: String): Void;
+
+def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
+    var i: Int = begin;
+    while (i < end and tokenKindAt(t, i) != kindEof()) {
+        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+        i = i + 1;
+    }
+    return i;
+}
+
+def tmType(t: String, start: Int, end: Int): String {
+    if (start + 1 == end and tokenKindAt(t, start) == kindIdentifier()) {
+        return lookupVisibleValueType(t, start, tokenTextAt(t, start));
+    }
+    return inferExpressionType(t, start, end);
+}
+
+def tmDimensions(t: String, pos: Int): String {
+    val name: String = tokenTextAt(t, pos);
+    var i: Int = pos - 1;
+    while (i > 0) {
+        if (tokenIs(t, i, kindIdentifier(), name) and tokenIs(t, i - 1, kindKeyword(), "val")) {
+            val end: Int = findTokenTextInRange(t, i, pos, ";");
+            val tensor: Int = findTokenTextInRange(t, i, end, "Tensor");
+            if (tensor > i) {
+                var axis: Int = 0;
+                var dims: String = "";
+                var cursor: Int = tensor + 3;
+                while (cursor < end and tokenIs(t, cursor, kindOperator(), ",")) {
+                    dims = dims + axis + "=" + tokenTextAt(t, cursor + 1) + "\n";
+                    axis = axis + 1;
+                    cursor = cursor + 2;
+                }
+                return dims;
+            }
+            return "";
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+def tmFind(module: String, name: String): Int {
+    var i: Int = 0;
+    while (tokenKindAt(module, i) != kindEof()) {
+        if (tokenIs(module, i, kindIdentifier(), "typed") and tokenIs(module, i + 1, kindIdentifier(), "macro") and
+            tokenIs(module, i + 2, kindIdentifier(), name)) { return i + 2; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+def tmResolve(m: String, decl: Int, env: String, chain: String, depth: Int): String {
+    if (depth >= 16) { return "TM_DEPTH"; }
+    val name: String = tokenTextAt(m, decl);
+    val path: String = chain + name;
+    val close: Int = findClosingToken(m, decl + 1, m.length, "(", ")");
+    if (close < 0) { return "TM_TYPE"; }
+    var expected: String = "";
+    if (tokenIs(m, close + 1, kindOperator(), ":")) { expected = tokenTextAt(m, close + 2); }
+    val body: Int = findTokenTextInRange(m, close, m.length, "{");
+    if (body < 0) { return "TM_TYPE"; }
+    val stop: Int = findClosingToken(m, body, m.length, "{", "}");
+    var i: Int = body + 1;
+    while (i < stop) {
+        val last: Int = findTokenTextInRange(m, i, stop, ";");
+        if (last < 0) { return "TM_TYPE"; }
+        var use: Boolean = true;
+        if (strEq(tokenTextAt(m, i), "when") or strEq(tokenTextAt(m, i), "require")) {
+            val query: String = tokenTextAt(m, i + 1);
+            val arg: String = tokenTextAt(m, i + 3);
+            if (strEq(query, "type")) {
+                use = strEq(ceLookup(env, arg + ".type"), tokenTextAt(m, i + 6));
+                i = i + 7;
+            }
+            else if (strEq(query, "known")) {
+                use = !strEq(ceLookup(env, arg + ".constant"), "CE_NONCONST");
+                i = i + 5;
+            }
+            else if (strEq(query, "dim")) {
+                val left: String = ceLookup(env, arg + "." + tokenTextAt(m, i + 5));
+                val right: String = ceLookup(env, tokenTextAt(m, i + 10) + "." + tokenTextAt(m, i + 12));
+                if (strEq(left, "CE_NONCONST") or !strEq(left, right)) { return "TM_SHAPE " + left + " != " + right; }
+                i = last;
+            }
+            else { return "TM_TYPE"; }
+            if (i == last and !use) { return "TM_TYPE"; }
+        }
+        if (use and i < last and strEq(tokenTextAt(m, i), "yield")) {
+            i = i + 1;
+            if (last - i > 128) { return "TM_SIZE"; }
+            if (tokenIs(m, i + 1, kindOperator(), "!")) {
+                val target: String = tokenTextAt(m, i);
+                val next: Int = tmFind(m, target);
+                if (next < 0) { return "TM_UNBOUND " + path + " -> " + target; }
+                val source: String = tokenTextAt(m, i + 3);
+                val dest: String = tokenTextAt(m, next + 2);
+                var nextEnv: String = dest + "=" + ceLookup(env, source) + "\n" +
+                    dest + ".type=" + ceLookup(env, source + ".type") + "\n";
+                var newChain: String = path + " -> ";
+                if (last == i + 5) {
+                    nextEnv = nextEnv + dest + ".constant=" + ceLookup(env, source + ".constant") + "\n";
+                    if (newChain.contains(target + " -> ")) { return "TM_CYCLE " + newChain + target; }
+                }
+                else { newChain = ""; }
+                return tmResolve(m, next, nextEnv, newChain, depth + 1);
+            }
+            val builder: Long = csec_token_builder_new();
+            var actual: String = "";
+            var error: String = "";
+            while (i < last) {
+                val kind: Char = tokenKindAt(m, i);
+                val word: String = tokenTextAt(m, i);
+                if (kind == kindIdentifier()) {
+                    if (strEq(word, "value") and tokenIs(m, i + 1, kindOperator(), "(")) {
+                        val constant: String = ceLookup(env, tokenTextAt(m, i + 2) + ".constant");
+                        if (strEq(constant, "CE_NONCONST")) { error = "TM_TYPE"; }
+                        appendTokenTo(builder, kindInteger(), constant);
+                        actual = "Int";
+                        i = i + 3;
+                    }
+                    else {
+                        val symbol: String = ceLookup(env, word);
+                        if (strEq(symbol, "CE_NONCONST")) { error = "TM_UNBOUND " + path + " -> " + word; }
+                        appendTokenTo(builder, kindIdentifier(), symbol);
+                        actual = ceLookup(env, word + ".type");
+                    }
+                }
+                else {
+                    if (kind != kindOperator()) { actual = inferExpressionType(m, i, i + 1); }
+                    if (strEq(word, "-") and tokenKindAt(m, i + 1) == kindInteger() and actual.length == 0) {
+                        i = i + 1;
+                        actual = "Int";
+                        appendTokenTo(builder, kindInteger(), "-" + tokenTextAt(m, i));
+                    }
+                    else { appendTokenTo(builder, kind, word); }
+                }
+                i = i + 1;
+            }
+            appendTokenTo(builder, kindEof(), "<eof>");
+            val result: String = csec_token_builder_finish(builder);
+            if (error.length > 0) { csec_token_buffer_release(result); return error; }
+            if (expected.length > 0 and !strEq(expected, actual)) {
+                csec_token_buffer_release(result);
+                return "TM_RESULT_TYPE";
+            }
+            return result;
+        }
+        i = last + 1;
+    }
+    return "unit";
+}
+
+def tmCall(t: String, m: String, decl: Int, open: Int, end: Int, builder: Long, generation: Int): String {
+    var start: Int = open + 1;
+    var param: Int = decl + 2;
+    var env: String = "";
+    while (start < end) {
+        var stop: Int = start;
+        while (stop < end and !tokenIs(t, stop, kindOperator(), ",")) {
+            if (tokenIs(t, stop, kindOperator(), "(")) {
+                stop = findClosingToken(t, stop, end, "(", ")");
+                if (stop < 0) { return "TM_TYPE"; }
+            }
+            stop = stop + 1;
+        }
+        if (tokenIs(t, start, kindOperator(), "[") and tokenIs(t, start + 1, kindOperator(), "]")) {
+            return "TM_INFERENCE_CYCLE";
+        }
+        val arg: String = tokenTextAt(m, param);
+        var temp: String = "__tm" + generation + "_" + param;
+        while (t.contains("I:" + temp + "\n")) { temp = temp + "_"; }
+        val typeName: String = tmType(t, start, stop);
+        env = arg + "=" + temp + "\n" + arg + ".type=" + typeName + "\n" + env;
+        if (stop == start + 1 and tokenKindAt(t, start) == kindInteger()) {
+            env = arg + ".constant=" + tokenTextAt(t, start) + "\n" + env;
+        }
+        if (stop == start + 1 and tokenKindAt(t, start) == kindIdentifier()) {
+            val dims: String = tmDimensions(t, start);
+            if (dims.length > 0) {
+                var pos: Int = 0;
+                while (pos < dims.length) {
+                    val e: Int = lineEnd(dims, pos);
+                    env = arg + "." + slice(dims, pos, e) + "\n" + env;
+                    pos = e + 1;
+                }
+            }
+        }
+        if (tokenKindAt(t, start) == kindIdentifier() and stop == start + 1) {
+            env = arg + "=" + tokenTextAt(t, start) + "\n" + env;
+        }
+        else {
+            appendTokenTo(builder, kindKeyword(), "val");
+            appendTokenTo(builder, kindIdentifier(), temp);
+            appendTokenTo(builder, kindOperator(), "=");
+            tmCopy(builder, t, start, stop);
+            appendTokenTo(builder, kindOperator(), ";");
+        }
+        start = stop + 1;
+        param = param + 2;
+    }
+    return tmResolve(m, decl, env, "", 0);
+}
+
+def tmLocation(source: String, name: String, offset: Int): String {
+    var line: Int = 1;
+    var col: Int = 1;
+    var i: Int = 0;
+    while (i < source.length) {
+        if (source.charAt(i) == '!' and i >= name.length and strEq(slice(source, i - name.length, i), name)) {
+            return ":" + line + ":" + (col - name.length + offset);
+        }
+        col = col + 1;
+        if (source.charAt(i) == '\n') {
+            line = line + 1;
+            col = 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+def procDefinition(m: String, name: String, derive: Boolean): Int {
+    var i: Int = 0;
+    while (tokenKindAt(m, i) != kindEof()) {
+        if (tokenIs(m, i, kindOperator(), "[@")) {
+            if (derive and tokenIs(m, i + 1, kindIdentifier(), "DeriveMacro") and
+                tokenIs(m, i + 3, kindString(), name) and tokenIs(m, i + 6, kindKeyword(), "def")) {
+                return i + 7;
+            }
+            if (!derive and tokenIs(m, i + 1, kindIdentifier(), "Macro") and
+                tokenIs(m, i + 3, kindKeyword(), "def") and tokenIs(m, i + 4, kindIdentifier(), name)) {
+                return i + 4;
+            }
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+def procParts(t: String, begin: Int, end: Int, separator: String): Int {
+    var i: Int = begin;
+    var count: Int = 0;
+    if (begin < end) { count = 1; }
+    while (i < end) {
+        if (tokenIs(t, i, kindOperator(), separator)) { count = count + 1; }
+        else if (tokenIs(t, i, kindOperator(), "(")) { i = findClosingToken(t, i, end, "(", ")"); }
+        else if (tokenIs(t, i, kindOperator(), "[")) { i = findClosingToken(t, i, end, "[", "]"); }
+        else if (tokenIs(t, i, kindOperator(), "{")) { i = findClosingToken(t, i, end, "{", "}"); }
+        if (i < 0) { return -1; }
+        i = i + 1;
+    }
+    return count;
+}
+
+def procRange(m: String, decl: Int, pos: Int, limit: Int, low: Int, high: Int, which: Int): Int {
+    var at: Int = pos;
+    var last: Int = limit;
+    while (at > decl + 2 and !strEq(tokenTextAt(m, at), tokenTextAt(m, decl + 2))) {
+        var cursor: Int = at - 1;
+        while (cursor > decl and !(tokenIs(m, cursor, kindKeyword(), "val") and
+            tokenIs(m, cursor + 1, kindIdentifier(), tokenTextAt(m, at)))) { cursor = cursor - 1; }
+        if (cursor <= decl or cursor + 3 >= at or !tokenIs(m, cursor + 2, kindOperator(), "=")) { return -1; }
+        last = findTokenTextInRange(m, cursor + 3, at, ";");
+        at = cursor + 3;
+    }
+    var start: Int = low;
+    var stop: Int = high;
+    if (at + 1 < last and tokenIs(m, at + 2, kindIdentifier(), "slice")) {
+        if (tokenKindAt(m, at + 4) != kindInteger() or tokenKindAt(m, at + 6) != kindInteger()) { return -1; }
+        start = low + toInt(tokenTextAt(m, at + 4));
+        stop = low + toInt(tokenTextAt(m, at + 6));
+        if (start < low or stop > high or stop < start) { return -1; }
+    }
+    if (which == 0) { return start; }
+    return stop;
+}
+
+def procArgument(m: String, decl: Int, pos: Int, limit: Int, t: String, low: Int, high: Int, builder: Long, op: String): Boolean {
+    var text: String = tokenTextAt(m, pos);
+    if (tokenKindAt(m, pos) == kindIdentifier()) {
+        val start: Int = procRange(m, decl, pos, limit, low, high, 0);
+        val stop: Int = procRange(m, decl, pos, limit, low, high, 1);
+        if (start < 0 or stop < start) { return false; }
+        if (strEq(op, "append")) {
+            tmCopy(builder, t, start, stop);
+            return true;
+        }
+        val method: String = tokenTextAt(m, pos + 2);
+        if (strEq(method, "text")) {
+            val index: Int = start + toInt(tokenTextAt(m, pos + 4));
+            if (index < start or index >= stop) { return false; }
+            text = tokenTextAt(t, index);
+        }
+        else if (strEq(method, "parts")) {
+            val parts: Int = procParts(t, start, stop, tokenTextAt(m, pos + 4));
+            if (parts < 0) { return false; }
+            text = "" + parts;
+        }
+        else if (strEq(method, "len")) { text = "" + (stop - start); }
+        else { return false; }
+    }
+    if (strEq(op, "code")) {
+        val parsed: String = tokenize(text);
+        tmCopy(builder, parsed, 0, parsed.length);
+        csec_token_buffer_release(parsed);
+    }
+    else if (strEq(op, "int")) { appendTokenTo(builder, kindInteger(), text); }
+    else if (strEq(op, "str")) { appendTokenTo(builder, kindString(), text); }
+    else if (strEq(op, "keyword")) { appendTokenTo(builder, kindKeyword(), text); }
+    else if (strEq(op, "ident") or strEq(op, "callSiteIdent")) { appendTokenTo(builder, kindIdentifier(), text); }
+    else if (strEq(op, "op")) { appendTokenTo(builder, kindOperator(), text); }
+    else { return false; }
+    return true;
+}
+
+def procBuild(m: String, decl: Int, t: String, low: Int, high: Int, builder: Long): Boolean {
+    val close: Int = findClosingToken(m, decl + 1, m.length, "(", ")");
+    if (close < 0) { return false; }
+    var pos: Int = close + 3;
+    if (tokenIs(m, pos, kindOperator(), "{")) {
+        val finish: Int = findClosingToken(m, pos, m.length, "{", "}");
+        pos = findTokenTextInRange(m, pos, finish, "return");
+        if (pos < 0) { return false; }
+    }
+    else if (!tokenIs(m, pos, kindOperator(), "=")) { return false; }
+    pos = pos + 1;
+    if (!tokenIs(m, pos, kindIdentifier(), "tokens")) { return false; }
+    pos = pos + 3;
+    while (tokenIs(m, pos, kindOperator(), ".")) {
+        val last: Int = findClosingToken(m, pos + 2, m.length, "(", ")");
+        if (last < pos + 4) { return false; }
+        if (!procArgument(m, decl, pos + 3, last, t, low, high, builder, tokenTextAt(m, pos + 1))) { return false; }
+        pos = last + 1;
+    }
+    return tokenKindAt(m, pos) == kindEof() or tokenIs(m, pos, kindOperator(), ";") or tokenIs(m, pos, kindOperator(), "[@");
+}
+
+def procEmit(m: String, decl: Int, t: String, low: Int, high: Int, output: Long): Boolean {
+    val builder: Long = csec_token_builder_new();
+    var ok: Boolean = procBuild(m, decl, t, low, high, builder);
+    appendTokenTo(builder, kindEof(), "<eof>");
+    val generated: String = csec_token_builder_finish(builder);
+    var i: Int = 0;
+    while (ok and tokenKindAt(generated, i) != kindEof()) {
+        if (tokenIs(generated, i, kindIdentifier(), "ident_concat") and tokenIs(generated, i + 1, kindOperator(), "!")) {
+            val last: Int = findClosingToken(generated, i + 2, generated.length, "(", ")");
+            i = i + 3;
+            var name: String = "";
+            while (i < last) {
+                if (!tokenIs(generated, i, kindOperator(), ",")) { name = name + tokenTextAt(generated, i); }
+                i = i + 1;
+            }
+            if (last < 0 or name.length == 0) { ok = false; }
+            else { appendTokenTo(output, kindIdentifier(), name); }
+        }
+        else { appendTokenTo(output, tokenKindAt(generated, i), tokenTextAt(generated, i)); }
+        i = i + 1;
+    }
+    csec_token_buffer_release(generated);
+    return ok;
+}
+
+def procExpand(t: String, m: String): String {
+    val builder: Long = csec_token_builder_new();
+    var i: Int = 4;
+    var ok: Boolean = true;
+    while (ok and tokenKindAt(t, i) != kindEof()) {
+        if (tokenIs(t, i, kindOperator(), "[@") and tokenIs(t, i + 1, kindIdentifier(), "Derive")) {
+            val close: Int = findClosingToken(t, i + 2, t.length, "(", ")");
+            val item: Int = close + 2;
+            val brace: Int = findTokenTextInRange(t, item, t.length, "{");
+            if (close < 0 or brace < 0 or !tokenIs(t, close + 1, kindOperator(), "]")) { ok = false; }
+            else {
+                val finish: Int = findClosingToken(t, brace, t.length, "{", "}");
+                if (finish < 0) { ok = false; }
+                else {
+                    tmCopy(builder, t, item, finish + 1);
+                    var attr: Int = i + 3;
+                    while (ok and attr < close) {
+                        val fn: Int = procDefinition(m, tokenTextAt(t, attr), true);
+                        ok = fn >= 0 and procEmit(m, fn, t, item, finish + 1, builder);
+                        attr = attr + 2;
+                    }
+                    i = finish;
+                }
+            }
+        }
+        else if (tokenKindAt(t, i) == kindIdentifier() and tokenIs(t, i + 1, kindOperator(), "!") and tokenIs(t, i + 2, kindOperator(), "(")) {
+            val fn: Int = procDefinition(m, tokenTextAt(t, i), false);
+            val finish: Int = findClosingToken(t, i + 2, t.length, "(", ")");
+            ok = fn >= 0 and finish >= 0 and procEmit(m, fn, t, i + 3, finish, builder);
+            i = finish;
+        }
+        else { appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i)); }
+        i = i + 1;
+    }
+    appendTokenTo(builder, kindEof(), "<eof>");
+    val result: String = csec_token_builder_finish(builder);
+    csec_token_buffer_release(m);
+    csec_token_buffer_release(t);
+    if (!ok) {
+        csec_token_buffer_release(result);
+        println("invalid or unsupported procedural macro");
+        return "";
+    }
+    return result;
+}
+
+
+def tmNeedsContext(t: String, begin: Int, end: Int): Boolean {
+    var i: Int = begin;
+    while (i < end) {
+        if (tokenIs(t, i, kindOperator(), "[") and tokenIs(t, i + 1, kindOperator(), "]")) { return true; }
+        if (tokenIs(t, i, kindOperator(), "{") and tokenIs(t, i + 1, kindOperator(), "}")) { return true; }
+        if (tokenKindAt(t, i) == kindIdentifier() and tokenIs(t, i + 1, kindOperator(), ".") and
+            tokenKindAt(t, i + 2) == kindIdentifier() and !tokenIs(t, i + 3, kindOperator(), "(")) {
+            var decl: Int = 0;
+            while (decl < begin) {
+                if (tokenIs(t, decl, kindKeyword(), "enum") and
+                    tokenIs(t, decl + 1, kindIdentifier(), tokenTextAt(t, i)) and
+                    tokenIs(t, decl + 2, kindOperator(), "<")) { return true; }
+                decl = decl + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+def tmForwards(m: String, decl: Int): Boolean {
+    return tokenIs(m, decl + 3, kindOperator(), ")") and tokenIs(m, decl + 4, kindOperator(), "{") and
+        tokenIs(m, decl + 5, kindIdentifier(), "yield") and
+        tokenIs(m, decl + 6, kindIdentifier(), tokenTextAt(m, decl + 2)) and
+        tokenIs(m, decl + 7, kindOperator(), ";") and tokenIs(m, decl + 8, kindOperator(), "}");
+}
+
+def tmContext(t: String, m: String, statement: Int, call: Int): Boolean {
+    var pos: Int = call;
+    while (pos > statement + 2 and tokenIs(t, pos - 1, kindOperator(), "(") and tokenIs(t, pos - 2, kindOperator(), "!")) {
+        val parent: Int = tmFind(m, tokenTextAt(t, pos - 3));
+        if (parent < 0 or !tmForwards(m, parent)) { return false; }
+        pos = pos - 3;
+    }
+    return pos > statement + 4 and tokenIs(t, statement + 2, kindOperator(), ":") and tokenIs(t, pos - 1, kindOperator(), "=");
+}
+
+
+def tmExpand(tokens: String, path: String, source: String): String {
+    var start: Int = 0;
+    var m: String = "";
+    if (tokenIs(tokens, 0, kindKeyword(), "import") and tokenIs(tokens, 1, kindIdentifier(), "macro")) {
+        val modulePath: String = parentDirectory(path) + "/" + tokenTextAt(tokens, 2);
+        m = tokenize(System.IO.File.ReadAllText(modulePath));
+        if (!m.contains("I:typed") and (m.contains("I:Macro") or m.contains("I:DeriveMacro"))) { return procExpand(tokens, m); }
+        if (!m.contains("I:typed")) {
+            csec_token_buffer_release(m);
+            return tokens;
+        }
+        start = 4;
+    }
+    else if (tokenIs(tokens, 0, kindIdentifier(), "typed") and tokenIs(tokens, 1, kindIdentifier(), "macro")) {
+        while (tokenIs(tokens, start, kindIdentifier(), "typed") and tokenIs(tokens, start + 1, kindIdentifier(), "macro")) {
+            val body: Int = findTokenTextInRange(tokens, start, tokens.length, "{");
+            if (body < 0) { csec_token_buffer_release(tokens); return ""; }
+            val last: Int = findClosingToken(tokens, body, tokens.length, "{", "}");
+            if (last < 0) { csec_token_buffer_release(tokens); return ""; }
+            start = last + 1;
+        }
+        val definitions: Long = csec_token_builder_new();
+        tmCopy(definitions, tokens, 0, start);
+        appendTokenTo(definitions, kindEof(), "<eof>");
+        m = csec_token_builder_finish(definitions);
+    }
+    else { return tokens; }
+    var t: String = tokens;
+    var generation: Int = 0;
+    var aliases: String = "";
+    while (generation < 128) {
+        var cursor: Int = start;
+        var statement: Int = start;
+        var call: Int = -1;
+        var end: Int = -1;
+        var decl: Int = -1;
+        while (tokenKindAt(t, cursor) != kindEof() and (end < 0 or cursor < end)) {
+            if (tokenIs(t, cursor, kindIdentifier(), "macro") and tokenIs(t, cursor + 2, kindOperator(), "{")) {
+                val finish: Int = findClosingToken(t, cursor + 2, t.length, "{", "}");
+                val arrow: Int = findTokenTextInRange(t, cursor + 3, finish, "=>");
+                if (finish < 0 or arrow < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+                val alias: String = tokenTextAt(t, cursor + 1);
+                aliases = alias + "=" + tokenTextAt(t, arrow + 2) + "\n" + aliases;
+                cursor = finish;
+            }
+            if (call < 0 and (tokenIs(t, cursor, kindOperator(), "{") or tokenIs(t, cursor, kindOperator(), ";"))) { statement = cursor + 1; }
+            if (tokenIs(t, cursor + 1, kindOperator(), "!") and tokenIs(t, cursor + 2, kindOperator(), "(")) {
+                val callee: String = tokenTextAt(t, cursor);
+                decl = tmFind(m, callee);
+                if (decl < 0) { decl = tmFind(m, ceLookup(aliases, callee)); }
+                if (decl < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+                call = cursor;
+                end = findClosingToken(t, cursor + 2, t.length, "(", ")");
+                if (end < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+            }
+            cursor = cursor + 1;
+        }
+        if (call < 0) {
+            csec_token_buffer_release(m);
+            return t;
+        }
+        val builder: Long = csec_token_builder_new();
+        var pos: Int = start;
+        while (pos < statement) {
+            if (tokenIs(t, pos, kindIdentifier(), "macro") and tokenIs(t, pos + 2, kindOperator(), "{")) {
+                pos = findClosingToken(t, pos + 2, statement, "{", "}");
+            }
+            else { appendTokenTo(builder, tokenKindAt(t, pos), tokenTextAt(t, pos)); }
+            pos = pos + 1;
+        }
+        var result: String = "";
+        if (tmForwards(m, decl)) {
+            if (tmNeedsContext(t, call + 3, end) and !tmContext(t, m, statement, call)) {
+                result = "TM_INFERENCE_CYCLE";
+            }
+            else { result = "forward"; }
+        }
+        else { result = tmCall(t, m, decl, call + 2, end, builder, generation); }
+        if (result.startsWith("TM_")) {
+            val name: String = tokenTextAt(t, call);
+            var offset: Int = 0;
+            if (strEq(result, "TM_TYPE")) { offset = name.length + 2; }
+            System.Console.WriteLine(path + tmLocation(source, name, offset) + ": " + result);
+            csec_token_buffer_release(csec_token_builder_finish(builder));
+            csec_token_buffer_release(t);
+            csec_token_buffer_release(m);
+            return "";
+        }
+        if (strEq(result, "forward")) {
+            tmCopy(builder, t, statement, call);
+            tmCopy(builder, t, call + 3, end);
+        }
+        else if (!strEq(result, "unit") and tokenKindAt(result, 1) != kindEof()) {
+            var temp: String = "__tmResult" + generation;
+            while (t.contains("I:" + temp + "\n")) { temp = temp + "_"; }
+            appendTokenTo(builder, kindKeyword(), "val");
+            appendTokenTo(builder, kindIdentifier(), temp);
+            val paramsEnd: Int = findClosingToken(m, decl + 1, m.length, "(", ")");
+            if (tokenIs(m, paramsEnd + 1, kindOperator(), ":")) { tmCopy(builder, m, paramsEnd + 1, paramsEnd + 3); }
+            appendTokenTo(builder, kindOperator(), "=");
+            tmCopy(builder, result, 0, result.length);
+            appendTokenTo(builder, kindOperator(), ";");
+            csec_token_buffer_release(result);
+            if (call == statement + 3 and tokenIs(t, statement, kindKeyword(), "val") and
+                tokenIs(t, statement + 2, kindOperator(), "=") and tokenIs(t, end + 1, kindOperator(), ";") and
+                tokenIs(m, paramsEnd + 1, kindOperator(), ":")) {
+                tmCopy(builder, t, statement, call - 1);
+                tmCopy(builder, m, paramsEnd + 1, paramsEnd + 3);
+                appendTokenTo(builder, kindOperator(), "=");
+            }
+            else { tmCopy(builder, t, statement, call); }
+            appendTokenTo(builder, kindIdentifier(), temp);
+        }
+        else {
+            tmCopy(builder, t, statement, call);
+            if (!strEq(result, "unit")) {
+                tmCopy(builder, result, 0, result.length);
+                csec_token_buffer_release(result);
+            }
+        }
+        tmCopy(builder, t, end + 1, t.length);
+        appendTokenTo(builder, kindEof(), "<eof>");
+        csec_token_buffer_release(t);
+        t = csec_token_builder_finish(builder);
+        start = 0;
+        generation = generation + 1;
+    }
+    csec_token_buffer_release(m);
+    csec_token_buffer_release(t);
+    return "";
+}
 
 def nativeOnlyFeature(tokens: String): String {
     var cursor: Int = skipTrivia(tokens, 0);
@@ -171,7 +749,7 @@ def nativeOnlyFeature(tokens: String): String {
                     pos = pos + 1;
                 }
             }
-            if (strEq(text, "@") and strEq(tokenTextAt(tokens, next), "Derive")) {
+            if ((strEq(text, "@") or strEq(text, "[@")) and strEq(tokenTextAt(tokens, next), "Derive")) {
                 return "derive macros";
             }
             if (strEq(text, "addAxis") and strEq(tokenTextAt(tokens, next), "(")) {
@@ -206,9 +784,6 @@ def compileTokenBuffer(tokens: String, mode: String): String {
     if (mode.startsWith("tokenlen")) {
         return "tokens=" + tokens.length + "\n";
     }
-    if (mode.startsWith("ast")) {
-        return generateAST(tokens);
-    }
     if (mode.startsWith("symbols")) {
         return generateSymbolTable(tokens);
     }
@@ -231,8 +806,13 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
-    val output: String = compileTokenBuffer(tokens, mode);
-    csec_token_buffer_release(tokens);
+    val expanded: String = ceFold(tokens, "", source);
+    if (expanded.length == 0) { return ""; }
+    if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
+    val folded: String = parseFunctionMetadata(expanded, false);
+    if (folded.length == 0) { return ""; }
+    val output: String = compileTokenBuffer(folded, mode);
+    csec_token_buffer_release(folded);
     return output;
 }
 
@@ -240,7 +820,10 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
-        val tokens: String = tokenize(source);
+        val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        if (expanded.length == 0) { return 1; }
+        val tokens: String = parseFunctionMetadata(expanded, false);
+        if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {
             csec_token_buffer_release(tokens);

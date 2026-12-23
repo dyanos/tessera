@@ -1,0 +1,257 @@
+[
+  {
+    "id": "C01",
+    "source": "C01.t",
+    "out": "120\n1\n",
+    "absent": [
+      "factorial"
+    ],
+    "constants": [
+      120,
+      1
+    ]
+  },
+  {
+    "id": "C02",
+    "source": "C02.t",
+    "out": "24\n",
+    "args": [
+      "4"
+    ]
+  },
+  {
+    "id": "C03",
+    "source": "C03.t",
+    "error": "CE_NONCONST",
+    "line": 6,
+    "col": 31
+  },
+  {
+    "id": "C04",
+    "source": "C04.t",
+    "out": "20\n",
+    "constants": [
+      20
+    ]
+  },
+  {
+    "id": "C05",
+    "source": "C05.t",
+    "out": "7\n",
+    "constants": [
+      7
+    ],
+    "absent": [
+      "risk",
+      "selectValue"
+    ]
+  },
+  {
+    "id": "C06",
+    "source": "C06.t",
+    "out": "false\n",
+    "absent": [
+      "risk"
+    ]
+  },
+  {
+    "id": "C07",
+    "source": "C07.t",
+    "error": "CE_DIV_ZERO",
+    "line": 4,
+    "col": 13
+  },
+  {
+    "id": "C08",
+    "source": "C08.t",
+    "error": "CE_OVERFLOW",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C09",
+    "source": "C09.t",
+    "error": "CE_EFFECT",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C10",
+    "source": "C10.t",
+    "error": "CE_EFFECT",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C11",
+    "source": "C11.t",
+    "error": "CE_CYCLE",
+    "line": 3,
+    "col": 13,
+    "detail": "loopSame -> loopSame"
+  },
+  {
+    "id": "C12",
+    "source": "C12.t",
+    "error": "CE_DEPTH",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C13",
+    "source": "C13.t",
+    "error": "CE_BUDGET",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C14",
+    "source": "C14.t",
+    "error": "CE_NOT_ELIGIBLE",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "C15",
+    "source": "C15.t",
+    "out": "6\n120\n6\n",
+    "absent": [
+      "factorial"
+    ],
+    "constants": [
+      6,
+      120,
+      6
+    ]
+  },
+  {
+    "id": "C16a",
+    "source": "C16a.t",
+    "out": "120\n1\n",
+    "absent": [
+      "factorial"
+    ],
+    "constants": [
+      120,
+      1
+    ]
+  },
+  {
+    "id": "C16b",
+    "source": "C16b.t",
+    "out": "120\n1\n",
+    "absent": [
+      "factorial"
+    ],
+    "opt": 2
+  },
+  {
+    "id": "T01",
+    "source": "T01.t",
+    "out": ""
+  },
+  {
+    "id": "T02",
+    "source": "T02.t",
+    "error": "TM_TYPE",
+    "line": 3,
+    "col": 17
+  },
+  {
+    "id": "T03",
+    "source": "T03.t",
+    "out": ""
+  },
+  {
+    "id": "T04",
+    "source": "T04.t",
+    "error": "TM_SHAPE",
+    "line": 5,
+    "col": 5,
+    "detail": "3 != 2"
+  },
+  {
+    "id": "T05",
+    "source": "T05.t",
+    "out": "99\n6\n40\n"
+  },
+  {
+    "id": "T06",
+    "source": "T06.t",
+    "out": "11\n22\n8\n"
+  },
+  {
+    "id": "T07",
+    "source": "T07.t",
+    "error": "TM_RESULT_TYPE",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "T08",
+    "source": "T08.t",
+    "error": "TM_UNBOUND",
+    "line": 3,
+    "col": 13,
+    "detail": "badName -> missingValue"
+  },
+  {
+    "id": "T09",
+    "source": "T09.t",
+    "out": "1\n2\n"
+  },
+  {
+    "id": "T10",
+    "source": "T10.t",
+    "out": "1\nok!\n"
+  },
+  {
+    "id": "T11",
+    "source": "T11.t",
+    "out": "1\n"
+  },
+  {
+    "id": "T12",
+    "source": "T12.t",
+    "error": "TM_CYCLE",
+    "line": 3,
+    "col": 13,
+    "detail": "A -> B -> A"
+  },
+  {
+    "id": "T13a",
+    "source": "T13a.t",
+    "error": "TM_DEPTH",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "T13b",
+    "source": "T13b.t",
+    "error": "TM_SIZE",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "T14",
+    "source": "T14.t",
+    "error": "TM_INFERENCE_CYCLE",
+    "line": 3,
+    "col": 13
+  },
+  {
+    "id": "T15",
+    "source": "T15.t",
+    "out": "120\n99\n-1\n"
+  },
+  {
+    "id": "T16a",
+    "source": "T16a.t",
+    "out": "99\n6\n"
+  },
+  {
+    "id": "T16b",
+    "source": "T16b.t",
+    "out": ""
+  }
+]

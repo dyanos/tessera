@@ -1,3 +1,4 @@
+external def csec_token_buffer_release(tokens: String): Void;
 external def csec_token_append_owned(tokens: String, kind: Char, text: String): String;
 external def csec_token_builder_new(): Long;
 external def csec_token_builder_append(builder: Long, kind: Char, text: String): Int;

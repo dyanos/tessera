@@ -466,6 +466,43 @@ type arguments from the first later statement of the same function that fixes th
 declaration is an error (`cannot infer type argument 'T' of Option.None`). A name that is not
 declared anywhere is reported as `undefined name 'x'`.
 
+#### Required constant evaluation
+
+`constexpr def` makes a function eligible for constant evaluation. Ordinary
+calls can still receive runtime arguments. Both `constexpr val` initializers
+and `constexpr(expr)` require evaluation before code generation.
+
+```tessera
+constexpr def factorial(n: Int): Int {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+
+def main(): Int {
+    constexpr val answer = factorial(5);
+    println(answer);
+    println(constexpr(factorial(0)));
+    return 0;
+}
+```
+
+The output is 120 followed by 1. Evaluation supports signed 32-bit Int and
+Boolean literals, lexical bindings, arithmetic, comparisons, short-circuit
+logic, branches, returns and recursive calls. Arithmetic overflow and division
+by zero on an executed path are errors. Runtime state, external calls, I/O and
+ordinary functions are unavailable. A repeated active call with identical
+arguments is a cycle. Each required evaluation allows up to 64 active calls
+and 100000 evaluation steps. Ordinary `val` keeps its runtime semantics.
+
+| Native diagnostic | Cause during required evaluation |
+|---|---|
+| `CE_NONCONST` | A required value is unavailable at compile time. |
+| `CE_NOT_ELIGIBLE` | A call targets an ordinary function without `constexpr`. |
+| `CE_EFFECT` | An operation such as I/O or an external call is forbidden. |
+| `CE_DIV_ZERO`, `CE_OVERFLOW` | The selected path divides by zero or exceeds the signed Int range. |
+| `CE_CYCLE` | A constant depends on itself or the same call is already active. |
+| `CE_DEPTH`, `CE_BUDGET` | The evaluation exceeds the active call limit or the step limit, respectively. |
+
 ### 10.2 Dictionary literals and `Dict<K, V>`
 
 ```
@@ -605,8 +642,14 @@ Functions and loops may carry specifications that `tess --verify` proves with th
 and checked at run time.
 
 ```
-function   = ... 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body ;
+function   = ... 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec | extra } fn-body ;
 contract   = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] expr ;
+extra        = 'effects' '{' [ identifier { ',' identifier } ] '}'
+             | ( 'cost' | 'memory' ) 'O' '(' cost-sum ')'
+             | 'parallelizable' ;
+cost-sum     = cost-product { '+' cost-product } ;
+cost-product = cost-atom { '*' cost-atom } ;
+cost-atom    = identifier | dec-int | '(' cost-sum ')' ;
 fn-spec    = '[%' { contract [ ';' ] } '%]' ;
 while-stmt = 'while' '(' expr ')' { loop-spec | loop-block } block ;
 for-stmt   = 'for' '(' identifier '<-' iterable ')' { loop-spec | loop-block } block ;
@@ -618,6 +661,22 @@ assert     = 'assert' '(' expr [ ',' expr ] ')' ;
 `requires`, `ensures`, `invariant`, `decreases`, and `result` are contextual words: they keep
 working as ordinary identifiers elsewhere. A clause expression ends where the body starts (`{`, or
 `=` for an expression body), so `def twice(x: Int): Int requires x < 1000 = x * 2` is valid.
+
+A function or method with a body may include any subset of the four metadata clauses,
+each at most once, in any order among inline contracts and specification blocks.
+They are contextual only after the complete signature, outside `[% ... %]`.
+External declarations and lambdas retain their existing syntax.
+
+`effects { IO, Allocate }` lists distinct, case-sensitive names with no trailing comma.
+`effects {}` explicitly claims no effects. An omitted clause makes no claim.
+`cost O(n * m)` and `memory O((n + m) * 2)` use symbolic identifiers and unsigned
+decimal integers. Names need no declaration or registry. Calls and assignments are invalid.
+`parallelizable` marks a candidate. These four annotations are unverified documentation.
+They do not change overload resolution, Z3 assumptions, generated code, ABI or scheduling.
+
+```ts
+def keep(cost: Int): Int requires cost > 0 cost O(cost) effects {} = cost;
+```
 
 Long specifications can be grouped in a `[% ... %]` block between the signature (or loop header)
 and the body. Everything inside `[% ... %]` is specification only and is never compiled. Inline
@@ -1053,12 +1112,21 @@ parameters and enum payloads keep their existing syntax.
 
 ### 17.1 Tensor builtins
 
-The [tensor syntax guide](docs/syntax.md) specifies read-only local slice
+The [tensor syntax guide](docs/syntax.md#read-only-tensor-views) specifies read-only local slice
 borrows (`val v = &m[:, 1]`) and explicit matrix/vector addition
 (`addAxis(m, bias, 1)`). Reading `m[:, 1]` by value still makes a copy.
 [Named dimensions](docs/named-runtime.md) impose equality constraints at
 direct calls. The caller checks unresolved equalities before entering the
 callee. Conflicting constants are compile errors.
+
+A local read-only view has two sets of bounds. Construction checks that the
+selected elements fit the source allocation. An index into the view must
+also fit its logical length, even when a larger index would still address
+allocated memory. In a free function, the native `sum(v)` and
+`innerProduct(v, w)` builtins accept local rank-one `Double` views.
+The inner product uses the shorter length. Both reductions visit elements
+in increasing logical index order and return zero for an empty range.
+See the [executable example](tests/positive/11_tensor/133_view_reduction.csec).
 
 For a tensor `t`: `sum`/`mean`/`max`/`min`/`prod(t, axis)` reduce along a constant axis (negative
 counts from the last) to a tensor without that axis (a rank-1 tensor gives one element);
@@ -1165,7 +1233,7 @@ method, a parameter shadows a field of the same name.
 
 ## 20. Macros (direct compiler)
 
-The self-hosted compiler accepts none of this section. Design notes: `docs/macros-design.md`.
+The self-hosted compiler supports a subset of ?20.4. Design notes: `docs/macros-design.md`.
 
 ### 20.1 Declarative macros
 
@@ -1236,7 +1304,67 @@ modules the macro module imports.
 Identifiers a procedural macro creates are hygienic as in §20.2; identifiers copied from its input keep
 their meaning; `callSiteIdent(name)` creates an identifier as if the caller had written it.
 
+### 20.4 Typed expression macros
+
+The [grammar](docs/grammar.md#21-macros) defines the available clauses.
+The [syntax guide](docs/syntax.md#typed-expression-macros) shows how constant
+queries interact with runtime evaluation.
+
+Define a typed macro at file scope or load a file of definitions with
+`import macro "typed.t";`. Each call uses parentheses and accepts positional
+expressions. The parser preserves the call until the type checker has resolved
+its arguments, including inner macro calls.
+
+```tessera
+typed macro requireInt(x) { require type(x) == Int; }
+typed macro compatible(x, y) { require dim(x, 1) == dim(y, 0); }
+typed macro twice(x): Int { yield x + x; }
+typed macro convertValue(x) {
+    when type(x) == Int yield 1.5;
+    when type(x) == Double yield "ok";
+}
+typed macro knownValue(x): Int {
+    when known(x) yield value(x);
+    yield -1;
+}
+```
+
+A validator checks each `require` and has type Unit. A type mismatch points to
+the argument. `dim` indexes statically known Tensor axes from zero. A mismatch
+reports both dimensions. Metadata is read-only. Runtime calls have unknown
+values, even when the return type is known. `known` tests whether an Int or
+Boolean value is available, including the result of `constexpr(expr)`.
+Only use `value` on a known argument.
+
+The first matching `yield` supplies one expression. A declared result must
+match the expression type. Otherwise the expression determines the result
+type. Arguments run once in caller order, even if the result ignores one or
+uses it twice. A fresh local holds each input. For example,
+`twice!(nextValue())` invokes `nextValue` once. A generated call can expand
+another typed macro. The native compiler limits a generated expansion chain
+to 16 levels and 128 generated AST nodes, including temporary declarations
+and their enclosing block. Cycles and unresolved circular inference are errors.
+
+If every yield returns the same parameter directly, its expected result type
+also constrains that input. For example, given `typed macro pass(x) { yield x; }`,
+`val a: Array[Int] = pass!(pass!([]));` infers the empty array's element type
+from the annotation. Without the annotation the type checker reports
+`TM_INFERENCE_CYCLE` at the call that depends on the unresolved argument.
+The same rule applies to empty dictionaries and generic enum variants whose
+payload does not determine all type arguments.
+
 ## 5. Self-hosted compiler support
+
+The source compiler supports integer and Boolean constant evaluation and a
+subset of typed expression macros. The prebuilt bootstrap IR is separate.
+For the source compiler, put typed definitions first or start the file with
+one relative `import macro "file.t";`. A procedural module can define
+`[@Macro]` and `[@DeriveMacro("Name")]` functions that return a chain built
+with `tokens()`. Supported operations include `code`, `append`, `ident`,
+`keyword`, `op`, `str`, `int`, input slices and token queries such as `text`,
+`len` and `parts`. See `tests/metaprogramming/T16b.t` and its module.
+Use the direct compiler for general procedural control flow, mixed modules
+and the full macro hygiene rules.
 
 The self-hosted compiler (`selfhost/`, whose emitter lives in `src/native_runtime/*.inc`) implements:
 

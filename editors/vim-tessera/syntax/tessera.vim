@@ -37,6 +37,8 @@ syn keyword tesseraBoolean      true false
 syn keyword tesseraConstant     null
 
 syn match   tesseraMacroDef     /^\s*\zsmacro\ze\s\+\h\w*\s*{/ nextgroup=tesseraMacroName skipwhite
+syn region  tesseraTypedMacro   transparent matchgroup=tesseraMacroDef start=/\<typed\s\+macro\ze\s\+\h\w*\s*(/ end=/}/ contains=TOP,tesseraTypedClause
+syn keyword tesseraTypedClause  require when yield contained
 syn match   tesseraMacroCall    /\<\h\w*!\ze[(\[{]/
 syn match   tesseraMacroName    /\h\w*/ contained nextgroup=tesseraMacroBody skipwhite
 syn region  tesseraMacroBody    transparent contained containedin=tesseraMacroBody start=/{/ end=/}/ contains=TOP,tesseraMath
@@ -137,6 +139,7 @@ hi def link tesseraMathDelim      Delimiter
 hi def link tesseraMath           String
 hi def link tesseraMacro          Macro
 hi def link tesseraMacroDef       Keyword
+hi def link tesseraTypedClause    Keyword
 hi def link tesseraMacroCall      Macro
 hi def link tesseraMacroVar       PreProc
 

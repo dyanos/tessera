@@ -58,7 +58,8 @@ molecule cfd ode protein
 
 Everything else is a free identifier. Some identifiers act as words only in
 one position and stay usable as names elsewhere: `interface` and `implements`
-(§2), `requires ensures decreases invariant` (contracts), `cpu simd openmp gpu`
+(§2), `requires ensures decreases invariant` (contracts),
+`effects cost memory parallelizable` (function metadata), `cpu simd openmp gpu`
 (policies), and the operator words of §5 (`is in notin subset superset
 properSubset properSuperset union diff without symdiff intersect inner outer
 tensor div mod implies iff`). The physics-DSL *body* words
@@ -121,18 +122,22 @@ is evaluated as a `Float`; `1.5f` is a `Float` anywhere.
 
 ## 2. Program and declarations
 
+For the semantics of `constexpr def`, `constexpr val`, and `constexpr(expr)`,
+see [constant evaluation](syntax.md#constant-evaluation). The four `extra`
+clauses are optional [function metadata](syntax.md#optional-function-metadata).
+Each may occur once on a function or method with a body, outside contract blocks.
+
 ```
 program      = { top-item } ;
 top-item     = ';'
-             | macro-def | macro-call | macro-attribute top-item | macro-import
+             | macro-def | typed-def | macro-call | macro-attribute top-item | macro-import
              | template-decl | enum-decl | interface-decl | spec-decls
              | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
-             | [ attribute ] modifiers ( import | class | struct | object | function )
+             | import | [ attribute ] modifiers ( class | struct | object | function )
              | 'constexpr' ( 'val' | 'var' ) var-decl terminator
              | statement ;                                  (* top-level statements are allowed *)
-modifiers    = [ 'constexpr' ] [ 'external' ] [ 'async' ] [ 'unsafe' ] ;
-                                                            (* in this order; async/unsafe only before 'def';
-                                                               an import takes no modifier or attribute *)
+modifiers    = 'constexpr' | [ 'external' ] [ 'async' ] [ 'unsafe' ] ;
+                                                            (* constexpr, async and unsafe apply to functions here. *)
 
 import       = 'import' ( string-lit | dotted-name ) [ '=' identifier ] [ ';' ] ;
                (* import std.io ;  import std.dataframe = df ;  import "util.t" ;  see LANGUAGE_SPEC.md 1.1 *)
@@ -144,10 +149,16 @@ attr-expr    = member-name [ '(' [ call-arg { ',' call-arg } ] ')' ] | string-li
 
 function     = 'def' function-rest ;
 function-rest= fn-name '(' [ params ] ')' [ ':' type ]
-               { contract | '[%' { contract [ ';' ] } '%]' } fn-body ;
+               { contract | extra | '[%' { contract [ ';' ] } '%]' } fn-body ;
                                                             (* no ': type' -> Unit *)
 contract     = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] pipeline-expr ;
                                                             (* contextual words; see LANGUAGE_SPEC.md 12 *)
+extra        = 'effects' '{' [ identifier { ',' identifier } ] '}'
+             | ( 'cost' | 'memory' ) 'O' '(' cost-sum ')'
+             | 'parallelizable' ;
+cost-sum     = cost-product { '+' cost-product } ;
+cost-product = cost-atom { '*' cost-atom } ;
+cost-atom    = identifier | dec-int | '(' cost-sum ')' ;
 fn-name      = member-name | 'operator' operator ;        (* a keyword may name a method: def filter(...) *)
                                                             (* operator - / + / ! / ~ with no parameters overloads the unary form *)
 member-name  = identifier | keyword ;                      (* after '.' or 'def' only *)
@@ -206,6 +217,14 @@ macro-def    = 'macro' identifier '{' { macro-rule [ ';' ] } '}' ;
                                                             (* top level only; `macro` is a word only before a
                                                                name and '{'; collected before parsing, so a macro
                                                                may be used before its definition *)
+typed-def    = 'typed' 'macro' identifier '(' [ identifier { ',' identifier } ] ')'
+               ( '{' typed-check { typed-check } '}'
+               | [ ':' identifier ] '{' { typed-check } typed-yield { typed-yield } '}' ) ;
+typed-call   = identifier '!' '(' [ expr { ',' expr } ] ')' ;
+typed-check  = 'require' ( type-test | dimension '==' dimension ) ';' ;
+type-test    = 'type' '(' identifier ')' '==' identifier ;
+dimension    = 'dim' '(' identifier ',' dec-int ')' ;
+typed-yield  = [ 'when' ( type-test | 'known' '(' identifier ')' ) ] 'yield' expr ';' ;
 macro-rule   = delimited '=>' delimited ;                   (* pattern => body; first matching rule wins *)
 delimited    = '(' { tt } ')' | '[' { tt } ']' | '{' { tt } '}' ;
 tt           = delimited | token ;                          (* any token except unbalanced delimiters *)
@@ -224,8 +243,15 @@ macro-attribute = '[@' identifier [ '(' { tt } ')' ] ']'    (* an attribute macr
 macro-import = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ] ;
 ```
 
-Macro calls are expanded while parsing: the call's tokens are replaced by the expansion and parsing
-continues there. Identifiers written in a macro body are hygienic (see LANGUAGE_SPEC.md §20).
+The declaration determines how to parse `name!(...)`. A typed macro uses
+`typed-call`, with positional expressions in parentheses. Its arguments are
+type-checked before expansion. Other macros expand into tokens during parsing.
+
+A checks-only body is a validator of type `Unit`. A result-producing body
+places its checks before its yields. In a yield expression, `value(x)` reads
+a known constant for parameter `x`. Guard it with `when known(x)` if the
+argument may be a runtime value. The first matching yield wins.
+See [typed expression macros](syntax.md#typed-expression-macros).
 
 ---
 
@@ -258,7 +284,7 @@ The `tensor-dim` form is valid in the axis positions of a direct `Tensor` parame
 or return type in a top-level function. A borrow of a tensor can use the same form.
 
 See [named axis checks](named-runtime.md). The existing borrow and indexing
-productions also express [local read-only tensor views](syntax.md) as
+productions also express [local read-only tensor views](syntax.md#read-only-tensor-views) as
 `val v = &m[:, 1];`. The builtin `addAxis(m, bias, 1)` uses ordinary call
 syntax. [Field reflection](reflection.md) uses the existing derive syntax.
 
@@ -368,8 +394,8 @@ call-arg     = [ identifier '=' ] expr ;                     (* `name = value`: 
 index-list   = index { ',' index } ;
 index        = expr | [ expr ] ':' [ expr ] [ ':' [ expr ] ] ;  (* Fortran section t[i:j:k], t[:] *)
 
-primary      = literal | '_'
-             | macro-call                                   (* the expansion, parenthesized *)
+primary      = literal | '_' | 'constexpr' '(' expr ')'
+             | macro-call | typed-call
              | path [ call-args | derivative ]
              | identifier '<' type-arg { ',' type-arg } '>' call-args       (* explicit template call: f<Int>(x) *)
              | identifier '<' type-arg { ',' type-arg } '>' '.' identifier [ call-args ]

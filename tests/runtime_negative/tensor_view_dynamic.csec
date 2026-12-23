@@ -1,0 +1,9 @@
+def probe(stop: Int): Int {
+    val m = new Tensor<Double, 4, 3>(0.0);
+    val v = &m[0:stop, 1];
+    return 0;
+}
+
+def main(): Int {
+    return probe(5);
+}

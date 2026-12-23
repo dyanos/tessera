@@ -90,6 +90,12 @@ void Parser::expandMacroCall(bool expressionPosition) {
     const size_t start = position;
     const Token callSite = tokens[start];
     const macros::MacroDef* def = macros::registry().find(callSite.value);
+    if (def->typed) {
+        if (tokens[start + 2].value != "(") error("typed macro requires parenthesized arguments");
+        tokens[start].value = "$typed_" + macros::baseName(callSite.value);
+        tokens.erase(tokens.begin() + static_cast<std::ptrdiff_t>(start + 1));
+        return;
+    }
     std::vector<Token> result;
     size_t close = 0;
     try {

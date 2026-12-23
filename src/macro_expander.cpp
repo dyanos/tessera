@@ -1,4 +1,6 @@
 #include "macro_expander.h"
+#include "macro_typed.h"
+#include "lexer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -27,7 +29,7 @@ const MacroDef* Registry::find(const std::string& name) const {
 
 void Registry::resetUserMacros() {
     for (auto it = macros.begin(); it != macros.end();) {
-        if (it->second.rules.empty() && it->second.proc == ProcKind::None) ++it;
+        if (!it->second.typed && it->second.rules.empty() && it->second.proc == ProcKind::None) ++it;
         else it = macros.erase(it);
     }
 }
@@ -356,6 +358,82 @@ MacroDef parseDefinition(const std::vector<Token>& tokens, size_t nameIndex, siz
 
 }
 
+const TypedDefinition* findTyped(const std::string& name) {
+    const MacroDef* def = registry().find(name);
+    return def ? def->typed.get() : nullptr;
+}
+
+static size_t collectTyped(const std::vector<Token>& tokens, size_t start) {
+    const Token& site = tokens[start];
+    size_t i = start + 2;
+    auto skip = [&] {
+        while (i < tokens.size() && tokens[i].type == TokenType::COMMENT) ++i;
+    };
+    auto fail = [&](const std::string& message) {
+        const Token& t = i < tokens.size() ? tokens[i] : site;
+        throw MacroError("typed macro: " + message, t.line, t.column);
+    };
+    auto identifier = [&] {
+        skip();
+        if (i >= tokens.size() || tokens[i].type != TokenType::IDENTIFIER) fail("expected identifier");
+        return tokens[i++].value;
+    };
+    auto take = [&](const char* op) {
+        skip();
+        if (i >= tokens.size() || !isTok(tokens[i], op)) return false;
+        ++i;
+        return true;
+    };
+    MacroDef def;
+    def.name = identifier();
+    def.line = site.line;
+    def.column = site.column;
+    auto typed = std::make_shared<TypedDefinition>();
+    if (!take("(")) fail("expected '('");
+    if (!take(")")) {
+        std::set<std::string> names;
+        do {
+            std::string name = identifier();
+            if (!names.insert(name).second) fail("duplicate parameter '" + name + "'");
+            typed->parameters.push_back(name);
+        } while (take(","));
+        if (!take(")")) fail("expected ')'");
+    }
+    if (take(":")) typed->result = identifier();
+    if (!take("{")) fail("expected '{'");
+    size_t close = matchingClose(tokens, i - 1);
+    for (; i < close; ++i) {
+        if (tokens[i].type == TokenType::UNKNOWN) fail("invalid token");
+        if (tokens[i].type != TokenType::COMMENT) typed->body.push_back(tokens[i]);
+    }
+    if (typed->body.empty()) fail("empty definition");
+    def.typed = std::move(typed);
+    registry().add(std::move(def));
+    return close + 1;
+}
+
+static bool typedStart(const std::vector<Token>& tokens, size_t i) {
+    return i + 1 < tokens.size() && tokens[i].type == TokenType::IDENTIFIER && tokens[i].value == "typed" &&
+           tokens[i + 1].type == TokenType::IDENTIFIER && tokens[i + 1].value == "macro";
+}
+
+bool registerTypedModule(const std::string& source) {
+    if (source.find("typed") == std::string::npos) return false;
+    auto tokens = Lexer(source).tokenize();
+    bool found = false;
+    bool onlyTyped = true;
+    for (size_t i = 0; i < tokens.size() && tokens[i].type != TokenType::END_OF_FILE;) {
+        if (typedStart(tokens, i)) {
+            i = collectTyped(tokens, i);
+            found = true;
+        } else {
+            if (tokens[i].type != TokenType::COMMENT) onlyTyped = false;
+            i = isOpenDelimiter(tokens[i]) ? matchingClose(tokens, i) + 1 : i + 1;
+        }
+    }
+    return found && onlyTyped;
+}
+
 void collectDefinitions(std::vector<Token>& tokens) {
     std::vector<Token> kept;
     kept.reserve(tokens.size());
@@ -363,6 +441,10 @@ void collectDefinitions(std::vector<Token>& tokens) {
     size_t i = 0;
     while (i < tokens.size()) {
         const Token& t = tokens[i];
+        if (depth == 0 && typedStart(tokens, i)) {
+            i = collectTyped(tokens, i);
+            continue;
+        }
         if (depth == 0 && t.type == TokenType::IDENTIFIER && t.value == "macro" && i + 2 < tokens.size() &&
             tokens[i + 1].type == TokenType::IDENTIFIER && isTok(tokens[i + 2], "{")) {
             size_t close = matchingClose(tokens, i + 2);

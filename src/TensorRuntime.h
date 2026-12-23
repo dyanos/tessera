@@ -614,7 +614,7 @@ inline llvm::Value* sliceTensor(
         llvm::Value* span = cg.builder.CreateSub(end, start, "tensor.slice.span");
         llvm::Value* length = cg.builder.CreateUDiv(cg.builder.CreateAdd(span, cg.builder.CreateSub(step, i64(cg, 1))), step, "tensor.slice.len");
         lengths.push_back(length);
-        count = cg.builder.CreateMul(count, length, "tensor.slice.next.count");
+        if (!createsView) count = cg.builder.CreateMul(count, length, "tensor.slice.next.count");
     }
 
     if (createsView) {
@@ -623,21 +623,39 @@ inline llvm::Value* sliceTensor(
         auto* view = cg.createEntryAlloca(layout, "tensor.view");
         auto* axes = cg.builder.CreateStructGEP(layout, view, 2);
         cg.builder.CreateStore(srcData, cg.builder.CreateStructGEP(layout, view, 0));
+        auto* wide = llvm::Type::getInt128Ty(cg.context);
+        llvm::Value* overflow = llvm::ConstantInt::getFalse(cg.context);
+        auto checked = [&](llvm::Instruction::BinaryOps op, llvm::Value* lhs, llvm::Value* rhs) {
+            auto* result = cg.builder.CreateBinOp(op, cg.builder.CreateZExt(lhs, wide), cg.builder.CreateZExt(rhs, wide));
+            overflow = cg.builder.CreateOr(overflow, cg.builder.CreateICmpUGT(result, llvm::ConstantInt::get(wide, INT64_MAX)));
+            return cg.builder.CreateTrunc(result, i64Ty);
+        };
+        llvm::Value* empty = llvm::ConstantInt::getFalse(cg.context);
+        llvm::Value* extent = i64(cg, 0);
         llvm::Value* offset = i64(cg, 0);
         llvm::Value* stride = i64(cg, 1);
         size_t out = lengths.size();
         for (size_t i = axisCount; i-- > 0;) {
-            offset = cg.builder.CreateAdd(offset, cg.builder.CreateMul(axisStarts[i], stride));
+            offset = checked(llvm::Instruction::Add, offset, checked(llvm::Instruction::Mul, axisStarts[i], stride));
             if (isSlice[i]) {
                 --out;
+                auto* zero = cg.builder.CreateICmpEQ(lengths[out], i64(cg, 0));
+                empty = cg.builder.CreateOr(empty, zero);
+                auto* last = cg.builder.CreateSelect(zero, i64(cg, 0), cg.builder.CreateSub(lengths[out], i64(cg, 1)));
+                auto* pitch = checked(llvm::Instruction::Mul, stride, axisSteps[i]);
+                extent = checked(llvm::Instruction::Add, extent, checked(llvm::Instruction::Mul, last, pitch));
                 cg.builder.CreateStore(lengths[out], cg.builder.CreateGEP(i64Ty, axes, i64(cg, 2 * out)));
-                cg.builder.CreateStore(cg.builder.CreateMul(stride, axisSteps[i]),
+                cg.builder.CreateStore(pitch,
                     cg.builder.CreateGEP(i64Ty, axes, i64(cg, 2 * out + 1)));
             }
             auto* dim = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, srcDims, i64(cg, i)));
-            stride = cg.builder.CreateMul(stride, dim);
+            stride = checked(llvm::Instruction::Mul, stride, dim);
         }
-        cg.builder.CreateStore(offset, cg.builder.CreateStructGEP(layout, view, 1));
+        auto* high = checked(llvm::Instruction::Add, offset, extent);
+        auto* outside = cg.builder.CreateICmpUGE(high, loadCount(cg, source), "tensor.view.outside");
+        tensorFailIf(cg, cg.builder.CreateAnd(cg.builder.CreateNot(empty), cg.builder.CreateOr(overflow, outside)),
+                     "Tensor error: slice bounds out of range");
+        cg.builder.CreateStore(cg.builder.CreateSelect(empty, i64(cg, 0), offset), cg.builder.CreateStructGEP(layout, view, 1));
         return view;
     }
     llvm::Value* result = allocateTensor(cg, i64(cg, sliceRankConst), count);

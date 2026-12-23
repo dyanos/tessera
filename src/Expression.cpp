@@ -14,7 +14,7 @@ bool startsStatementOnly(const Token& token) {
 	const auto& word = token.value;
 	return word == "return" || word == "break" || word == "continue" ||
 		word == "val" || word == "var" || word == "while" || word == "for" ||
-		word == "unsafe" || word == "unatomic" || word == "constexpr" ||
+		word == "unsafe" || word == "unatomic" ||
 		word == "def" || word == "object";
 }
 
@@ -505,7 +505,18 @@ std::unique_ptr<ASTNode> Parser::parseAssignmentExpression() {
 }
 
 std::unique_ptr<ASTNode> Parser::parsePrimaryExpression() {
-	std::unique_ptr<ASTNode> expr = parseSimpleExpression();
+	if (match(TokenType::KEYWORD, "constexpr")) {
+        auto call = std::make_unique<FunctionCallNode>();
+        call->functionName = "$constexpr";
+        call->line = previous().line;
+        call->column = previous().column;
+        expect(TokenType::OPERATOR, "(");
+        call->arguments.push_back(parseExpression());
+        expect(TokenType::OPERATOR, ")");
+        call->mandatory = {call->line, call->column, previous().line, previous().column + 1};
+        return call;
+    }
+    std::unique_ptr<ASTNode> expr = parseSimpleExpression();
 	if (expr != nullptr) {
 		return expr;
 	}

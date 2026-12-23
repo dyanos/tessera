@@ -315,6 +315,7 @@ tests/positive/11_tensor/129_selfhost_tensor_scope.csec 0 0
 tests/positive/11_tensor/130_tensor_view.csec 0 0
 tests/positive/11_tensor/131_add_axis.csec 0 0
 tests/positive/11_tensor/132_tensor_view_scope.csec 0 0
+tests/positive/11_tensor/133_view_reduction.csec 0 0
 tests/positive/12_native/120_stdout_functions.csec 0 0
 tests/positive/12_native/121_stdin_functions.csec 0 0
 tests/positive/12_native/122_math_functions.csec 0 0

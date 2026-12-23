@@ -165,7 +165,7 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 	}
 }
 
-std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool isExternal) {
+std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool isExternal, bool optionalBody) {
     const int declarationLine = previous().line;
     const int declarationColumn = previous().column;
     std::string functionName;
@@ -195,10 +195,12 @@ std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool i
 
 	// `requires` / `ensures` clauses sit between the signature and the body.
 	auto contractHolder = std::make_unique<BlockNode>();
-	parseContractClauses(*contractHolder, true);
+	FunctionMetadata metadata;
+	parseContractClauses(*contractHolder, true, isExternal || specificationParseDepth ? nullptr : &metadata);
+	const bool annotated = metadata.effects || metadata.cost || metadata.memory || metadata.parallelizable;
 
 	std::unique_ptr<BlockNode> body = nullptr;
-	if (isExternal == false) {
+	if (!isExternal) {
 		if (match(TokenType::OPERATOR, "{")) {
 			body = parseBlock();
 		}
@@ -214,7 +216,7 @@ std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool i
 				body->statements.push_back(std::move(expr));
 			}
 		}
-		else {
+		else if (!optionalBody || annotated) {
 			error("Expected '{' or '=' after function declaration");
 		}
 	}
@@ -223,6 +225,7 @@ std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool i
 	function->line = declarationLine;
 	function->column = declarationColumn;
 	function->contracts = contractHolder->contracts;
+	if (annotated) function->metadata = std::move(metadata);
 	return function;
 }
 

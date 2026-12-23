@@ -1,3 +1,4 @@
+#include "ValueNode.h"
 #include "codegen.h"
 #include "type_checker.h"
 #include "source_map.h"
@@ -18,6 +19,7 @@
 #include "ReturnStatementNode.h"
 #include "VariableDeclarationNode.h"
 #include "TensorRuntime.h"
+#include "ViewReduction.h"
 #include "tensor_shape.h"
 #include "type_utils.h"
 #include "tensor_builtins.h"
@@ -2070,6 +2072,21 @@ static void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
 }
 
 llvm::Value* FunctionCallNode::codegen() {
+    if (viewReduction) {
+        auto* left = arguments[0]->codegen();
+        auto* right = arguments.size() == 2 ? arguments[1]->codegen() : nullptr;
+        if (!left || (arguments.size() == 2 && !right)) return nullptr;
+        return TensorRuntime::reduceView(CodeGenerator::getInstance(), left, right);
+    }
+    if (functionName == "$expanded") return arguments.front()->codegen();
+    if (functionName == "$validated") {
+        for (auto& argument : arguments) argument->codegen();
+        return nullptr;
+    }
+    if (functionName == "$constexpr") {
+        auto* literal = dynamic_cast<ValueNode*>(arguments.at(0).get());
+        return literal ? literal->codegen() : nullptr;
+    }
     auto& cg = CodeGenerator::getInstance();
     auto* shapedTarget = dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
     const auto* signature = shapedTarget ? dynamic_cast<const FunctionType*>(shapedTarget->type.get()) : nullptr;
@@ -2641,6 +2658,7 @@ llvm::Value* FunctionCallNode::codegen() {
 }
 
 std::unique_ptr<Type> FunctionCallNode::getType() {
+    if (functionName == "$constexpr") return arguments.at(0)->getType();
     if (type) return type->clone();
     if ((functionName == "Int" || functionName == "Char") && CodeGenerator::getInstance().symbolTable.lookupClass(functionName))
         return std::make_unique<BasicType>(functionName);

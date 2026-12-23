@@ -9,6 +9,7 @@
 
 class ClassBodyNode;
 class FunctionDeclarationNode;
+struct FunctionMetadata;
 class VariableDeclarationNode;
 class ParameterNode;
 class BlockNode;
@@ -18,6 +19,12 @@ public:
     Parser(std::vector<Token>& tokens);
     std::unique_ptr<ASTNode> parse(bool recover = false);
     size_t parseFragment(int kind);
+    std::unique_ptr<ASTNode> parseGeneratedExpression() {
+        quietErrors = true;
+        auto result = parseExpression();
+        if (!result || !isAtEnd()) throw std::runtime_error("TM_RESULT_TYPE: expected one expression");
+        return result;
+    }
     bool fragmentMode = false;
     bool quietErrors = false;
     std::vector<std::string> inheritedTemplateTypeParams;
@@ -52,7 +59,8 @@ private:
     void expectClosingAngle();
     // `requires e` / `ensures e` / `invariant e` / `decreases e` clauses (contextual words) for `node`,
     // written inline or inside `[% ... %]` blocks.
-    void parseContractClauses(ASTNode& node, bool functionClauses);
+    void parseContractClauses(ASTNode& node, bool functionClauses, FunctionMetadata* metadata = nullptr);
+    void parseFunctionMetadata(FunctionMetadata& metadata);
     void parseContractClauseList(ASTNode& node, bool functionClauses);
     void parseSpecificationDeclarations(std::vector<std::unique_ptr<ASTNode>>& out);
     std::unique_ptr<ASTNode> parseGhostBlock();
@@ -91,7 +99,7 @@ private:
 
 
     std::unique_ptr<ASTNode> parseStatement();
-    std::unique_ptr<FunctionDeclarationNode> parseFunctionDeclaration(bool isExternal=false);
+    std::unique_ptr<FunctionDeclarationNode> parseFunctionDeclaration(bool isExternal=false, bool optionalBody=false);
 	std::unique_ptr<VariableDeclarationNode> parseVariableDeclaration(bool isMutable);
     std::unique_ptr<ASTNode> parseIfStatement();
     std::unique_ptr<ASTNode> parseForStatement();

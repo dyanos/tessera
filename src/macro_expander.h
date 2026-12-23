@@ -39,6 +39,8 @@ struct Rule {
 
 enum class ProcKind { None, FunctionLike, Attribute, Derive };
 
+struct TypedDefinition;
+
 struct MacroDef {
     std::string name;
     std::vector<Rule> rules;
@@ -46,6 +48,7 @@ struct MacroDef {
     int column = 0;
     ProcKind proc = ProcKind::None;
     std::string procSymbol;
+    std::shared_ptr<const TypedDefinition> typed;
 };
 
 struct Expansion {
