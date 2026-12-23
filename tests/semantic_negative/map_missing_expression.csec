@@ -1,0 +1,4 @@
+def main(): Int {
+    val invalid = [1..3].map();
+    return 0;
+}

@@ -1,5 +1,7 @@
 ﻿#include "codegen.h"
 #include "AccessFieldNode.h"
+#include "MethodCallNode.h"
+#include "array_methods.h"
 #include "builtin_structs.h"
 #include "ASTVisitor.h"
 #include "utils.h"
@@ -66,6 +68,15 @@ llvm::Value* AccessFieldNode::codegen() {
         return nullptr;
     }
 
+    if (auto* name = dynamic_cast<IdentifierNode*>(field.get()); name && name->value == "flatten") {
+        auto receiver = stripBorrow(base->getType());
+        if (array_methods::element(receiver.get())) return array_methods::flatten(*base);
+    }
+    if (auto* name = dynamic_cast<IdentifierNode*>(field.get()); name && name->value == "toInt") {
+        auto type = stripBorrow(base->getType());
+        if (type && type->isStringTy()) return MethodCallNode(base->clone(), "toInt", {}).codegen();
+    }
+
     // Nested chain read (`a.b.c`): the base is an AccessFieldNode. Take the element address and load it.
     if (dynamic_cast<AccessFieldNode*>(this->base.get())) {
         auto& cg = CodeGenerator::getInstance();
@@ -80,6 +91,10 @@ llvm::Value* AccessFieldNode::codegen() {
     // Built-in value aggregates (Complex/Rational/Quaternion): any expression may be the base, e.g.
     // `conj(z).im`; the field is an extractvalue of the aggregate value.
     if (auto* builtinField = dynamic_cast<IdentifierNode*>(this->field.get())) {
+        if (isArrayLengthName(builtinField->value) && isArrayValueType(base->getType().get())) {
+            auto* array = base->codegen();
+            return array ? CodeGenerator::getInstance().arrayLength(array) : nullptr;
+        }
         auto aggregateType = stripBorrow(this->base->getType());
         const int builtinIndex = aggregateType ? builtinValueStructFieldIndex(aggregateType->getName(), builtinField->value) : -1;
         if (builtinIndex >= 0) {
@@ -311,6 +326,10 @@ int AccessFieldNode::findFieldIndex(ClassSymbol* classSymbol, const std::string&
 std::unique_ptr<Type> AccessFieldNode::getType() {
     auto baseType = base ? stripBorrow(base->getType()) : nullptr;
     auto* fieldIdentifier = dynamic_cast<IdentifierNode*>(field.get());
+    if (fieldIdentifier && fieldIdentifier->value == "flatten" && isArrayValueType(baseType.get())) {
+        auto result = array_methods::flattened(baseType.get());
+        return result ? std::move(result) : std::make_unique<UnknownType>();
+    }
     // A vector component (v.x/v.y/v.z/v.w) is a scalar tensor element.
     if (baseType && fieldIdentifier && TensorRuntime::isTensorTypeName(baseType->getName()) &&
         tensorComponentIndex(fieldIdentifier->value) >= 0) {
@@ -324,6 +343,7 @@ std::unique_ptr<Type> AccessFieldNode::getType() {
     }
     if (baseType && baseType->isStringTy() && fieldIdentifier) {
         const std::string& targetName = fieldIdentifier->value;
+        if (targetName == "toInt") return std::make_unique<BasicType>("Int");
         if (targetName == "length" || targetName == "size" || targetName == "count") {
             return std::make_unique<BasicType>("Long");
         }

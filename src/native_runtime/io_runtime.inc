@@ -20,6 +20,22 @@ namespace csec_io {
 struct InputFile {
     FILE* file = nullptr;
     long long lastCount = 0;
+    bool readable = true;
+
+    bool nextLine(std::string& line) {
+        line.clear();
+        int ch;
+        while ((ch = std::fgetc(file)) != EOF) {
+            ++lastCount;
+            if (ch == '\n') {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                return true;
+            }
+            line.push_back(static_cast<char>(ch));
+        }
+        return !line.empty();
+    }
+
     ~InputFile() {
         if (file) std::fclose(file);
     }
@@ -94,17 +110,27 @@ long long csec_io_file_size(const char* path) {
 
 // Open a file for binary reading; 0 on failure.
 long long csec_io_open_read(const char* path) {
-    if (!path) return 0;
+    return csec_io_open(path, "rb");
+}
+
+long long csec_io_open(const char* path, const char* mode) {
+    if (!path || !mode) return 0;
+    const std::string m(mode);
+    const char* flags = m == "r" || m == "rb" ? "rb" :
+                        m == "w" || m == "wb" ? "wb" :
+                        m == "a" || m == "ab" ? "ab" : nullptr;
+    if (!flags) return 0;
 #ifdef _WIN32
     FILE* file = nullptr;
     std::wstring wide = std::filesystem::u8path(path).wstring();
-    if (_wfopen_s(&file, wide.c_str(), L"rb") != 0) file = nullptr;
+    if (_wfopen_s(&file, wide.c_str(), std::wstring(flags, flags + 2).c_str()) != 0) file = nullptr;
 #else
-    FILE* file = std::fopen(path, "rb");
+    FILE* file = std::fopen(path, flags);
 #endif
     if (!file) return 0;
     auto input = std::make_shared<csec_io::InputFile>();
     input->file = file;
+    input->readable = flags[0] == 'r';
     return csec_io::inputFiles().add(input);
 }
 
@@ -126,10 +152,66 @@ char* csec_io_read(long long handle, int maxBytes) {
     char* buffer = static_cast<char*>(csecAlloc(want + 1));
     if (!buffer) return nullptr;
     size_t read = 0;
-    if (input && want > 0) read = std::fread(buffer, 1, want, input->file);
+    if (input && input->readable && want > 0) read = std::fread(buffer, 1, want, input->file);
     buffer[read] = '\0';
     if (input) input->lastCount = static_cast<long long>(read);
     return buffer;
+}
+
+int csec_io_is_open(long long handle) {
+    return csec_io::inputFiles().get(handle) != nullptr;
+}
+
+int csec_io_at_end(long long handle) {
+    auto input = csec_io::inputFiles().get(handle);
+    if (!input || !input->readable) return 1;
+    int ch = std::fgetc(input->file);
+    if (ch == EOF) return 1;
+    std::ungetc(ch, input->file);
+    return 0;
+}
+
+char* csec_io_read_line(long long handle) {
+    auto input = csec_io::inputFiles().get(handle);
+    std::string line;
+    if (input && input->readable) {
+        input->lastCount = 0;
+        input->nextLine(line);
+    }
+    return csec_microthread::ownedText(line);
+}
+
+char** csec_io_read_lines(long long handle) {
+    auto input = csec_io::inputFiles().get(handle);
+    std::vector<std::string> lines;
+    if (input && input->readable) {
+        input->lastCount = 0;
+        std::string line;
+        while (input->nextLine(line)) lines.push_back(std::move(line));
+    }
+    return csecStringArray(lines);
+}
+
+char* csec_io_read_all(long long handle) {
+    auto input = csec_io::inputFiles().get(handle);
+    std::string data;
+    if (input && input->readable) {
+        char buffer[16384];
+        while (size_t n = std::fread(buffer, 1, sizeof(buffer), input->file)) data.append(buffer, n);
+        input->lastCount = static_cast<long long>(data.size());
+    }
+    return csec_microthread::ownedText(data);
+}
+
+long long csec_io_write(long long handle, const char* text) {
+    auto input = csec_io::inputFiles().get(handle);
+    if (!input || input->readable || !text) return -1;
+    return static_cast<long long>(std::fwrite(text, 1, std::strlen(text), input->file));
+}
+
+int csec_io_flush(long long handle) {
+    auto input = csec_io::inputFiles().get(handle);
+    return input && !input->readable && std::fflush(input->file) == 0;
 }
 
 // Bytes delivered by the most recent csec_io_read on this handle (0 at end of file).

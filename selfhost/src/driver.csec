@@ -752,6 +752,26 @@ def nativeOnlyFeature(tokens: String): String {
             if ((strEq(text, "@") or strEq(text, "[@")) and strEq(tokenTextAt(tokens, next), "Derive")) {
                 return "derive macros";
             }
+            if (strEq(text, "flatten") and cursor > 1 and tokenIs(tokens, cursor - 1, kindOperator(), ".")) {
+                val dot = cursor - 1;
+                var start = dot - 1;
+                var depth = 0;
+                while (start >= 0) {
+                    val word = tokenTextAt(tokens, start);
+                    if (tokenKindAt(tokens, start) == kindOperator()) {
+                        if (strEq(word, ")") or strEq(word, "]")) { depth = depth + 1; }
+                        if (strEq(word, "(") or strEq(word, "[")) { depth = depth - 1; }
+                        if (depth < 0 or (depth == 0 and (strEq(word, "=") or strEq(word, ",") or strEq(word, ";")))) { break; }
+                    }
+                    if (depth == 0 and strEq(word, "return")) { break; }
+                    start = start - 1;
+                }
+                var rows = inferExpressionType(tokens, start + 1, dot);
+                if (dot == start + 2) { rows = lookupVisibleValueType(tokens, dot, tokenTextAt(tokens, start + 1)); }
+                if (!strEq(rows, "Array[Array[Int]]") and !strEq(rows, "Array<Array<Int>>")) {
+                    return "flatten without a nested Int array";
+                }
+            }
             if (strEq(text, "addAxis") and strEq(tokenTextAt(tokens, next), "(")) {
                 return "addAxis";
             }

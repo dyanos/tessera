@@ -1205,8 +1205,47 @@ def llvmCallReturnsChar(tokens: String, name: String): Boolean {
     };
 }
 
+def mapInput(tokens: String, start: Int): String {
+    var cursor = start - 1;
+    var depth = 0;
+    while (cursor >= 2 and !tokenIs(tokens, cursor, kindOperator(), ";")) {
+        if (tokenIs(tokens, cursor, kindOperator(), ")")) { depth = depth + 1; }
+        if (tokenIs(tokens, cursor, kindOperator(), "(")) {
+            if (depth > 0) { depth = depth - 1; }
+            else if (strEq(tokenTextAt(tokens, cursor - 1), "map") and
+                tokenIs(tokens, cursor - 2, kindOperator(), ".")) { return "%map.item." + (cursor - 2); }
+        }
+        cursor = cursor - 1;
+    }
+    return "0";
+}
+
 def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end == start + 1 and strEq(tokenTextAt(tokens, start), "_")) {
+        return "  " + resultName + " = add i32 0, " + mapInput(tokens, start) + "\n";
+    }
+    val dot = chainDot(tokens, start, end);
+    if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "toInt")) {
+        var source = resultName + ".text";
+        var code = "";
+        if (dot == start + 1 and strEq(tokenTextAt(tokens, start), "_")) {
+            source = mapInput(tokens, start);
+        } else {
+            code = generateLLVMExpressionPtr(tokens, start, dot, source);
+        }
+        return code + "  " + resultName + ".long = call i64 @csec_io_parse_long(ptr " + source + ", i64 0)\n" +
+            "  " + resultName + " = trunc i64 " + resultName + ".long to i32\n";
+    }
+    if (start + 3 < end and tokenIs(tokens, start + 1, kindOperator(), "[") and
+        findClosingToken(tokens, start + 1, end, "[", "]") == end - 1 and
+        selfhostIntArray(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)))) {
+        val storage: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+        return generateLLVMExpressionI32(tokens, start + 2, end - 1, resultName + ".idx") +
+            "  " + resultName + ".array = load ptr, ptr %" + storage + "\n" +
+            "  " + resultName + ".elem = getelementptr i32, ptr " + resultName + ".array, i32 " + resultName + ".idx\n" +
+            "  " + resultName + " = load i32, ptr " + resultName + ".elem\n";
+    }
     if (start + 6 < end and tokenIs(tokens, start + 1, kindOperator(), "[") and
         strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "Array[String]")) {
         val close: Int = findClosingToken(tokens, start + 1, end, "[", "]");
@@ -1305,6 +1344,14 @@ def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultNam
                 resultName + ".left, " + resultName + ".right\n";
         }
     }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMExpressionI32(tokens, start + 1, end - 1, resultName);
+    }
+    if (tokenIs(tokens, start, kindOperator(), "-") and start + 1 < end) {
+        return generateLLVMExpressionI32(tokens, start + 1, end, resultName + ".operand") +
+            "  " + resultName + " = sub i32 0, " + resultName + ".operand\n";
+    }
     return "  " + resultName + " = add i32 0, 0\n";
 }
 
@@ -1344,6 +1391,10 @@ def generateLLVMLoadI64IfIdentifier(tokens: String, start: Int, rawEnd: Int): St
         return "  %" + name + ".lval." + start + " = load i64, ptr %" + storageName + "\n";
     }
     return "";
+}
+
+def selfhostIntArray(name: String): Boolean {
+    return strEq(name, "Array[Int]") or strEq(name, "Array<Int>");
 }
 
 def selfhostArrayType(name: String): Boolean {
@@ -1702,7 +1753,7 @@ def expressionIsDouble(tokens: String, rawStart: Int, rawEnd: Int): Boolean {
     if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
         tokenIs(tokens, start + 1, kindOperator(), "[") and
         findClosingToken(tokens, start + 1, end, "[", "]") == end - 1) {
-        return true;
+        return !selfhostIntArray(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)));
     }
     if (findTopLevelKeywordOperator(tokens, start, end, "inner") > start) { return true; }
     if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
@@ -2301,8 +2352,78 @@ def selfhostScopeStore(storageName: String, resultName: String): String {
     return "  call void @csec_selfhost_scope_store(ptr %" + storageName + ", ptr " + resultName + ")\n";
 }
 
+def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String): String {
+    val body = dot + 3;
+    val label = "map." + dot;
+    val source = r + ".source";
+    val item = "%map.item." + dot;
+    var input = "i32";
+    var output = "i32";
+    var width = 4;
+    var cleanup = "";
+    var release = "";
+    var code = "";
+    val split = chainDot(tokens, start, dot);
+    if (split > start and strEq(tokenTextAt(tokens, split + 1), "split")) {
+        input = "ptr";
+        code = generateLLVMExpressionPtr(tokens, start, split, r + ".text") +
+            generateLLVMExpressionPtr(tokens, split + 3, dot - 1, r + ".separator") +
+            "  " + source + " = call ptr @csec_string_split(ptr " + r + ".text, ptr " + r + ".separator)\n";
+        release = "  call void @csec_rc_release(ptr " + item + ")\n";
+        cleanup = "  call i64 @csec_array_untrack(ptr " + source + ")\n" +
+            "  " + r + ".base = getelementptr i8, ptr " + source + ", i64 -16\n  call void @csec_free(ptr " + r + ".base)\n";
+    } else {
+        code = generateLLVMExpressionPtr(tokens, start, dot, source);
+    }
+    var bodyCode = "";
+    if (inferExpressionType(tokens, body, end - 1).startsWith("Array")) {
+        output = "ptr";
+        width = 8;
+        bodyCode = generateLLVMExpressionPtr(tokens, body, end - 1, r + ".value");
+    } else {
+        bodyCode = generateLLVMExpressionI32(tokens, body, end - 1, r + ".value");
+    }
+    return code +
+        "  " + r + ".size = getelementptr i64, ptr " + source + ", i64 -1\n" +
+        "  " + r + ".n = load i64, ptr " + r + ".size\n" +
+        "  " + r + ".bytes = mul i64 " + r + ".n, " + width + "\n" +
+        "  " + r + ".total = add i64 " + r + ".bytes, 16\n" +
+        "  " + r + ".buffer = call ptr @csec_alloc(i64 " + r + ".total)\n" +
+        "  " + r + ".header = getelementptr i64, ptr " + r + ".buffer, i64 1\n" +
+        "  store i64 " + r + ".n, ptr " + r + ".header\n" +
+        "  " + r + " = getelementptr i64, ptr " + r + ".buffer, i64 2\n" +
+        "  call void @csec_selfhost_range_track(ptr %tess.managed.scope, ptr " + r + ")\n" +
+        "  br label %" + label + ".start\n" + label + ".start:\n  br label %" + label + ".test\n" + label + ".test:\n" +
+        "  " + r + ".i = phi i64 [0, %" + label + ".start], [" + r + ".next, %" + label + ".step]\n" +
+        "  " + r + ".more = icmp ult i64 " + r + ".i, " + r + ".n\n" +
+        "  br i1 " + r + ".more, label %" + label + ".body, label %" + label + ".done\n" + label + ".body:\n" +
+        "  " + r + ".ip = getelementptr " + input + ", ptr " + source + ", i64 " + r + ".i\n" +
+        "  " + item + " = load " + input + ", ptr " + r + ".ip\n" +
+        bodyCode +
+        "  " + r + ".op = getelementptr " + output + ", ptr " + r + ", i64 " + r + ".i\n" +
+        "  store " + output + " " + r + ".value, ptr " + r + ".op\n" + release +
+        "  br label %" + label + ".step\n" + label + ".step:\n" +
+        "  " + r + ".next = add i64 " + r + ".i, 1\n  br label %" + label + ".test\n" + label + ".done:\n" + cleanup;
+}
+
 def generateLLVMExpressionPtr(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    val dot = chainDot(tokens, start, end);
+    if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "map")) {
+        return generateArrayMap(tokens, start, dot, end, resultName);
+    }
+    if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "flatten")) {
+        return generateLLVMExpressionPtr(tokens, start, dot, resultName + ".rows") +
+            "  " + resultName + " = call ptr @csec_array_flatten(ptr " + resultName + ".rows, i64 4, i32 0)\n" +
+            "  call void @csec_selfhost_range_track(ptr %tess.managed.scope, ptr " + resultName + ")\n";
+    }
+    val sep: Int = rangeSeparator(tokens, start, end);
+    if (sep > start) {
+        return generateLLVMExpressionI32(tokens, start + 1, sep, resultName + ".first") +
+            generateLLVMExpressionI32(tokens, sep + 1, end - 1, resultName + ".last") +
+            "  " + resultName + " = call ptr @csec_int_range(i32 " + resultName + ".first, i32 " + resultName + ".last)\n" +
+            "  call void @csec_selfhost_range_track(ptr %tess.managed.scope, ptr " + resultName + ")\n";
+    }
     if (end == start + 2 and tokenIs(tokens, start, kindOperator(), "[") and
         tokenIs(tokens, start + 1, kindOperator(), "]")) {
         return "  " + resultName + " = getelementptr i64, ptr @.empty.array, i64 2\n";
@@ -3645,7 +3766,8 @@ def generateLLVMStringLiteralGlobals(tokens: String): String {
 def generateLLVMFunctionDefinition(tokens: String, declStart: Int): String {
     val definition: String = generateLLVMFunctionDefinitionRaw(tokens, declStart);
     var managedReturn: Int = 0;
-    if (selfhostManagedType(functionReturnType(tokens, declStart))) {
+    val returnType: String = functionReturnType(tokens, declStart);
+    if (selfhostManagedType(returnType) or selfhostIntArray(returnType)) {
         managedReturn = 1;
     }
     if (definition.length > 0 and (managedReturn == 1 or definition.contains("%tess.managed.scope"))) {
@@ -3997,6 +4119,15 @@ def generateLLVMModuleInto(tokens: String, builder: Long): Int {
 def selfhostScopeDeclarations(): String {
     return "declare ptr @csec_selfhost_scope_begin()\n" +
         "declare void @csec_selfhost_scope_track(ptr, ptr)\n" +
+        "declare ptr @csec_alloc(i64)\n" +
+        "declare void @csec_free(ptr)\n" +
+        "declare void @csec_rc_release(ptr)\n" +
+        "declare i64 @csec_array_untrack(ptr)\n" +
+        "declare ptr @csec_string_split(ptr, ptr)\n" +
+        "declare ptr @csec_array_flatten(ptr, i64, i32)\n" +
+        "declare i64 @csec_io_parse_long(ptr, i64)\n" +
+        "declare ptr @csec_int_range(i32, i32)\n" +
+        "declare void @csec_selfhost_range_track(ptr, ptr)\n" +
         "declare void @csec_selfhost_tensor_track(ptr, ptr)\n" +
         "declare ptr @csec_selfhost_scope_slot(ptr, i32)\n" +
         "declare void @csec_selfhost_scope_store(ptr, ptr)\n" +

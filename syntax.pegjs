@@ -327,7 +327,7 @@ NewExpression
   = "new" __ Identifier TemplateArguments? (_ "[" _ Expression (_ "," _ Expression)* _ "]" / CallArguments)?
 
 ArrayLiteral
-  = "[" _ (Expression (_ "," _ Expression)*)? _ "]"
+  = "[" _ (Expression (_ ".." _ Expression / (_ "," _ Expression)*))? _ "]"
 
 DictLiteral
   = "{" _ DictEntry (_ "," _ DictEntry)* (_ ",")? _ "}"
@@ -434,7 +434,7 @@ OctalLiteral
   = "0" [oO] [0-7]+
 
 FloatLiteral
-  = [0-9]+ "." [0-9]* ([eE] [+-]? [0-9]+)?
+  = [0-9]+ "." !"." [0-9]* ([eE] [+-]? [0-9]+)?
   / [0-9]+ [eE] [+-]? [0-9]+
 
 IntegerLiteral

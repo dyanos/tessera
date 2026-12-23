@@ -198,7 +198,7 @@ void Lexer::initializeOperators() {
     // or removing an operator. Matched maximal-munch (longest operator first) in matchOperator().
     std::string ops[] = {
 		"=", "==", "!=", "+", "-", "*", "/", "%", "$", "$$", "\\", "<", ">", "<=", ">=", "<<", ">>", "<<|", ">>|",
-		"!", "&", "|", "^", "~", ":", ".", ",", ";", "(", ")", "{", "}", "[", "]", "[@", "[%", "%]", "<-", "->",
+		"!", "&", "|", "^", "~", ":", ".", "..", ",", ";", "(", ")", "{", "}", "[", "]", "[@", "[%", "%]", "<-", "->",
 		"++", "--", "+=", "-=", "*=", "/=", "%=", "**", "_", "=>", "<:", "<%", ">:", "#", "@", "'", "?",
 		"**=", "<<=", ">>=", "&=", "|=", "^=", "??"
     };
@@ -500,7 +500,7 @@ bool Lexer::matchNumberLiteral(std::vector<Token>& tokens) {
                 tokens.push_back(Token{ TokenType::INTEGER_LITERAL, intLiteral, line, column });
             }
 		}
-        else if (peek() == '.') {
+        else if (peek() == '.' && source.compare(position, 2, "..") != 0) {
             advance();
             while (std::isdigit(static_cast<unsigned char>(peek()))) {
                 advance();

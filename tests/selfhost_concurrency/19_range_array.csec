@@ -1,0 +1,11 @@
+def main(): Int {
+    val start = 3;
+    val data = [start .. start + 3];
+    val empty = [4..3];
+    val crossing = [-2 .. (start - 1)];
+    if (crossing.length != 5 or crossing[2] != 0) { return 3; }
+    val single = [7..7];
+    if (data.length != 4 or empty.length != 0 or single.length != 1) { return 1; }
+    if (data[0] != 3 or data[2] != 5 or single[0] != 7) { return 2; }
+    return data[3] * single[0];
+}

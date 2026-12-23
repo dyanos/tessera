@@ -48,6 +48,7 @@ CsecTensor* csecTensorLike(const CsecTensor* src) {
 struct SelfhostScope {
     std::unordered_map<int, void*> slots;
     std::vector<void*> temporaries;
+    std::vector<void*> ranges;
 };
 
 void dropTensorBuffers(void* pointer) {
@@ -65,6 +66,10 @@ void* csec_selfhost_scope_begin() {
 
 void csec_selfhost_scope_track(void* frame, void* value) {
     if (value) static_cast<SelfhostScope*>(frame)->temporaries.push_back(value);
+}
+
+void csec_selfhost_range_track(void* frame, void* value) {
+    if (value) static_cast<SelfhostScope*>(frame)->ranges.push_back(value);
 }
 
 void csec_selfhost_tensor_track(void* frame, void* value) {
@@ -93,6 +98,9 @@ void csec_selfhost_scope_end(void* frame, void* result) {
     csec_rc_retain(result);
     csec_selfhost_scope_collect(frame);
     for (const auto& slot : scope->slots) csec_rc_release(slot.second);
+    for (void* range : scope->ranges) {
+        if (range != result) csecFree(static_cast<long long*>(range) - 2);
+    }
     delete scope;
 }
 

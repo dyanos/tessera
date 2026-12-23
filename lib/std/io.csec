@@ -63,3 +63,36 @@ def unmapFile(mapping: Long): Int {
     csec_io_map_close(mapping);
     return 0;
 }
+
+external def csec_io_open(path: String, mode: String): Long;
+external def csec_io_is_open(handle: Long): Int;
+external def csec_io_at_end(handle: Long): Int;
+external def csec_io_read_line(handle: Long): String;
+external def csec_io_read_lines(handle: Long): Array<String>;
+external def csec_io_read_all(handle: Long): String;
+external def csec_io_write(handle: Long, text: String): Long;
+external def csec_io_flush(handle: Long): Int;
+
+class File(filepointer: Long) {
+    def isOpen(): Boolean = csec_io_is_open(filepointer) != 0
+    def atEnd(): Boolean = csec_io_at_end(filepointer) != 0
+    def readLine(): String = csec_io_read_line(filepointer)
+    def readline(): String = csec_io_read_line(filepointer)
+    def readLines(): Array<String> = csec_io_read_lines(filepointer)
+    def readText(): String = csec_io_read_all(filepointer)
+    def readBytes(maxBytes: Int = -1): String {
+        if (maxBytes == -1) { return csec_io_read_all(filepointer); }
+        return csec_io_read(filepointer, maxBytes);
+    }
+    def lastReadCount(): Long = csec_io_last_count(filepointer)
+    def seek(offset: Long): Boolean = csec_io_seek(filepointer, offset) != 0
+    def write(text: String): Long = csec_io_write(filepointer, text)
+    def writeLine(text: String): Long = csec_io_write(filepointer, text + "\n")
+    def flush(): Boolean = csec_io_flush(filepointer) != 0
+    def close(): Unit {
+        csec_io_close(filepointer);
+    }
+}
+
+def openFile(path: String, mode: String = "r"): File = new File(csec_io_open(path, mode))
+def fileExist(path: String): Boolean = fileSize(path) >= 0

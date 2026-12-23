@@ -101,7 +101,7 @@ bitwise      = '&' | '|' | '^' | '~' | '<<' | '>>' ;
 pipeline     = '>>|' | '<<|' ;                              (* x >>| f(a) = f(x, a); tuple input expands: (x, a) >>| f = f(x, a) *)
 increment    = '++' | '--' ;
 borrow/move  = '&' | '<-' ;                                  (* '&mut' = '&' 'mut' *)
-punct        = ':' '.' ',' ';' '(' ')' '{' '}' '[' ']' '_' ;
+punct        = ':' '..' '.' ',' ';' '(' ')' '{' '}' '[' ']' '_' ;
 arrows       = '->' | '=>' ;                                 (* '->' lambda body / '=>' match-arm & fn-type *)
 attribute    = '[@' ;
 spec-block   = '[%' | '%]' ;                                 (* specification only: tess --verify, never compiled *)
@@ -434,7 +434,7 @@ lambda       = '[' [ captures ] ']' '(' [ lambda-params ] ')' '->' block
                                                                captured variable is an error *)
 captures     = '&' | '=' | identifier { ',' identifier } ;
 lambda-params= identifier [ ':' type ] { ',' identifier [ ':' type ] } ;
-array-lit    = '[' [ expr { ',' expr } ] ']' ;
+array-lit    = '[' [ expr ( '..' expr | { ',' expr } ) ] ']' ;
 dict-lit     = '{' [ expr ':' expr { ',' expr ':' expr } [ ',' ] ] '}' ;
                                                             (* Dict<K, V>; see below *)
 set-lit      = '{' expr ',' [ expr { ',' expr } [ ',' ] ] '}' ;   (* Set<T>; at least one ',' *)
@@ -459,6 +459,9 @@ A `{` in expression position starts a `dict-lit` when its first top-level item i
 value (after `=`, `(`, `,`, `:`, `[`, `<-`, or `return`); otherwise it is a block. The literal's
 type is `Dict<K, V>`, with `K` and `V` the common types of its keys and values, or the declared
 type when it initializes an annotated declaration.
+
+In `[n .. m]` the separator `..` takes precedence over a decimal point, so `[0..2]`
+produces `[0, 1, 2]`. Both bounds must be `Int` expressions. The array is empty when `n > m`.
 
 An empty array literal `[]` requires an expected array type. Both
 `val names: Array[String] = [];` and `def emptyInts(): Array[Int] { return []; }`
@@ -559,8 +562,6 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
 
 ## 8. Known deviations / open items
 
-- `..` is **not** a range operator in `tess` (ranges use `to`/`until`); the
-  self-host lexer lists `..` but no parser production consumes it.
 - Member-access l-values of any depth are first-class `AccessFieldNode` chains
   (`a.b.c = …`, `a.b.c += …`, and reads of the same nest left-to-right). The one
   exception is a `this`/`super` **assignment target**, which still lowers via

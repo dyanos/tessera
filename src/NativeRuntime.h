@@ -18,6 +18,8 @@
 extern "C" {
 #endif
 
+CSEC_NATIVE_API void* csec_array_flatten(void* rows, long long width, int strings);
+CSEC_NATIVE_API int* csec_int_range(int first, int last);
 CSEC_NATIVE_API void* csec_alloc(long long size);
 CSEC_NATIVE_API void csec_free(void* block);
 CSEC_NATIVE_API void csec_rc_adopt(const void* block);
@@ -143,6 +145,9 @@ CSEC_NATIVE_API char* csec_string_substring(const char* value, int start, int le
 CSEC_NATIVE_API char* csec_string_to_upper(const char* value);
 CSEC_NATIVE_API char* csec_string_to_lower(const char* value);
 CSEC_NATIVE_API char* csec_string_trim(const char* value);
+CSEC_NATIVE_API char** csec_string_split(const char* value, const char* separator);
+CSEC_NATIVE_API char* csec_string_replace(const char* value, const char* from, const char* to);
+CSEC_NATIVE_API int csec_string_is_blank(const char* value);
 CSEC_NATIVE_API char* csec_to_string_i64(long long value);
 CSEC_NATIVE_API char* csec_to_string_double(double value);
 CSEC_NATIVE_API char* csec_format_i64(long long value, const char* spec);
@@ -172,6 +177,7 @@ CSEC_NATIVE_API int csec_bigint_is_prime(void* a);
 CSEC_NATIVE_API void*  csec_tensor_new(long long count, double fill);
 CSEC_NATIVE_API void*  csec_selfhost_scope_begin();
 CSEC_NATIVE_API void   csec_selfhost_scope_track(void* frame, void* value);
+CSEC_NATIVE_API void   csec_selfhost_range_track(void* frame, void* value);
 CSEC_NATIVE_API void   csec_selfhost_tensor_track(void* frame, void* value);
 CSEC_NATIVE_API void** csec_selfhost_scope_slot(void* frame, int ordinal);
 CSEC_NATIVE_API void   csec_selfhost_scope_store(void** slot, void* value);
@@ -290,6 +296,14 @@ CSEC_NATIVE_API int csec_async_start(void* code, void* env, long long envSize);
 CSEC_NATIVE_API int csec_future_start(void* future, void* code, void* env, long long envSize);
 // Chunked binary file input (native_runtime/io_runtime.inc).
 CSEC_NATIVE_API long long csec_io_file_size(const char* path);
+CSEC_NATIVE_API long long csec_io_open(const char* path, const char* mode);
+CSEC_NATIVE_API int csec_io_is_open(long long handle);
+CSEC_NATIVE_API int csec_io_at_end(long long handle);
+CSEC_NATIVE_API char* csec_io_read_line(long long handle);
+CSEC_NATIVE_API char** csec_io_read_lines(long long handle);
+CSEC_NATIVE_API char* csec_io_read_all(long long handle);
+CSEC_NATIVE_API long long csec_io_write(long long handle, const char* text);
+CSEC_NATIVE_API int csec_io_flush(long long handle);
 CSEC_NATIVE_API long long csec_io_open_read(const char* path);
 CSEC_NATIVE_API int csec_io_seek(long long handle, long long offset);
 CSEC_NATIVE_API char* csec_io_read(long long handle, int maxBytes);

@@ -1,0 +1,33 @@
+def indices(n: Int): Array<Int> {
+    return [0..n-1];
+}
+
+def next(counter: &mut Array<Int>): Int {
+    counter[0] = counter[0] + 1;
+    return counter[0];
+}
+
+def main(): Int {
+    val count = 4;
+    val xs = [0 .. count - 1];
+    if (xs.length != 4 or [0..10].length != 11 or xs[0] != 0 or xs[3] != 3) { return 1; }
+    val singleton = [3..3];
+    if (singleton.length != 1 or singleton[0] != 3) { return 2; }
+    val empty = indices(0);
+    if (empty.length != 0) { return 3; }
+    val shifted = [-3 .. -1];
+    if (shifted.length != 3 or shifted[1] != -2) { return 4; }
+    var sum = 0;
+    for (i <- [1..count]) { sum = sum + i; }
+    if (sum != 10) { return 5; }
+    val squares = map (i <- xs) { i * i; };
+    if (squares.length != 4 or squares[3] != 9) { return 6; }
+    val doubled = map (i <- [1 .. count]) { i * 2; };
+    if (doubled[3] != 8) { return 7; }
+    var counter = [0];
+    val pair = [next(&mut counter)..next(&mut counter)];
+    if (counter[0] != 2 or pair.length != 2 or pair[0] != 1) { return 8; }
+    val edge = [2147483646..2147483647];
+    if (edge.length != 2 or edge[1] != 2147483647) { return 9; }
+    return 0;
+}

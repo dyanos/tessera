@@ -16,6 +16,7 @@
 #include "ctfe.h"
 #include "typed_rules.h"
 #include "ast_walk.h"
+#include "array_methods.h"
 #include "enums.h"
 #include "diagnostic_source.h"
 #include "sugar.h"
@@ -593,6 +594,7 @@ void TypeChecker::checkIdentifierUse(const std::string& name) {
 }
 
 bool TypeChecker::isFieldPath(ASTNode* node) {
+    if (array_methods::isFlattenProperty(node)) return false;
     if (dynamic_cast<AccessFieldNode*>(node)) return true;
     auto* id = dynamic_cast<IdentifierNode*>(node);
     if (!id) return false;
@@ -2948,6 +2950,47 @@ void TypeChecker::visit(MethodCallNode& node) {
     if (node.object) {
         node.object->accept(*this);
     }
+    if (node.object && (node.methodName == "map" || node.methodName == "flatten")) {
+        auto receiver = stripBorrow(node.object->getType());
+        if (auto* item = array_methods::element(receiver.get())) {
+            if (node.methodName == "flatten") {
+                node.type = array_methods::flattened(receiver.get());
+                if (!node.arguments.empty() || !node.type) reportError("flatten() requires a nested array and no arguments");
+                return;
+            }
+            if (node.arguments.size() != 1) {
+                reportError("Array.map requires one expression");
+                return;
+            }
+            auto& body = node.arguments.front();
+            ast_walk::walk(body.get(), &body, [](ASTNode* part, std::unique_ptr<ASTNode>* slot) {
+                if (slot && dynamic_cast<UnitNode*>(part)) {
+                    *slot = std::make_unique<IdentifierNode>(array_methods::parameter);
+                    return false;
+                }
+                return true;
+            });
+            auto& table = CodeGenerator::getInstance().symbolTable;
+            table.enterScope();
+            enterOwnershipScope();
+            auto binding = const_cast<Type*>(item)->clone();
+            bindVariable(array_methods::parameter, binding, false);
+            declareOwnership(array_methods::parameter, binding);
+            forgetMutableShapes();
+            body->accept(*this);
+            auto result = body->getType();
+            checkOwnedValueUse(body.get(), "Array.map result");
+            if (!isResolvedType(result) || result->getName() == "Unit" || result->getName() == "Void") {
+                reportError("Array.map expression must produce a value");
+            } else {
+                node.type = array_methods::arrayOf(result.get());
+            }
+            forgetMutableShapes();
+            exitOwnershipScope();
+            table.exitScope();
+            return;
+        }
+    }
     {
         auto& table = CodeGenerator::getInstance().symbolTable;
         CallTarget kind = CallTarget::None;
@@ -3768,6 +3811,10 @@ void TypeChecker::visit(ArrayCreationExpressionNode& node) {
     for (auto& sizeExpr : node.sizes) {
         if (sizeExpr) {
             sizeExpr->accept(*this);
+            if (dynamic_cast<IntRangeNode*>(&node)) {
+                auto type = sizeExpr->getType();
+                if (!type || type->getName() != "Int") reportError("Range bounds must be Int");
+            }
         }
     }
     checkTypeResolved(node.getType(), "array creation expression");

@@ -1,0 +1,21 @@
+import std.io
+
+class ChunkSize(height: Int) {}
+
+def main(): Int {
+    val fp = openFile("tests/stdlib/fixtures/chunks.tsv");
+    if (!fp.isOpen()) { return 5; }
+    val chunkCount = 2;
+    val chunkSize = new ChunkSize(2);
+    val chunks = [0..chunkCount-1].map([0..chunkSize.height-1].map(fp.readline().split("\t").map(_.toInt)).flatten);
+    if (!fp.atEnd()) { return 1; }
+    fp.close();
+    if (chunks.length != 2) { return 2; }
+    if (chunks[0][0] != 1 or chunks[0][3] != 4 or chunks[1][0] != 5 or chunks[1][3] != 8) { return 3; }
+    val values = chunks.flatten().map(_ * 2).map(_ + 1);
+    if (values.length != 8) { return 4; }
+    for (i <- 0 until 8) {
+        if (values[i] != (i + 1) * 2 + 1) { return 6; }
+    }
+    return 0;
+}

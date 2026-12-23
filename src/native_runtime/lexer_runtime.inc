@@ -808,7 +808,7 @@ static size_t csec_lex_number_end(const std::string& source, size_t index) {
     }
     while (cursor < source.size() &&
            (csec_lex_is_digit(source[cursor]) || csec_lex_is_alpha(source[cursor]) ||
-            source[cursor] == '_' || source[cursor] == '.')) {
+            source[cursor] == '_' || (source[cursor] == '.' && !csec_lex_starts_with(source, cursor, "..")))) {
         ++cursor;
     }
     return cursor;

@@ -1,6 +1,8 @@
 #include "codegen.h"
 
 #include "MethodCallNode.h"
+#include "array_methods.h"
+#include "MapStatementNode.h"
 #include "ASTVisitor.h"
 #include "IdentifierNode.h"
 #include "type_utils.h"
@@ -96,6 +98,14 @@ llvm::Value* codegenStringMethod(CodeGenerator& cg, llvm::Value* objectValue, co
         return cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32Ty, 0), "str.bool");
     };
 
+    if (methodName == "toInt") {
+        if (!arguments.empty()) return nullptr;
+        cg.requireSystemNative();
+        auto* parsed = cg.builder.CreateCall(
+            getOrCreateRuntimeFunction(cg, "csec_io_parse_long", i64Ty, {i8PtrTy, i64Ty}),
+            {objectValue, cg.builder.getInt64(0)}, "str.parsed");
+        return cg.builder.CreateTrunc(parsed, i32Ty, "str.int");
+    }
     if (methodName == "length" || methodName == "size" || methodName == "count") {
         if (!arguments.empty()) return nullptr;
         return cg.builder.CreateCall(
@@ -103,10 +113,10 @@ llvm::Value* codegenStringMethod(CodeGenerator& cg, llvm::Value* objectValue, co
             {objectValue},
             "str.length");
     }
-    if (methodName == "isEmpty") {
+    if (methodName == "isEmpty" || methodName == "isBlank") {
         if (!arguments.empty()) return nullptr;
         auto* raw = cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_string_is_empty", i32Ty, {i8PtrTy}),
+            getOrCreateRuntimeFunction(cg, methodName == "isBlank" ? "csec_string_is_blank" : "csec_string_is_empty", i32Ty, {i8PtrTy}),
             {objectValue},
             "str.empty.i32");
         return cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32Ty, 0), "str.empty");
@@ -147,6 +157,21 @@ llvm::Value* codegenStringMethod(CodeGenerator& cg, llvm::Value* objectValue, co
             getOrCreateRuntimeFunction(cg, "csec_string_index_of", i64Ty, {i8PtrTy, i8PtrTy}),
             {objectValue, needle},
             "str.index");
+    }
+    if (methodName == "split" || methodName == "replace") {
+        const bool split = methodName == "split";
+        if (arguments.size() != (split ? 1u : 2u)) return nullptr;
+        std::vector<llvm::Value*> args{objectValue};
+        for (const auto& arg : arguments) {
+            auto type = arg->getType();
+            if (!type || !type->isStringTy()) return nullptr;
+            auto* value = arg->codegen();
+            if (!value || !value->getType()->isPointerTy()) return nullptr;
+            args.push_back(value);
+        }
+        auto* fn = getOrCreateRuntimeFunction(cg, split ? "csec_string_split" : "csec_string_replace",
+            i8PtrTy, std::vector<llvm::Type*>(args.size(), i8PtrTy));
+        return cg.builder.CreateCall(fn, args, "str." + methodName);
     }
     if (methodName == "charAt") {
         if (arguments.size() != 1) return nullptr;
@@ -252,6 +277,18 @@ void MethodCallNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* MethodCallNode::codegen() {
     auto& cg = CodeGenerator::getInstance();
+    if (object && (methodName == "map" || methodName == "flatten")) {
+        auto receiver = stripBorrow(object->getType());
+        if (array_methods::element(receiver.get())) {
+            if (methodName == "flatten") return array_methods::flatten(*object);
+            if (arguments.size() != 1) return nullptr;
+            MapStatementNode map(array_methods::parameter, std::move(object), std::move(arguments.front()));
+            auto* result = map.codegen();
+            object = std::move(map.iterableExpr);
+            arguments.front() = std::move(map.body);
+            return result;
+        }
+    }
     if (object && isInterfaceType(object->getType().get())) {
         return codegenInterfaceCall(*this);
     }
@@ -451,6 +488,7 @@ llvm::Value* MethodCallNode::codegen() {
 
     if (objectType && objectType->isStringTy()) {
         if (auto* result = codegenStringMethod(cg, objectValue, methodName, arguments)) {
+            if (methodName == "split") cg.registerOwnedTemporary(result, cg.arrayDropFunction(getType().get()));
             return result;
         }
         std::cerr << "Error: String method '" << methodName << "' not found" << std::endl;
@@ -654,16 +692,23 @@ std::unique_ptr<Type> MethodCallNode::getType() {
     }
 
     if (objectType && objectType->isStringTy()) {
+        if (methodName == "toInt" && arguments.empty()) return std::make_unique<BasicType>("Int");
         if (methodName == "length" || methodName == "size" || methodName == "count" || methodName == "indexOf") {
             return std::make_unique<BasicType>("Long");
         }
-        if (methodName == "isEmpty" || methodName == "contains" || methodName == "startsWith" || methodName == "endsWith") {
+        if (methodName == "split") {
+            std::vector<std::unique_ptr<Type>> types;
+            types.push_back(std::make_unique<BasicType>("String"));
+            std::unique_ptr<Type> base = std::make_unique<ClassType>("Array");
+            return std::make_unique<GenericType>(base, types);
+        }
+        if (methodName == "isEmpty" || methodName == "isBlank" || methodName == "contains" || methodName == "startsWith" || methodName == "endsWith") {
             return std::make_unique<BasicType>("Boolean");
         }
         if (methodName == "charAt") {
             return std::make_unique<BasicType>("Char");
         }
-        if (methodName == "toString" || methodName == "substring" || methodName == "toUpper" ||
+        if (methodName == "toString" || methodName == "substring" || methodName == "replace" || methodName == "toUpper" ||
             methodName == "upper" || methodName == "toLower" || methodName == "lower" || methodName == "trim") {
             return std::make_unique<BasicType>("String");
         }
