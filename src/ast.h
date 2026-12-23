@@ -95,6 +95,8 @@ public:
     // Source line in the import-expanded program (0 when unknown); see sourceLocationOf in main.cpp.
     int line = 0;
     int column = 0;
+    struct Span { int line = 0, column = 0, endLine = 0, endColumn = 0; };
+    Span mandatory;
     std::shared_ptr<ContractClauses> contracts;
 
     virtual ~ASTNode() = default;

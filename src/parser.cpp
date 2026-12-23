@@ -457,8 +457,11 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 	}
 
 	// Handle constexpr modifier
+	const auto marker = peek();
 	bool isConstexpr = false;
-	if (check(TokenType::KEYWORD, "constexpr")) {
+	if (check(TokenType::KEYWORD, "constexpr") && peek(1).value != "(") {
+		if (peek(1).value != "val" && peek(1).value != "var" && peek(1).value != "def")
+			error("Expected def, val or var after constexpr");
 		isConstexpr = true;
 		advance();
 	}
@@ -537,6 +540,7 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		auto targetNode = parseFunctionDeclaration(isExternal);
 		targetNode->isExternal = isExternal;
 		targetNode->isConstexpr = isConstexpr;
+		if (isConstexpr) targetNode->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};
 		targetNode->isUnsafe = isUnsafeFunction;
 		targetNode->isAsync = isAsyncFunction;
 		node = std::move(targetNode);
@@ -551,6 +555,7 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 				bool isMutable = previous().value == "var";
 				auto varDecl = parseVariableDeclaration(isMutable);
 				varDecl->isConstexpr = isConstexpr;
+				if (isConstexpr) varDecl->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};
 				match(TokenType::OPERATOR, ";");
 				return varDecl;
 			}

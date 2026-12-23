@@ -31,6 +31,9 @@ public:
         }
     }
     FunctionDeclarationNode(const FunctionDeclarationNode& other) {
+        mandatory = other.mandatory;
+        line = other.line;
+        column = other.column;
         nodeType = ASTNodeType::FUNCTION_DECLARATION;
         name = other.name;
         for (const auto& param : other.parameters) {

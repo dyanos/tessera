@@ -18,6 +18,12 @@ public:
     Parser(std::vector<Token>& tokens);
     std::unique_ptr<ASTNode> parse(bool recover = false);
     size_t parseFragment(int kind);
+    std::unique_ptr<ASTNode> parseGeneratedExpression() {
+        quietErrors = true;
+        auto result = parseExpression();
+        if (!result || !isAtEnd()) throw std::runtime_error("TM_RESULT_TYPE: expected one expression");
+        return result;
+    }
     bool fragmentMode = false;
     bool quietErrors = false;
     std::vector<std::string> inheritedTemplateTypeParams;

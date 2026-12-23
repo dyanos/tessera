@@ -19,6 +19,9 @@ public:
         this->nodeType = ASTNodeType::VARIABLE_DECLARATION;
     }
     VariableDeclarationNode(const VariableDeclarationNode& other) {
+        mandatory = other.mandatory;
+        line = other.line;
+        column = other.column;
         this->nodeType = ASTNodeType::VARIABLE_DECLARATION;
         this->name = other.name;
         this->type = other.type ? other.type->clone() : nullptr;

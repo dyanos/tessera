@@ -13,6 +13,8 @@
 #include <set>
 
 #include "all_ast.h"
+#include "ctfe.h"
+#include "typed_rules.h"
 #include "ast_walk.h"
 #include "enums.h"
 #include "diagnostic_source.h"
@@ -978,6 +980,22 @@ void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& si
     if (TensorShape::tensor(node.type.get())) rememberTensor(&node, node.type->clone());
 }
 
+void TypeChecker::foldRequired(std::unique_ptr<ASTNode>& expression, const std::string& binding) {
+    try {
+        auto value = ctfe::evaluate(expression.get(), constants, constantFunctions, globalConstants);
+        auto literal = std::holds_alternative<bool>(value)
+            ? std::make_unique<ValueNode>(std::get<bool>(value) ? "true" : "false", TokenType::BOOLEAN_LITERAL)
+            : std::make_unique<ValueNode>(std::to_string(std::get<int32_t>(value)), TokenType::INTEGER_LITERAL);
+        literal->line = expression->line;
+        literal->column = expression->column;
+        literal->accept(*this);
+        expression = std::move(literal);
+        if (!binding.empty()) constants[binding] = value;
+    } catch (const std::runtime_error& error) {
+        reportError(error.what());
+    }
+}
+
 void TypeChecker::visit(VariableDeclarationNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (specificationDepth > 0) ghostVariables.insert(node.name);
@@ -1011,6 +1029,13 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
             }
         }
         if (node.hasExplicitType) coerceToInterface(node.initializer, node.type.get());
+        if (node.isConstexpr && !node.isMutable && !hasErrors()) {
+            DiagnosticScope marker(currentLine, currentColumn, node.mandatory);
+            foldRequired(node.initializer, node.name);
+            if (!currentReturnType && !node.isField && !hasErrors()) globalConstants[node.name] = constants.at(node.name);
+        } else {
+            constants.erase(node.name);
+        }
         auto initType = node.initializer->getType();
         if (!isResolvedType(initType)) {
             if (auto* ifNode = dynamic_cast<IfStatementNode*>(node.initializer.get())) {
@@ -1256,6 +1281,9 @@ void inferPendingEnumDeclarations(ASTNode* body, const Type* returnType) {
 }
 
 void TypeChecker::visit(FunctionDeclarationNode& node) {
+    llvm::SaveAndRestore<ctfe::Env> saveBindings(constants);
+    for (auto& param : node.parameters)
+        if (auto* p = dynamic_cast<ParameterNode*>(param.get())) constants.erase(p->name);
     llvm::SaveAndRestore<bool> resetMatchReturn(checkingMatchReturn, false);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
@@ -1596,6 +1624,9 @@ void TypeChecker::visitBinaryExpression(BinaryExpressionNode& node) {
 void TypeChecker::visit(ProgramNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     checkingProgram = true;
+    constants.clear();
+    globalConstants.clear();
+    constantFunctions.clear();
     enterOwnershipScope();
     std::unordered_map<std::string, size_t> functionCounts;
     std::set<std::string> shapeFunctions;
@@ -1648,6 +1679,35 @@ void TypeChecker::visit(ProgramNode& node) {
         }
     }
     normalizeAppliedTemplateTypes(&node);
+    std::unordered_map<std::string, VariableDeclarationNode*> declarations;
+    for (auto& slot : node.statements) {
+        auto* binding = dynamic_cast<VariableDeclarationNode*>(slot.get());
+        if (binding && binding->isConstexpr && !binding->isMutable) declarations.emplace(binding->name, binding);
+    }
+    std::set<std::string> completed;
+    std::vector<std::string> path;
+    auto checkDependencies = [&](auto&& visit, VariableDeclarationNode& binding) -> void {
+        if (completed.count(binding.name) || hasErrors()) return;
+        auto cycle = std::find(path.begin(), path.end(), binding.name);
+        if (cycle != path.end()) {
+            DiagnosticScope marker(currentLine, currentColumn, binding.mandatory);
+            std::string chain;
+            for (; cycle != path.end(); ++cycle) chain += *cycle + " -> ";
+            reportError("CE_CYCLE: " + chain + binding.name);
+            return;
+        }
+        path.push_back(binding.name);
+        ast_walk::walk(binding.initializer.get(), nullptr, [&](ASTNode* child, std::unique_ptr<ASTNode>*) {
+            if (auto* id = dynamic_cast<IdentifierNode*>(child)) {
+                auto target = declarations.find(id->value);
+                if (target != declarations.end()) visit(visit, *target->second);
+            }
+            return !hasErrors();
+        });
+        path.pop_back();
+        completed.insert(binding.name);
+    };
+    for (auto& entry : declarations) checkDependencies(checkDependencies, *entry.second);
     for (auto& slot : node.statements) {
         if (!slot) {
             continue;
@@ -1669,6 +1729,7 @@ void TypeChecker::visit(ProgramNode& node) {
         if (!stmtNode) continue;
 
         if (auto* functionNode = dynamic_cast<FunctionDeclarationNode*>(stmtNode)) {
+            if (functionCounts[functionNode->name] == 1) constantFunctions.emplace(functionNode->name, functionNode);
             if (functionNode->isSpecification) specificationFunctions.insert(functionNode->name);
             ensureFunctionSymbol(*functionNode);
             auto* symbol = ensureFunctionSymbol(*functionNode);
@@ -2020,6 +2081,7 @@ void TypeChecker::visit(ReturnStatementNode& node) {
 }
 
 void TypeChecker::visit(BlockNode& node) {
+    llvm::SaveAndRestore<ctfe::Env> saveBindings(constants);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.isSpecification) {
@@ -2966,8 +3028,171 @@ void TypeChecker::visit(ValueNode& node) {
     checkTypeResolved(node.getType(), "value literal");
 }
 
+void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
+    const auto name = node.functionName.substr(7);
+    const auto* definition = macros::findTyped(name);
+    node.type = std::make_unique<BasicType>("Unit");
+    if (!definition || definition->parameters.size() != node.arguments.size()) {
+        reportError("TM_TYPE: invalid signature for " + name);
+        return;
+    }
+    auto& symbols = CodeGenerator::getInstance().symbolTable;
+    std::string signature;
+    std::vector<typed::Argument> inputs;
+    for (auto& argument : node.arguments) {
+        auto* array = dynamic_cast<ArrayLiteralNode*>(argument.get());
+        if (array && array->elements.empty() && definition->result.empty() && !expectedType) {
+            reportError("TM_INFERENCE_CYCLE: input requires an expected element type");
+            return;
+        }
+        visitExpecting(argument.get(), nullptr);
+        if (hasErrors()) return;
+        auto type = argument->getType();
+        if (!isResolvedType(type)) {
+            reportError("TM_TYPE: unresolved input");
+            return;
+        }
+        const Symbol* symbol = nullptr;
+        std::optional<ctfe::Value> value;
+        if (auto* id = dynamic_cast<IdentifierNode*>(argument.get())) {
+            symbol = symbols.lookup(id->value);
+            if (auto entry = constants.find(id->value); entry != constants.end()) value = entry->second;
+        }
+        auto* call = dynamic_cast<FunctionCallNode*>(argument.get());
+        if (call) symbol = symbols.lookup(call->functionName);
+        if (dynamic_cast<ValueNode*>(argument.get()) || (call && call->functionName == "$constexpr")) {
+            try { value = ctfe::evaluate(argument.get(), constants, constantFunctions, globalConstants); }
+            catch (const std::runtime_error&) {}
+        }
+        signature += type->getName() + ":";
+        if (!value && dynamic_cast<BinaryExpressionNode*>(argument.get())) {
+            bool pure = true;
+            ast_walk::walk(argument.get(), nullptr, [&](ASTNode* part, std::unique_ptr<ASTNode>*) {
+                if (dynamic_cast<FunctionCallNode*>(part)) pure = false;
+                return pure;
+            });
+            if (pure) {
+                try { value = ctfe::evaluate(argument.get(), constants, constantFunctions, globalConstants); }
+                catch (const std::runtime_error&) {}
+            }
+        }
+        if (value) signature += std::visit([](auto v) { return std::to_string(v); }, *value);
+        else if (auto* literal = dynamic_cast<ValueNode*>(argument.get())) signature += literal->value;
+        else signature += "?";
+        signature += ";";
+        auto shape = provenTensor(argument.get());
+        inputs.push_back({std::move(type), symbol, shape, value});
+    }
+    try {
+        if (macroStack.empty()) generatedNodes = 0;
+        const auto frame = std::make_pair(name, signature);
+        if (std::find(macroStack.begin(), macroStack.end(), frame) != macroStack.end()) {
+            std::string path;
+            for (const auto& item : macroStack) path += item.first + " -> ";
+            reportError("TM_CYCLE: " + path + name);
+            return;
+        }
+        if (macroStack.size() >= 16) {
+            reportError("TM_DEPTH: exceeded 16 expansions");
+            return;
+        }
+        macroStack.push_back(frame);
+        struct Expansion {
+            decltype(macroStack)& stack;
+            ~Expansion() { stack.pop_back(); }
+        } expansion{macroStack};
+        llvm::SaveAndRestore<ctfe::Env> saveConstants(constants);
+        typed::Reader rules{*definition, inputs};
+        while (rules.take("require")) {
+            if (rules.take("type")) {
+                const auto index = rules.parameter();
+                rules.expect("==");
+                auto expected = rules.word();
+                if (inputs[index].type->getName() != expected) {
+                    DiagnosticScope site(currentLine, currentColumn, *node.arguments[index]);
+                    reportError("TM_TYPE: expected " + expected);
+                    return;
+                }
+            } else {
+                auto left = rules.dimension();
+                rules.expect("==");
+                auto right = rules.dimension();
+                if (left != right) {
+                    reportError("TM_SHAPE: " + std::to_string(left) + " != " + std::to_string(right));
+                    return;
+                }
+            }
+            rules.expect(";");
+        }
+        if (rules.done()) {
+            if (!definition->result.empty()) throw std::runtime_error("TM_RESULT_TYPE: missing yield");
+            node.functionName = "$validated";
+            return;
+        }
+        std::vector<std::string> bindings;
+        symbols.enterScope();
+        struct Scope {
+            SymbolTable& table;
+            ~Scope() { table.exitScope(); }
+        } scope{symbols};
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            const auto& input = inputs[i];
+            bindings.push_back("$arg" + std::to_string(nextMacroBinding++));
+            if (input.constant) constants[bindings.back()] = *input.constant;
+            symbols.addSymbol(bindings.back(), std::make_unique<Symbol>(
+                bindings.back(), node.arguments[i]->getType(), nullptr, false, SymbolType::VARIABLE));
+        }
+        auto tokens = rules.select(bindings, node.line, node.column);
+        if (tokens.size() > 1024) throw std::runtime_error("TM_SIZE: expression token limit");
+        auto expression = Parser(tokens).parseGeneratedExpression();
+        generatedNodes += bindings.size() + 1;
+        ast_walk::walk(expression.get(), nullptr, [&](ASTNode* child, std::unique_ptr<ASTNode>*) {
+            if (++generatedNodes > 128) throw std::runtime_error("TM_SIZE: exceeded 128 generated nodes");
+            auto* id = dynamic_cast<IdentifierNode*>(child);
+            if (id && !symbols.lookup(id->value)) {
+                std::string path;
+                for (const auto& item : macroStack) path += item.first + " -> ";
+                throw std::runtime_error("TM_UNBOUND: " + path + id->value);
+            }
+            return true;
+        });
+        visitExpecting(expression.get(), nullptr);
+        if (hasErrors()) return;
+        auto result = expression->getType();
+        if (!isResolvedType(result) || (!definition->result.empty() && definition->result != result->getName())) {
+            reportError("TM_RESULT_TYPE: " + name + " expected " + definition->result);
+            return;
+        }
+        auto block = std::make_unique<BlockNode>();
+        for (size_t i = 0; i < inputs.size(); ++i) {
+            auto type = node.arguments[i]->getType();
+            block->statements.push_back(std::make_unique<VariableDeclarationNode>(
+                bindings[i], std::move(type), std::move(node.arguments[i])));
+        }
+        block->statements.push_back(std::move(expression));
+        block->type = result->clone();
+        node.arguments.clear();
+        node.arguments.push_back(std::move(block));
+        node.type = std::move(result);
+        node.functionName = "$expanded";
+    } catch (const std::runtime_error& error) {
+        reportError(error.what());
+    }
+}
+
 void TypeChecker::visit(FunctionCallNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    if (node.functionName.rfind("$typed_", 0) == 0) {
+        checkTypedMacro(node);
+        return;
+    }
+    if (node.functionName == "$constexpr") {
+        auto& argument = node.arguments.at(0);
+        argument->accept(*this);
+        node.type = argument->getType();
+        if (!hasErrors()) foldRequired(argument);
+        return;
+    }
     if (specificationDepth == 0 && specificationFunctions.count(node.functionName)) {
         reportError("Type error: '" + node.functionName + "' is declared in '[% ... %]', so only specifications can call it");
     }

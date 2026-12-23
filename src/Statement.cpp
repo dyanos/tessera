@@ -156,8 +156,11 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 		return parseStatementWithoutLine();
 	}
 	if (check(TokenType::OPERATOR, "[%")) return parseGhostBlock();
+	const auto marker = peek();
 	bool isConstexpr = false;
-	if (check(TokenType::KEYWORD, "constexpr")) {
+	if (check(TokenType::KEYWORD, "constexpr") && peek(1).value != "(") {
+		if (peek(1).value != "val" && peek(1).value != "var" && peek(1).value != "if")
+			error("Expected a declaration or parenthesized expression after constexpr");
 		isConstexpr = true;
 		advance();
 	}
@@ -190,6 +193,7 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 		}
 		auto expr = parseVariableDeclaration(isMutable);
 		expr->isConstexpr = isConstexpr;
+		if (isConstexpr) expr->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};
 		match(TokenType::OPERATOR, ";");
 		return expr;
 	}

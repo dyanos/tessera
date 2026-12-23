@@ -140,7 +140,330 @@ def expandImportsFromFile(path: String, seen: String): String {
     return output;
 }
 
-external def csec_token_buffer_release(tokens: String): Void;
+
+def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
+    var i: Int = begin;
+    while (i < end and tokenKindAt(t, i) != kindEof()) {
+        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+        i = i + 1;
+    }
+    return i;
+}
+
+def tmType(t: String, start: Int, end: Int): String {
+    if (start + 1 == end and tokenKindAt(t, start) == kindIdentifier()) {
+        return lookupVisibleValueType(t, start, tokenTextAt(t, start));
+    }
+    return inferExpressionType(t, start, end);
+}
+
+def tmDimensions(t: String, pos: Int): String {
+    val name: String = tokenTextAt(t, pos);
+    var i: Int = pos - 1;
+    while (i > 0) {
+        if (tokenIs(t, i, kindIdentifier(), name) and tokenIs(t, i - 1, kindKeyword(), "val")) {
+            val end: Int = findTokenTextInRange(t, i, pos, ";");
+            val tensor: Int = findTokenTextInRange(t, i, end, "Tensor");
+            if (tensor > i) {
+                var axis: Int = 0;
+                var dims: String = "";
+                var cursor: Int = tensor + 3;
+                while (cursor < end and tokenIs(t, cursor, kindOperator(), ",")) {
+                    dims = dims + axis + "=" + tokenTextAt(t, cursor + 1) + "\n";
+                    axis = axis + 1;
+                    cursor = cursor + 2;
+                }
+                return dims;
+            }
+            return "";
+        }
+        i = i - 1;
+    }
+    return "";
+}
+
+def tmFind(module: String, name: String): Int {
+    var i: Int = 0;
+    while (tokenKindAt(module, i) != kindEof()) {
+        if (tokenIs(module, i, kindIdentifier(), "typed") and tokenIs(module, i + 1, kindIdentifier(), "macro") and
+            tokenIs(module, i + 2, kindIdentifier(), name)) { return i + 2; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+def tmResolve(m: String, decl: Int, env: String, chain: String, depth: Int): String {
+    if (depth >= 16) { return "TM_DEPTH"; }
+    val name: String = tokenTextAt(m, decl);
+    val path: String = chain + name;
+    val close: Int = findClosingToken(m, decl + 1, m.length, "(", ")");
+    if (close < 0) { return "TM_TYPE"; }
+    var expected: String = "";
+    if (tokenIs(m, close + 1, kindOperator(), ":")) { expected = tokenTextAt(m, close + 2); }
+    val body: Int = findTokenTextInRange(m, close, m.length, "{");
+    if (body < 0) { return "TM_TYPE"; }
+    val stop: Int = findClosingToken(m, body, m.length, "{", "}");
+    var i: Int = body + 1;
+    while (i < stop) {
+        val last: Int = findTokenTextInRange(m, i, stop, ";");
+        if (last < 0) { return "TM_TYPE"; }
+        var use: Boolean = true;
+        if (strEq(tokenTextAt(m, i), "when") or strEq(tokenTextAt(m, i), "require")) {
+            val query: String = tokenTextAt(m, i + 1);
+            val arg: String = tokenTextAt(m, i + 3);
+            if (strEq(query, "type")) {
+                use = strEq(ceLookup(env, arg + ".type"), tokenTextAt(m, i + 6));
+                i = i + 7;
+            }
+            else if (strEq(query, "known")) {
+                use = !strEq(ceLookup(env, arg + ".constant"), "CE_NONCONST");
+                i = i + 5;
+            }
+            else if (strEq(query, "dim")) {
+                val left: String = ceLookup(env, arg + "." + tokenTextAt(m, i + 5));
+                val right: String = ceLookup(env, tokenTextAt(m, i + 10) + "." + tokenTextAt(m, i + 12));
+                if (strEq(left, "CE_NONCONST") or !strEq(left, right)) { return "TM_SHAPE " + left + " != " + right; }
+                i = last;
+            }
+            else { return "TM_TYPE"; }
+            if (i == last and !use) { return "TM_TYPE"; }
+        }
+        if (use and i < last and strEq(tokenTextAt(m, i), "yield")) {
+            i = i + 1;
+            if (last - i > 128) { return "TM_SIZE"; }
+            if (tokenIs(m, i + 1, kindOperator(), "!")) {
+                val target: String = tokenTextAt(m, i);
+                val next: Int = tmFind(m, target);
+                if (next < 0) { return "TM_UNBOUND " + path + " -> " + target; }
+                val source: String = tokenTextAt(m, i + 3);
+                val dest: String = tokenTextAt(m, next + 2);
+                var nextEnv: String = dest + "=" + ceLookup(env, source) + "\n" +
+                    dest + ".type=" + ceLookup(env, source + ".type") + "\n";
+                var newChain: String = path + " -> ";
+                if (last == i + 5) {
+                    nextEnv = nextEnv + dest + ".constant=" + ceLookup(env, source + ".constant") + "\n";
+                    if (newChain.contains(target + " -> ")) { return "TM_CYCLE " + newChain + target; }
+                }
+                else { newChain = ""; }
+                return tmResolve(m, next, nextEnv, newChain, depth + 1);
+            }
+            val builder: Long = csec_token_builder_new();
+            var actual: String = "";
+            var error: String = "";
+            while (i < last) {
+                val kind: Char = tokenKindAt(m, i);
+                val word: String = tokenTextAt(m, i);
+                if (kind == kindIdentifier()) {
+                    if (strEq(word, "value") and tokenIs(m, i + 1, kindOperator(), "(")) {
+                        val constant: String = ceLookup(env, tokenTextAt(m, i + 2) + ".constant");
+                        if (strEq(constant, "CE_NONCONST")) { error = "TM_TYPE"; }
+                        appendTokenTo(builder, kindInteger(), constant);
+                        actual = "Int";
+                        i = i + 3;
+                    }
+                    else {
+                        val symbol: String = ceLookup(env, word);
+                        if (strEq(symbol, "CE_NONCONST")) { error = "TM_UNBOUND " + path + " -> " + word; }
+                        appendTokenTo(builder, kindIdentifier(), symbol);
+                        actual = ceLookup(env, word + ".type");
+                    }
+                }
+                else {
+                    if (kind != kindOperator()) { actual = inferExpressionType(m, i, i + 1); }
+                    if (strEq(word, "-") and tokenKindAt(m, i + 1) == kindInteger() and actual.length == 0) {
+                        i = i + 1;
+                        actual = "Int";
+                        appendTokenTo(builder, kindInteger(), "-" + tokenTextAt(m, i));
+                    }
+                    else { appendTokenTo(builder, kind, word); }
+                }
+                i = i + 1;
+            }
+            appendTokenTo(builder, kindEof(), "<eof>");
+            val result: String = csec_token_builder_finish(builder);
+            if (error.length > 0) { csec_token_buffer_release(result); return error; }
+            if (expected.length > 0 and !strEq(expected, actual)) {
+                csec_token_buffer_release(result);
+                return "TM_RESULT_TYPE";
+            }
+            return result;
+        }
+        i = last + 1;
+    }
+    return "unit";
+}
+
+def tmCall(t: String, m: String, decl: Int, open: Int, end: Int, builder: Long, generation: Int): String {
+    var start: Int = open + 1;
+    var param: Int = decl + 2;
+    var env: String = "";
+    while (start < end) {
+        var stop: Int = start;
+        while (stop < end and !tokenIs(t, stop, kindOperator(), ",")) {
+            if (tokenIs(t, stop, kindOperator(), "(")) {
+                stop = findClosingToken(t, stop, end, "(", ")");
+                if (stop < 0) { return "TM_TYPE"; }
+            }
+            stop = stop + 1;
+        }
+        if (tokenIs(t, start, kindOperator(), "[") and tokenIs(t, start + 1, kindOperator(), "]")) {
+            return "TM_INFERENCE_CYCLE";
+        }
+        val arg: String = tokenTextAt(m, param);
+        var temp: String = "__tm" + generation + "_" + param;
+        while (t.contains("I:" + temp + "\n")) { temp = temp + "_"; }
+        val typeName: String = tmType(t, start, stop);
+        env = arg + "=" + temp + "\n" + arg + ".type=" + typeName + "\n" + env;
+        if (stop == start + 1 and tokenKindAt(t, start) == kindInteger()) {
+            env = arg + ".constant=" + tokenTextAt(t, start) + "\n" + env;
+        }
+        if (stop == start + 1 and tokenKindAt(t, start) == kindIdentifier()) {
+            val dims: String = tmDimensions(t, start);
+            if (dims.length > 0) {
+                var pos: Int = 0;
+                while (pos < dims.length) {
+                    val e: Int = lineEnd(dims, pos);
+                    env = arg + "." + slice(dims, pos, e) + "\n" + env;
+                    pos = e + 1;
+                }
+            }
+        }
+        if (tokenKindAt(t, start) == kindIdentifier() and stop == start + 1) {
+            env = arg + "=" + tokenTextAt(t, start) + "\n" + env;
+        }
+        else {
+            appendTokenTo(builder, kindKeyword(), "val");
+            appendTokenTo(builder, kindIdentifier(), temp);
+            appendTokenTo(builder, kindOperator(), "=");
+            tmCopy(builder, t, start, stop);
+            appendTokenTo(builder, kindOperator(), ";");
+        }
+        start = stop + 1;
+        param = param + 2;
+    }
+    return tmResolve(m, decl, env, "", 0);
+}
+
+def tmLocation(source: String, name: String, offset: Int): String {
+    var line: Int = 1;
+    var col: Int = 1;
+    var i: Int = 0;
+    while (i < source.length) {
+        if (source.charAt(i) == '!' and i >= name.length and strEq(slice(source, i - name.length, i), name)) {
+            return ":" + line + ":" + (col - name.length + offset);
+        }
+        col = col + 1;
+        if (source.charAt(i) == '\n') {
+            line = line + 1;
+            col = 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+def tmExpand(tokens: String, path: String, source: String): String {
+    if (!tokenIs(tokens, 0, kindKeyword(), "import") or !tokenIs(tokens, 1, kindIdentifier(), "macro")) { return tokens; }
+    val modulePath: String = parentDirectory(path) + "/" + tokenTextAt(tokens, 2);
+    val m: String = tokenize(System.IO.File.ReadAllText(modulePath));
+    if (!m.contains("I:typed")) {
+        csec_token_buffer_release(m);
+        return tokens;
+    }
+    var t: String = tokens;
+    var start: Int = 4;
+    var generation: Int = 0;
+    var aliases: String = "";
+    while (generation < 128) {
+        var cursor: Int = start;
+        var statement: Int = start;
+        var call: Int = -1;
+        var end: Int = -1;
+        var decl: Int = -1;
+        while (tokenKindAt(t, cursor) != kindEof() and (end < 0 or cursor < end)) {
+            if (tokenIs(t, cursor, kindIdentifier(), "macro") and tokenIs(t, cursor + 2, kindOperator(), "{")) {
+                val finish: Int = findClosingToken(t, cursor + 2, t.length, "{", "}");
+                val arrow: Int = findTokenTextInRange(t, cursor + 3, finish, "=>");
+                if (finish < 0 or arrow < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+                val alias: String = tokenTextAt(t, cursor + 1);
+                aliases = alias + "=" + tokenTextAt(t, arrow + 2) + "\n" + aliases;
+                cursor = finish;
+            }
+            if (tokenIs(t, cursor, kindOperator(), "{") or tokenIs(t, cursor, kindOperator(), ";")) { statement = cursor + 1; }
+            if (tokenIs(t, cursor + 1, kindOperator(), "!") and tokenIs(t, cursor + 2, kindOperator(), "(")) {
+                val callee: String = tokenTextAt(t, cursor);
+                decl = tmFind(m, callee);
+                if (decl < 0) { decl = tmFind(m, ceLookup(aliases, callee)); }
+                if (decl < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+                call = cursor;
+                end = findClosingToken(t, cursor + 2, t.length, "(", ")");
+                if (end < 0) { csec_token_buffer_release(m); csec_token_buffer_release(t); return ""; }
+            }
+            cursor = cursor + 1;
+        }
+        if (call < 0) {
+            csec_token_buffer_release(m);
+            return t;
+        }
+        val builder: Long = csec_token_builder_new();
+        var pos: Int = start;
+        while (pos < statement) {
+            if (tokenIs(t, pos, kindIdentifier(), "macro") and tokenIs(t, pos + 2, kindOperator(), "{")) {
+                pos = findClosingToken(t, pos + 2, statement, "{", "}");
+            }
+            else { appendTokenTo(builder, tokenKindAt(t, pos), tokenTextAt(t, pos)); }
+            pos = pos + 1;
+        }
+        val result: String = tmCall(t, m, decl, call + 2, end, builder, generation);
+        if (result.startsWith("TM_")) {
+            val name: String = tokenTextAt(t, call);
+            var offset: Int = 0;
+            if (strEq(result, "TM_TYPE")) { offset = name.length + 2; }
+            System.Console.WriteLine(path + tmLocation(source, name, offset) + ": " + result);
+            csec_token_buffer_release(csec_token_builder_finish(builder));
+            csec_token_buffer_release(t);
+            csec_token_buffer_release(m);
+            return "";
+        }
+        if (!strEq(result, "unit") and tokenKindAt(result, 1) != kindEof()) {
+            var temp: String = "__tmResult" + generation;
+            while (t.contains("I:" + temp + "\n")) { temp = temp + "_"; }
+            appendTokenTo(builder, kindKeyword(), "val");
+            appendTokenTo(builder, kindIdentifier(), temp);
+            val paramsEnd: Int = findClosingToken(m, decl + 1, m.length, "(", ")");
+            if (tokenIs(m, paramsEnd + 1, kindOperator(), ":")) { tmCopy(builder, m, paramsEnd + 1, paramsEnd + 3); }
+            appendTokenTo(builder, kindOperator(), "=");
+            tmCopy(builder, result, 0, result.length);
+            appendTokenTo(builder, kindOperator(), ";");
+            csec_token_buffer_release(result);
+            if (call == statement + 3 and tokenIs(t, statement, kindKeyword(), "val") and
+                tokenIs(t, statement + 2, kindOperator(), "=") and tokenIs(t, end + 1, kindOperator(), ";") and
+                tokenIs(m, paramsEnd + 1, kindOperator(), ":")) {
+                tmCopy(builder, t, statement, call - 1);
+                tmCopy(builder, m, paramsEnd + 1, paramsEnd + 3);
+                appendTokenTo(builder, kindOperator(), "=");
+            }
+            else { tmCopy(builder, t, statement, call); }
+            appendTokenTo(builder, kindIdentifier(), temp);
+        }
+        else {
+            tmCopy(builder, t, statement, call);
+            if (!strEq(result, "unit")) {
+                tmCopy(builder, result, 0, result.length);
+                csec_token_buffer_release(result);
+            }
+        }
+        tmCopy(builder, t, end + 1, t.length);
+        appendTokenTo(builder, kindEof(), "<eof>");
+        csec_token_buffer_release(t);
+        t = csec_token_builder_finish(builder);
+        start = 0;
+        generation = generation + 1;
+    }
+    csec_token_buffer_release(m);
+    csec_token_buffer_release(t);
+    return "";
+}
 
 def nativeOnlyFeature(tokens: String): String {
     var cursor: Int = skipTrivia(tokens, 0);
@@ -171,7 +494,7 @@ def nativeOnlyFeature(tokens: String): String {
                     pos = pos + 1;
                 }
             }
-            if (strEq(text, "@") and strEq(tokenTextAt(tokens, next), "Derive")) {
+            if ((strEq(text, "@") or strEq(text, "[@")) and strEq(tokenTextAt(tokens, next), "Derive")) {
                 return "derive macros";
             }
             if (strEq(text, "addAxis") and strEq(tokenTextAt(tokens, next), "(")) {
@@ -231,8 +554,10 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
-    val output: String = compileTokenBuffer(tokens, mode);
-    csec_token_buffer_release(tokens);
+    val folded: String = ceFold(tokens, "", source);
+    if (folded.length == 0) { return ""; }
+    val output: String = compileTokenBuffer(folded, mode);
+    csec_token_buffer_release(folded);
     return output;
 }
 
@@ -240,7 +565,8 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
-        val tokens: String = tokenize(source);
+        val tokens: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {
             csec_token_buffer_release(tokens);

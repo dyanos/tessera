@@ -9,6 +9,317 @@ external def csec_function_llvm_param_allocas(tokens: String, declStart: Int): S
 external def csec_llvm_name_with_number(prefix: String, number: Int): String;
 external def csec_function_return_type_at(tokens: String, declStart: Int): String;
 
+def ceValue(result: String): String {
+    return slice(result, 0, lineEnd(result, 0));
+}
+
+def ceSteps(result: String): Int {
+    return toInt(slice(result, lineEnd(result, 0) + 1, result.length));
+}
+
+def ceNumber(value: String): Int {
+    var cursor: Int = 0;
+    var number: Int = 0;
+    if (value.startsWith("-")) { cursor = 1; }
+    while (cursor < value.length) {
+        number = number * 10 - digitValue(value.charAt(cursor));
+        cursor = cursor + 1;
+    }
+    if (value.startsWith("-")) { return number; }
+    return 0 - number;
+}
+
+def ceLiteral(word: String): String {
+    var number: Int = 0;
+    var i: Int = 0;
+    while (i < word.length) {
+        if (!isDigit(word.charAt(i))) { return "CE_NONCONST"; }
+        val digit: Int = digitValue(word.charAt(i));
+        if (number > 214748364 or (number == 214748364 and digit > 7)) { return "CE_OVERFLOW"; }
+        number = number * 10 + digit;
+        i = i + 1;
+    }
+    return "" + number;
+}
+
+def ceBoolean(value: String): Boolean {
+    return strEq(value, "true") or strEq(value, "false");
+}
+
+def ceBinary(op: String, a: String, b: String): String {
+    if (ceBoolean(a) != ceBoolean(b)) { return "CE_NONCONST"; }
+    if (strEq(op, "==")) { if (strEq(a, b)) { return "true"; } return "false"; }
+    if (strEq(op, "!=")) { if (!strEq(a, b)) { return "true"; } return "false"; }
+    if (ceBoolean(a)) {
+        if (strEq(op, "and") or strEq(op, "or")) { return b; }
+        return "CE_NONCONST";
+    }
+    val x: Int = ceNumber(a);
+    val y: Int = ceNumber(b);
+    val low: Int = 0 - 2147483647 - 1;
+    val high: Int = 2147483647;
+    if (strEq(op, "<=")) { if (x <= y) { return "true"; } return "false"; }
+    if (strEq(op, "<")) { if (x < y) { return "true"; } return "false"; }
+    if (strEq(op, ">=")) { if (x >= y) { return "true"; } return "false"; }
+    if (strEq(op, ">")) { if (x > y) { return "true"; } return "false"; }
+    if (strEq(op, "+")) {
+        if ((y > 0 and x > high - y) or (y < 0 and x < low - y)) { return "CE_OVERFLOW"; }
+        return "" + (x + y);
+    }
+    if (strEq(op, "-")) {
+        if ((y < 0 and x > high + y) or (y > 0 and x < low + y)) { return "CE_OVERFLOW"; }
+        return "" + (x - y);
+    }
+    if (strEq(op, "*")) {
+        if (x > 0) {
+            if (y > high / x or y < low / x) { return "CE_OVERFLOW"; }
+        }
+        if (x < 0) {
+            if (y < high / x) { return "CE_OVERFLOW"; }
+            if (y > 0) {
+                if (x < low / y) { return "CE_OVERFLOW"; }
+            }
+        }
+        return "" + (x * y);
+    }
+    if (strEq(op, "/") or strEq(op, "%")) {
+        if (y == 0) { return "CE_DIV_ZERO"; }
+        if (x == low and y == -1) { return "CE_OVERFLOW"; }
+        if (strEq(op, "/")) { return "" + (x / y); }
+        return "" + (x % y);
+    }
+    return "CE_NONCONST";
+}
+
+def ceLookup(env: String, name: String): String {
+    var i: Int = 0;
+    while (i < env.length) {
+        val stop: Int = lineEnd(env, i);
+        val binding: String = slice(env, i, stop);
+        if (binding.startsWith(name + "=")) { return slice(binding, name.length + 1, binding.length); }
+        i = stop + 1;
+    }
+    return "CE_NONCONST";
+}
+
+def ceBody(t: String, begin: Int, end: Int, bindings: String, stack: String, depth: Int, spent: Int): String {
+    var env: String = bindings;
+    var i: Int = skipTrivia(t, begin);
+    var steps: Int = spent;
+    while (i < end) {
+        val word: String = tokenTextAt(t, i);
+        if (strEq(word, "if")) {
+            val close: Int = findClosingToken(t, i + 1, end, "(", ")");
+            if (close < 0) { return "CE_NONCONST"; }
+            val cond: String = ceExpr(t, i + 2, close, env, stack, depth, steps);
+            if (cond.startsWith("CE_")) { return cond; }
+            if (!ceBoolean(ceValue(cond))) { return "CE_NONCONST"; }
+            steps = ceSteps(cond);
+            var start: Int = close + 1;
+            var stop: Int = findClosingToken(t, start, end, "{", "}");
+            if (stop < 0) { return "CE_NONCONST"; }
+            i = skipTrivia(t, stop + 1);
+            if (tokenIs(t, i, kindKeyword(), "else")) {
+                val last: Int = findClosingToken(t, i + 1, end, "{", "}");
+                if (last < 0) { return "CE_NONCONST"; }
+                if (cond.startsWith("false")) {
+                    start = i + 1;
+                    stop = last;
+                }
+                i = last + 1;
+            }
+            else if (cond.startsWith("false")) { start = stop; }
+            if (start < stop) {
+                val branch: String = ceBody(t, start + 1, stop, env, stack, depth, steps);
+                if (!branch.startsWith("\n")) { return branch; }
+                steps = ceSteps(branch);
+            }
+        }
+        else {
+            val last: Int = advanceStatement(t, i, end);
+            if (last <= i) { return "CE_NONCONST"; }
+            val finish: Int = trimExpressionEnd(t, i, last);
+            if (strEq(word, "return")) { return ceExpr(t, i + 1, finish, env, stack, depth, steps); }
+            if (!strEq(word, "val") and !strEq(word, "constexpr")) { return "CE_EFFECT"; }
+            val assign: Int = findTokenTextInRange(t, i, finish, "=");
+            if (assign < 0) { return "CE_NONCONST"; }
+            val item: String = ceExpr(t, assign + 1, finish, env, stack, depth, steps);
+            if (item.startsWith("CE_")) { return item; }
+            var namePos: Int = i + 1;
+            if (strEq(word, "constexpr")) { namePos = namePos + 1; }
+            val bindingName: String = tokenTextAt(t, namePos);
+            env = bindingName + "=" + ceValue(item) + "\n" + env;
+            steps = ceSteps(item);
+            i = last;
+        }
+        i = skipTrivia(t, i);
+    }
+    return "\n" + steps;
+}
+
+def ceCall(t: String, begin: Int, end: Int, env: String, stack: String, depth: Int, spent: Int): String {
+    val name: String = tokenTextAt(t, begin);
+    var decl: Int = 0;
+    while (tokenKindAt(t, decl) != kindEof() and
+           !(tokenIs(t, decl, kindKeyword(), "def") and strEq(tokenTextAt(t, decl + 1), name))) {
+        decl = decl + 1;
+    }
+    if (tokenKindAt(t, decl) == kindEof() or (decl > 0 and tokenIs(t, decl - 1, kindKeyword(), "external"))) {
+        return "CE_EFFECT";
+    }
+    if (decl == 0 or !tokenIs(t, decl - 1, kindKeyword(), "constexpr")) { return "CE_NOT_ELIGIBLE"; }
+    if (depth >= 64) { return "CE_DEPTH"; }
+    var values: String = "";
+    var steps: Int = spent;
+    var argEnd: Int = end - 1;
+    var paramEnd: Int = findClosingToken(t, decl + 2, t.length, "(", ")");
+    if (paramEnd < 0) { return "CE_NONCONST"; }
+    while (argEnd > begin + 2) {
+        var argStart: Int = findTopLevelOperator(t, begin + 2, argEnd, 12) + 1;
+        if (argStart == 0) { argStart = begin + 2; }
+        var param: Int = findTopLevelOperator(t, decl + 3, paramEnd, 12) + 1;
+        if (param == 0) { param = decl + 3; }
+        if (param >= paramEnd) { return "CE_NONCONST"; }
+        val arg: String = ceExpr(t, argStart, argEnd, env, stack, depth, steps);
+        if (arg.startsWith("CE_")) { return arg; }
+        steps = ceSteps(arg);
+        val paramName: String = tokenTextAt(t, param);
+        values = paramName + "=" + ceValue(arg) + "\n" + values;
+        argEnd = argStart - 1;
+        paramEnd = param - 1;
+    }
+    if (paramEnd > decl + 3) { return "CE_NONCONST"; }
+    val key: String = "|" + name + "(" + values + ")";
+    if (stack.contains(key)) { return "CE_CYCLE " + name + " -> " + name; }
+    val body: Int = findDeclBodyStart(t, decl);
+    if (body < 0) { return "CE_NONCONST"; }
+    val stop: Int = findDeclBodyEnd(t, body);
+    val result: String = ceBody(t, body, stop, values, stack + key, depth + 1, steps);
+    if (result.startsWith("\n")) { return "CE_NONCONST"; }
+    return result;
+}
+
+def ceExpr(t: String, begin: Int, end: Int, env: String, stack: String, depth: Int, spent: Int): String {
+    if (spent >= 100000) { return "CE_BUDGET"; }
+    if (begin >= end) { return "CE_NONCONST"; }
+    val steps: Int = spent + 1;
+    val word: String = tokenTextAt(t, begin);
+    if (begin + 1 == end) {
+        if (tokenKindAt(t, begin) == kindInteger()) {
+            return ceLiteral(word) + "\n" + steps;
+        }
+        if (ceBoolean(word)) { return word + "\n" + steps; }
+        return ceLookup(env, word) + "\n" + steps;
+    }
+    var group: Int = 2;
+    while (group <= 7) {
+        val pos: Int = findTopLevelOperator(t, begin, end, group);
+        if (pos > begin) {
+            val lhs: String = ceExpr(t, begin, pos, env, stack, depth, steps);
+            if (lhs.startsWith("CE_")) { return lhs; }
+            val op: String = tokenTextAt(t, pos);
+            if ((strEq(op, "and") and lhs.startsWith("false")) or
+                (strEq(op, "or") and lhs.startsWith("true"))) { return lhs; }
+            val rhs: String = ceExpr(t, pos + 1, end, env, stack, depth, ceSteps(lhs));
+            if (rhs.startsWith("CE_")) { return rhs; }
+            return ceBinary(op, ceValue(lhs), ceValue(rhs)) + "\n" + ceSteps(rhs);
+        }
+        group = group + 1;
+    }
+    if (strEq(word, "(")) { return ceExpr(t, begin + 1, end - 1, env, stack, depth, steps); }
+    if (strEq(word, "constexpr")) { return ceExpr(t, begin + 1, end, env, stack, depth, steps); }
+    if (strEq(word, "-") or strEq(word, "!")) {
+        val child: String = ceExpr(t, begin + 1, end, env, stack, depth, steps);
+        if (child.startsWith("CE_")) { return child; }
+        if (strEq(word, "!") and ceBoolean(ceValue(child))) {
+            if (child.startsWith("false")) { return "true\n" + ceSteps(child); }
+            return "false\n" + ceSteps(child);
+        }
+        return ceBinary(word, "0", ceValue(child)) + "\n" + ceSteps(child);
+    }
+    if (tokenIs(t, begin + 1, kindOperator(), "(")) { return ceCall(t, begin, end, env, stack, depth, steps); }
+    return "CE_NONCONST";
+}
+
+def ceLocation(source: String, occurrence: Int): String {
+    var line: Int = 1;
+    var col: Int = 1;
+    var i: Int = 0;
+    var count: Int = 0;
+    while (i < source.length) {
+        if (source.charAt(i) == 'c' and i + 9 <= source.length and strEq(slice(source, i, i + 9), "constexpr")) {
+            count = count + 1;
+            if (count == occurrence) { return ":" + line + ":" + col; }
+        }
+        col = col + 1;
+        if (source.charAt(i) == '\n') {
+            line = line + 1;
+            col = 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+def ceFold(t: String, path: String, source: String): String {
+    if (!t.contains("K:constexpr")) { return t; }
+    var i: Int = 0;
+    var env: String = "";
+    var occurrence: Int = 0;
+    val builder: Long = csec_token_builder_new();
+    while (tokenKindAt(t, i) != kindEof()) {
+        if (tokenIs(t, i, kindKeyword(), "constexpr")) {
+            occurrence = occurrence + 1;
+            i = i + 1;
+            if (!tokenIs(t, i, kindKeyword(), "def")) {
+                var name: String = "";
+                var end: Int = -1;
+                if (tokenIs(t, i, kindKeyword(), "val")) {
+                    name = tokenTextAt(t, i + 1);
+                    while (tokenKindAt(t, i) != kindEof() and !tokenIs(t, i, kindOperator(), "=")) {
+                        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+                        i = i + 1;
+                    }
+                    appendTokenTo(builder, kindOperator(), "=");
+                    i = i + 1;
+                    end = findTokenTextInRange(t, i, t.length, ";");
+                }
+                else if (tokenIs(t, i, kindOperator(), "(")) {
+                    end = findClosingToken(t, i, t.length, "(", ")");
+                    i = i + 1;
+                }
+                val result: String = ceExpr(t, i, end, env, "", 0, 0);
+                val value: String = ceValue(result);
+                if (result.startsWith("CE_")) {
+                    System.Console.WriteLine(path + ceLocation(source, occurrence) + ": " + value);
+                    csec_token_buffer_release(csec_token_builder_finish(builder));
+                    csec_token_buffer_release(t);
+                    return "";
+                }
+                if (ceBoolean(value)) { appendTokenTo(builder, kindBool(), value); }
+                else { appendTokenTo(builder, kindInteger(), value); }
+                i = end + 1;
+                if (name.length > 0) {
+                    env = name + "=" + value + "\n" + env;
+                    appendTokenTo(builder, kindOperator(), ";");
+                }
+            }
+        }
+        else {
+            if (tokenIs(t, i, kindOperator(), "{")) { env = "{\n" + env; }
+            if (tokenIs(t, i, kindOperator(), "}")) {
+                while (env.length > 0 and !env.startsWith("{")) { env = slice(env, lineEnd(env, 0) + 1, env.length); }
+                env = slice(env, 2, env.length);
+            }
+            appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+            i = i + 1;
+        }
+    }
+    appendTokenTo(builder, kindEof(), "<eof>");
+    csec_token_buffer_release(t);
+    return csec_token_builder_finish(builder);
+}
+
 def validateBalanced(tokens: String): Boolean {
     var cursor: Int = 0;
     var paren: Int = 0;
@@ -1047,6 +1358,7 @@ def declaredValueType(tokens: String, declStart: Int, declEnd: Int): String {
 }
 
 def lookupFunctionReturnType(tokens: String, name: String): String {
+    if (strEq(name, "Int") or strEq(name, "Char")) { return name; }
     val cached: String = csec_lookup_function_return_type(tokens, name);
     if (!strEq(cached, "unknown")) {
         return normalizeOptionType(cached);

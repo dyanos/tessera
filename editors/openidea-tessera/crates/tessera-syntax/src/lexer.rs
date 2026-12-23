@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+pub const TYPED_MACRO_CLAUSES: &[&str] = &["require", "when", "yield"];
+
 /// Reserved words (`Lexer::initializeKeywords`). `true`/`false` lex as
 /// [`TokKind::Bool`], everything else here as [`TokKind::Keyword`].
 pub const KEYWORDS: &[&str] = &[

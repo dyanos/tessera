@@ -121,6 +121,8 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
     // `$ ... $` LaTeX region.
     let mut in_latex = false;
     let mut macro_depth = None;
+    let mut typed_header = false;
+    let mut typed_depth = None;
     // Parameter lists of `def`, `class`, `struct` and lambdas: (paren depth at open).
     let mut paren_depth = 0usize;
     let mut param_list_depth: Option<usize> = None;
@@ -185,11 +187,16 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                 let after_dot = prev_text == ".";
                 Some(if prev_text == "\\" && prev.is_some_and(|p| p.range.end == t.range.start) {
                     Class::Macro
-                } else if word == "macro" && (prev_text == "import" || sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{")) {
+                } else if word == "typed" && next_text == "macro" {
+                    typed_header = true;
+                    Class::Keyword
+                } else if typed_depth.is_some() && !after_dot && crate::lexer::TYPED_MACRO_CLAUSES.contains(&word) {
+                    Class::Keyword
+                } else if word == "macro" && (matches!(prev_text, "typed" | "import") || sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{")) {
                     Class::Keyword
                 } else if matches!(word, "public" | "private") && next_text == "def" {
                     Class::Keyword
-                } else if (prev_text == "macro" && next_text == "{")
+                } else if (prev_text == "macro" && (next_text == "{" || prev2_text == "typed"))
                     || (next_text == "!" && sig.get(si + 2).is_some_and(|&j| matches!(toks[j].text(src), "(" | "[" | "{"))) {
                     Class::Macro
                 } else if macro_depth.is_some() && prev_text == "$" {
@@ -251,6 +258,10 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                     "{" => {
                         in_contract = false;
                         brace_depth += 1;
+                        if typed_header {
+                            typed_depth = Some(brace_depth);
+                            typed_header = false;
+                        }
                         if prev2_text == "macro" && macro_depth.is_none() {
                             macro_depth = Some(brace_depth);
                         }
@@ -266,6 +277,9 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                         }
                         if macro_depth == Some(brace_depth) {
                             macro_depth = None;
+                        }
+                        if typed_depth == Some(brace_depth) {
+                            typed_depth = None;
                         }
                         brace_depth = brace_depth.saturating_sub(1);
                     }

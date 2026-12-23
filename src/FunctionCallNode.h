@@ -12,6 +12,9 @@ public:
         this->functionName = "";
     }
     FunctionCallNode(const FunctionCallNode& other) {
+        mandatory = other.mandatory;
+        line = other.line;
+        column = other.column;
         this->axisChecks = other.axisChecks;
         this->nodeType = other.nodeType;
         this->functionName = other.functionName;

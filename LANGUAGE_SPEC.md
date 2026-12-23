@@ -466,6 +466,34 @@ type arguments from the first later statement of the same function that fixes th
 declaration is an error (`cannot infer type argument 'T' of Option.None`). A name that is not
 declared anywhere is reported as `undefined name 'x'`.
 
+#### Required constant evaluation
+
+`constexpr def` makes a function eligible for constant evaluation. Ordinary
+calls can still receive runtime arguments. Both `constexpr val` initializers
+and `constexpr(expr)` require evaluation before code generation.
+
+```tessera
+constexpr def factorial(n: Int): Int {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+
+def main(): Int {
+    constexpr val answer = factorial(5);
+    println(answer);
+    println(constexpr(factorial(0)));
+    return 0;
+}
+```
+
+The output is 120 followed by 1. Evaluation supports signed 32-bit Int and
+Boolean literals, lexical bindings, arithmetic, comparisons, short-circuit
+logic, branches, returns and recursive calls. Arithmetic overflow and division
+by zero on an executed path are errors. Runtime state, external calls, I/O and
+ordinary functions are unavailable. A repeated active call with identical
+arguments is a cycle. Each required evaluation allows up to 64 active calls
+and 100000 evaluation steps. Ordinary `val` keeps its runtime semantics.
+
 ### 10.2 Dictionary literals and `Dict<K, V>`
 
 ```
@@ -1165,7 +1193,7 @@ method, a parameter shadows a field of the same name.
 
 ## 20. Macros (direct compiler)
 
-The self-hosted compiler accepts none of this section. Design notes: `docs/macros-design.md`.
+The self-hosted compiler supports a subset of ?20.4. Design notes: `docs/macros-design.md`.
 
 ### 20.1 Declarative macros
 
@@ -1236,7 +1264,48 @@ modules the macro module imports.
 Identifiers a procedural macro creates are hygienic as in §20.2; identifiers copied from its input keep
 their meaning; `callSiteIdent(name)` creates an identifier as if the caller had written it.
 
+### 20.4 Typed expression macros
+
+Define a typed macro at file scope or load a file of definitions with
+`import macro "typed.t";`. Each call uses parentheses and accepts positional
+expressions. The parser preserves the call until the type checker has resolved
+its arguments, including inner macro calls.
+
+```tessera
+typed macro requireInt(x) { require type(x) == Int; }
+typed macro compatible(x, y) { require dim(x, 1) == dim(y, 0); }
+typed macro twice(x): Int { yield x + x; }
+typed macro convertValue(x) {
+    when type(x) == Int yield 1.5;
+    when type(x) == Double yield "ok";
+}
+typed macro knownValue(x): Int {
+    when known(x) yield value(x);
+    yield -1;
+}
+```
+
+A validator checks each `require` and has type Unit. A type mismatch points to
+the argument. `dim` indexes statically known Tensor axes from zero. A mismatch
+reports both dimensions. Metadata is read-only. Runtime calls have unknown
+values, even when the return type is known. `known` tests whether an Int or
+Boolean value is available, including the result of `constexpr(expr)`.
+Only use `value` on a known argument.
+
+The first matching `yield` supplies one expression. A declared result must
+match the expression type. Otherwise the expression determines the result
+type. Arguments run once in caller order, even if the result ignores one or
+uses it twice. A fresh local holds each input. For example,
+`twice!(nextValue())` invokes `nextValue` once. A generated call can expand
+another typed macro. The native compiler limits a generated expansion chain
+to 16 levels and 128 generated AST nodes, including temporary declarations
+and their enclosing block. Cycles and unresolved circular inference are errors.
+
 ## 5. Self-hosted compiler support
+
+The source compiler supports integer and Boolean constant evaluation and a
+subset of typed expression macros. The prebuilt bootstrap IR is separate.
+Procedural derive macros require the direct compiler.
 
 The self-hosted compiler (`selfhost/`, whose emitter lives in `src/native_runtime/*.inc`) implements:
 

@@ -29,6 +29,7 @@
 #include "macro_expander.h"
 #include "macro_hygiene.h"
 #include "macro_proc.h"
+#include "macro_typed.h"
 #include <llvm/Support/Program.h>
 #include "hot_reload.h"
 #include "hot_reload_ir.h"
@@ -472,6 +473,12 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile) {
     std::filesystem::create_directories(cacheDir, ec);
     for (const std::string& module : modules) {
         const std::string text = read_utf8_file(module);
+        try {
+            if (macros::registerTypedModule(text)) continue;
+        } catch (const macros::MacroError& e) {
+            std::cerr << module << ":" << e.line << ":" << e.column << ": " << e.what() << std::endl;
+            return false;
+        }
         const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro", nullptr).string());
         std::ostringstream key;
         key << std::hex << std::hash<std::string>{}(module + "|" + text + "|" + libText + "|" +
