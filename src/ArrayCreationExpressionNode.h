@@ -44,3 +44,12 @@ public:
         return std::make_unique<ArrayCreationExpressionNode>(*this);
     }
 };
+
+class IntRangeNode final : public ArrayCreationExpressionNode {
+public:
+    IntRangeNode() : ArrayCreationExpressionNode("Int") {}
+    llvm::Value* codegen() override;
+    std::unique_ptr<ASTNode> clone() override {
+        return std::make_unique<IntRangeNode>(*this);
+    }
+};

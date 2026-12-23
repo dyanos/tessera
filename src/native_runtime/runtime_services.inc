@@ -331,6 +331,110 @@ char* csec_string_to_lower(const char* value) {
     return result;
 }
 
+static char* csecCopyText(const std::string& text) {
+    auto* copy = static_cast<char*>(csecAlloc(text.size() + 1));
+    if (copy) std::memcpy(copy, text.c_str(), text.size() + 1);
+    return copy;
+}
+
+static char** csecStringArray(const std::vector<std::string>& parts) {
+    auto* base = static_cast<long long*>(csecAlloc(16 + sizeof(char*) * parts.size()));
+    if (!base) return nullptr;
+    base[1] = static_cast<long long>(parts.size());
+    auto** items = reinterpret_cast<char**>(base + 2);
+    for (size_t i = 0; i < parts.size(); ++i) {
+        items[i] = csecCopyText(parts[i]);
+        if (!items[i]) {
+            while (i) csec_rc_release(items[--i]);
+            csecFree(base);
+            return nullptr;
+        }
+        csec_rc_adopt(items[i]);
+    }
+    csec_array_track(items, base[1]);
+    return items;
+}
+
+void* csec_array_flatten(void* rows, long long width, int strings) {
+    auto length = [](const void* array) {
+        return array ? static_cast<const long long*>(array)[-1] : 0LL;
+    };
+    auto** parts = static_cast<void**>(rows);
+    const long long count = length(rows);
+    long long total = 0;
+    for (long long i = 0; i < count; ++i) {
+        const auto size = length(parts[i]);
+        if (size < 0 || size > 2147483647 - total) std::abort();
+        total += size;
+    }
+    if (width <= 0 || static_cast<size_t>(total) > (SIZE_MAX - 16) / static_cast<size_t>(width)) std::abort();
+    auto* base = static_cast<long long*>(csecAlloc(16 + static_cast<size_t>(total) * width));
+    if (!base) std::abort();
+    base[1] = total;
+    auto* data = reinterpret_cast<char*>(base + 2);
+    auto* cursor = data;
+    for (long long i = 0; i < count; ++i) {
+        const auto bytes = static_cast<size_t>(length(parts[i])) * width;
+        if (bytes) std::memcpy(cursor, parts[i], bytes);
+        cursor += bytes;
+    }
+    if (strings) {
+        auto** values = reinterpret_cast<char**>(data);
+        for (long long i = 0; i < total; ++i) csec_rc_retain(values[i]);
+        csec_array_track(data, total);
+    }
+    return data;
+}
+
+int* csec_int_range(int first, int last) {
+    const long long count = last < first ? 0 : static_cast<long long>(last) - first + 1;
+    if (count > 2147483647) {
+        std::fputs("Range exceeds the maximum array length\n", stderr);
+        std::abort();
+    }
+    auto* base = static_cast<long long*>(csecAlloc(16 + sizeof(int) * static_cast<size_t>(count)));
+    if (!base) std::abort();
+    base[1] = count;
+    auto* items = reinterpret_cast<int*>(base + 2);
+    for (int i = 0; i < count; ++i) items[i] = first + i;
+    return items;
+}
+
+char** csec_string_split(const char* value, const char* separator) {
+    const char* start = value ? value : "";
+    std::vector<std::string> parts;
+    if (separator && *separator) {
+        const size_t width = std::strlen(separator);
+        while (const char* match = std::strstr(start, separator)) {
+            parts.emplace_back(start, match);
+            start = match + width;
+        }
+    }
+    parts.emplace_back(start);
+    return csecStringArray(parts);
+}
+
+char* csec_string_replace(const char* value, const char* from, const char* to) {
+    const char* start = value ? value : "";
+    std::string result;
+    if (from && *from) {
+        const size_t width = std::strlen(from);
+        while (const char* match = std::strstr(start, from)) {
+            result.append(start, match);
+            result.append(to ? to : "");
+            start = match + width;
+        }
+    }
+    result.append(start);
+    return csecCopyText(result);
+}
+
+int csec_string_is_blank(const char* value) {
+    if (!value) return 1;
+    while (*value && std::isspace(static_cast<unsigned char>(*value))) ++value;
+    return *value == 0;
+}
+
 char* csec_string_trim(const char* value) {
     const char* text = value ? value : "";
     const char* begin = text;

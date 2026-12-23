@@ -113,7 +113,7 @@ name that no imported module declared is an ordinary unresolved call (an error).
 | `std.pipe` | byte/line pipes between threads and microthreads; child processes with piped stdin/stdout (§6) |
 | `std.shared` | shared memory: private (threads/microthreads) or named (across OS processes) (§6) |
 | `std.mail` | named mailboxes with mail senders and receivers, across threads, microthreads, and processes (§6) |
-| `std.io` | chunked binary file reads, memory-mapped files, `parseInt`/`parseLong` (§7) |
+| `std.io` | `File`, chunked reads, memory-mapped files, `parseInt`/`parseLong` (§7) |
 | `std.json` | JSON documents: parse, path queries, build, print (§9) |
 | `std.net` | plain TCP sockets (§9) |
 | `std.http` | HTTP(S) client, streamed bodies and Server-Sent Events, URL and HTML helpers (§9) |
@@ -268,6 +268,13 @@ are vectorised at `-O2`/`-O3`). Valid indices are `0 <= i <= text.length`, where
 checked. Slices of strings are not supported. (`text.charAt(i)` remains available; it is bounds
 safe but scans from the start, i.e. O(i).)
 
+**String helpers.** `text.split(separator)` returns an `Array<String>` and keeps empty fields,
+including trailing ones. For example, `"a::b::".split("::")` yields `["a", "b", ""]`.
+`text.replace(from, to)` replaces all non-overlapping matches from left to right.
+Both operations use literal strings. An empty separator gives a single field containing the
+original text, and an empty search string leaves the text unchanged. `text.isBlank()` checks
+for empty text or only whitespace as classified by the C runtime.
+
 **Byte conversions.** `Int(ch)` converts a `Char` to an unsigned byte value from 0 through 255.
 `Char(code)` keeps the low eight bits of an `Int`. For example, `Int('A')` is 65 and
 `Int(Char(-1))` is 255. Both conversions are explicit.
@@ -278,6 +285,17 @@ Windows console input skips key events without a character in the range 1 throug
 POSIX terminals and redirected input return individual bytes. Use a single input reader.
 
 **`std.io`.**
+- `openFile(path, mode = "r")` returns a `File`. Check `isOpen()` before use and call `close()`
+  when done. Modes are `r` (read), `w` (create or truncate) and `a` (append), optionally followed
+  by `b`. All modes use binary offsets. `fileExist(path)` tests whether the file size is available.
+- `readLine()` removes LF or CRLF and returns `""` at EOF. Check `atEnd()` before reading to
+  distinguish EOF from a blank line. `readLines()` returns the remaining lines as `Array<String>`.
+  A final line terminator adds no extra line.
+- `readText()` and `readBytes()` read the remaining bytes into a managed `String`.
+  `readBytes(n)` reads up to n bytes. Use `lastReadCount()` and indexing for embedded NULs.
+  The count includes consumed line endings. Use `seek(offset)` to reposition from the start.
+- `write(text)` and `writeLine(text)` return the number of bytes written or -1 for an invalid
+  writer. `writeLine` appends LF. `flush()` reports whether buffered output was flushed.
 - `openRead(path)`, `seekTo(file, offset)`, `readChunk(file, maxBytes)`, and `lastReadCount(file)`
   read a file in binary mode in chunks. The byte count is reported separately, so data containing
   NUL bytes is exact. Each chunk is a fresh allocation; free it with `releaseChunk`.
@@ -1026,7 +1044,33 @@ move or `free` clears the local's drop flag, so a value moved on some paths is f
 Any other use (a lambda capture, an array element, ...) leaves the local to explicit `free`. The
 objects its fields own are released when the owner is dropped.
 
-### 14.7 Array length
+### 14.7 Array literals and length
+
+`[n .. m]` creates an `Array[Int]` containing every integer from `n` through `m` in
+ascending order. Both bounds are `Int` expressions, evaluated once each from left to right.
+Spaces around `..` are optional. `[3..3]` yields `[3]` and `[3..2]` yields an empty array.
+
+```csec
+val count = 4;
+val indices = [0 .. count - 1];
+val squares = map (i <- indices) { i * i; };
+```
+
+The brackets are required. The `to` and `until` forms remain specific to `for` headers.
+
+Array method chains evaluate left to right. `xs.map(expr)` evaluates `expr` once per element
+in index order and produces a new array. Each `_` in the expression denotes the current item
+of the innermost map. An expression without `_` is evaluated for every item, including when
+it reads a file. Empty inputs produce empty outputs without evaluating the body.
+`rows.flatten` and `rows.flatten()` concatenate one level of scalar or string arrays in order.
+`text.toInt` and `text.toInt()` use the same decimal conversion as `parseInt(text, 0)`.
+`File.readline()` is an alias for `readLine()`.
+
+```csec
+val squares = [1..3].map(_ * _);
+val values = "1,2,3".split(",").map(_.toInt).map(_ + 1);
+val chunks = [0..chunkCount-1].map([0..height-1].map(fp.readLine().split("\t").map(_.toInt)).flatten);
+```
 
 An empty literal takes its element type from the expected array type. For example,
 `val names: Array[String] = [];` creates a string array of length zero.

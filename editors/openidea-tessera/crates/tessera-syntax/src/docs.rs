@@ -128,7 +128,7 @@ pub fn type_doc(word: &str) -> Option<&'static str> {
         "Tensor" => "First-class tensor: `Tensor<Double, 2, 3>`. Element access `t[i, j]`, sections `t[i:j:k]`, matmul `@`, `inner`/`outer`/`tensor` products.",
         "Vector" => "Growable vector: `Vector[Int]`.",
         "Matrix" => "Matrix: `Matrix[Double]`.",
-        "Array" => "Fixed-size array.",
+        "Array" => "Fixed-size array. `[n .. m]` gives all integers from n through m in ascending order, or an empty array when n > m.",
         "Dict" => "Dictionary `Dict<K, V>`, written as a Python-style literal `{\"a\": 1, \"b\": [2, 3]}`. `d[k]`, `d[k] = v`, `k in d`, `d.get(k, default)`, `d.size()`, `for (k, v <- d)`.",
         "Set" => "Set `Set<T>`, written as a Python-style literal `{1, 2, 3}` (`{x,}` for one element). `s.add(x)`, `x in s`, `a | b`, `a & b`, `a - b`, `a ^ b`, `a <= b`, `for (x <- s)`.",
         "Shared" => "Reference-counted shared ownership: `Shared<T>`.",

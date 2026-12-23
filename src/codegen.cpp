@@ -49,6 +49,7 @@ CodeGenerator::CodeGenerator()
     runtimeStringFunctions.insert("csec_string_to_upper");
     runtimeStringFunctions.insert("csec_string_to_lower");
     runtimeStringFunctions.insert("csec_string_trim");
+    runtimeStringFunctions.insert("csec_string_replace");
     runtimeStringFunctions.insert("csec_to_string_i64");
     runtimeStringFunctions.insert("csec_to_string_double");
     runtimeStringFunctions.insert("csec_format_i64");
@@ -64,6 +65,8 @@ CodeGenerator::CodeGenerator()
     runtimeStringFunctions.insert("csec_posix_getcwd");
     runtimeStringFunctions.insert("csec_posix_getenv");
     runtimeStringFunctions.insert("csec_io_read");
+    runtimeStringFunctions.insert("csec_io_read_line");
+    runtimeStringFunctions.insert("csec_io_read_all");
     runtimeStringFunctions.insert("csec_pipe_read");
     runtimeStringFunctions.insert("csec_pipe_read_line");
     runtimeStringFunctions.insert("csec_piped_process_read_line");

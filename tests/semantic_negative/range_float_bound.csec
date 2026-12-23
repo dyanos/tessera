@@ -1,0 +1,4 @@
+def main(): Int {
+    val invalid = [0..1.5];
+    return 0;
+}

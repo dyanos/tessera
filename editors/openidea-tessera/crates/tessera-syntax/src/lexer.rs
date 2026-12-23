@@ -21,7 +21,7 @@ pub const KEYWORDS: &[&str] = &[
 /// Operators (`Lexer::initializeOperators`), matched longest first (max 3).
 pub const OPERATORS: &[&str] = &[
     "=", "==", "!=", "+", "-", "*", "/", "%", "$", "$$", "\\", "<", ">", "<=", ">=", "<<", ">>",
-    "<<|", ">>|", "!", "&", "|", "^", "~", ":", ".", ",", ";", "(", ")", "{", "}", "[", "]", "[@",
+    "<<|", ">>|", "!", "&", "|", "^", "~", ":", ".", "..", ",", ";", "(", ")", "{", "}", "[", "]", "[@",
     "[%", "%]", "<-", "->", "++", "--", "+=", "-=", "*=", "/=", "%=", "**", "_", "=>", "<:", "<%", ">:", "#",
     "@", "'", "?", "**=", "<<=", ">>=", "&=", "|=", "^=", "??",
 ];
@@ -241,7 +241,7 @@ pub fn tokenize(src: &str) -> Vec<Tok> {
                     pos = saved;
                     TokKind::Int
                 }
-            } else if peek == b'.' {
+            } else if peek == b'.' && bytes.get(pos + 1) != Some(&b'.') {
                 pos += 1;
                 while pos < len && bytes[pos].is_ascii_digit() {
                     pos += 1;
@@ -422,8 +422,11 @@ mod tests {
     #[test]
     fn numbers_follow_the_compiler() {
         assert_eq!(
-            kinds("0x1F 0b101 0o17 12 1.5 1e9 2.5e-3 3e"),
+            kinds("0..10 0x1F 0b101 0o17 12 1.5 1e9 2.5e-3 3e"),
             vec![
+                (TokKind::Int, "0"),
+                (TokKind::Op, ".."),
+                (TokKind::Int, "10"),
                 (TokKind::Int, "0x1F"),
                 (TokKind::Int, "0b101"),
                 (TokKind::Int, "0o17"),

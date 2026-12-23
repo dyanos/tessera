@@ -321,7 +321,11 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 				std::vector<std::string> result;
 				std::copy(pathComponents.begin(), pathComponents.end() - 1, std::back_inserter(result));
 
-				callNode->object = std::make_unique<IdentifierNode>(join(result, "."));
+				if (result.size() > 1 && result.back() == "flatten") {
+                    callNode->object = buildFieldChain(result);
+                } else {
+                    callNode->object = std::make_unique<IdentifierNode>(join(result, "."));
+                }
 				callNode->methodName = pathComponents.back();
 				callNode->arguments = parseCallParameterList();
 
@@ -439,6 +443,13 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 		if (!check(TokenType::OPERATOR, "]")) {
 			do {
 				elements.push_back(parseExpression());
+				if (elements.size() == 1 && match(TokenType::OPERATOR, "..")) {
+					auto range = std::make_unique<IntRangeNode>();
+					range->sizes.push_back(std::move(elements.front()));
+					range->sizes.push_back(parseExpression());
+					expect(TokenType::OPERATOR, "]");
+					return range;
+				}
 			} while (match(TokenType::OPERATOR, ","));
 		}
 		expect(TokenType::OPERATOR, "]");

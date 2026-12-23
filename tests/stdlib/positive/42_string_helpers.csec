@@ -1,0 +1,13 @@
+def main(): Int {
+    val fields = "::ab::::cd::".split("::");
+    if (fields.length != 5) { return 1; }
+    if (fields[0] != "" or fields[1] != "ab" or fields[2] != "" or fields[3] != "cd" or fields[4] != "") { return 2; }
+    val empty = "".split(",");
+    if (empty.length != 1 or empty[0] != "") { return 3; }
+    val intact = "abc".split("");
+    if (intact.length != 1 or intact[0] != "abc") { return 4; }
+    if ("aaaaa".replace("aa", "x") != "xxa") { return 5; }
+    if ("abc".replace("", "-") != "abc") { return 6; }
+    if (!"  \t".isBlank() or " a ".isBlank()) { return 7; }
+    return 0;
+}

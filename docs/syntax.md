@@ -1071,12 +1071,17 @@ for (k <- 0 until 100) {
 
 ## Collections And Ranges
 
-Array literals and ranges are used by collection transforms. A range is written
-with `to` (inclusive) or `until` (exclusive) and appears only in a `for` header;
-there is no `step` and `val r = 0 to 4` is an error:
+Use `[n .. m]` to create an array of consecutive integers. The two `Int` bounds
+are evaluated once each, left to right. Both endpoints are included when `n <= m`.
+When `n > m` the array is empty. The `to` (inclusive) and `until` (exclusive)
+forms only appear in a `for` header.
 
 ```ts
-val xs = [1, 2, 3, 4];
+val xs = [1..4];
+val squares = map (x <- xs) { x * x; };
+val doubled = xs.map(_ * 2);
+val numbers = "1,2,3".split(",").map(_.toInt);
+val flat = [[1, 2], [3, 4]].flatten;
 for (i <- 0 to 4)     { print(i); }   // 0,1,2,3,4
 for (i <- 0 until 4)  { print(i); }   // 0,1,2,3
 ```

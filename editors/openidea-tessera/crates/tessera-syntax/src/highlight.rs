@@ -364,6 +364,7 @@ mod tests {
         assert_eq!(class_of("val y = myFn(2);", "myFn"), Some(Class::FunctionCall));
         assert_eq!(class_of(src, "return"), Some(Class::Keyword));
         assert_eq!(class_of(src, "**"), Some(Class::Operator));
+        assert_eq!(class_of("[0..10]", ".."), Some(Class::Operator));
     }
 
     #[test]

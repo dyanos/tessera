@@ -1,0 +1,26 @@
+import std.io
+
+def main(): Int {
+    val path = "tests/stdlib/positive/41_file.csec";
+    if (!fileExist(path)) { return 1; }
+    val file = openFile(path);
+    if (!file.isOpen() or file.atEnd()) { return 2; }
+    if (file.readLine() != "import std.io") { return 3; }
+    if (file.atEnd() or file.readLine() != "") { return 4; }
+    val lines = file.readLines();
+    if (lines.length < 3 or lines[0] != "def main(): Int {") { return 5; }
+    if (!file.atEnd() or file.readLine() != "") { return 6; }
+    val empty = file.readLines();
+    if (empty.length != 0) { return 7; }
+    if (!file.seek(0)) { return 8; }
+    val prefix = file.readBytes(6);
+    if (file.lastReadCount() != 6 or prefix != "import") { return 9; }
+    val rest = file.readBytes();
+    if (file.lastReadCount() != fileSize(path) - 6 or rest[0] != ' ') { return 10; }
+    file.close();
+    file.close();
+    if (file.isOpen()) { return 11; }
+    val missing = openFile(path + ".missing");
+    if (missing.isOpen() or !missing.atEnd()) { return 12; }
+    return 0;
+}

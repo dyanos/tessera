@@ -2,6 +2,7 @@
 #include "type_checker.h"
 #include "IdentifierNode.h"
 #include "AccessFieldNode.h"
+#include "array_methods.h"
 
 #include "VariableDeclarationNode.h"
 #include "ASTVisitor.h"
@@ -226,7 +227,8 @@ llvm::Value* VariableDeclarationNode::codegen() {
           (type->getName() == "Array" || type->getName() == "Vector"))) &&
         (dynamic_cast<CallExpressionNode*>(initializer.get()) != nullptr ||
          dynamic_cast<FunctionCallNode*>(initializer.get()) != nullptr ||
-         awaitOwnsPayload || readsFromDict());
+         dynamic_cast<MethodCallNode*>(initializer.get()) != nullptr ||
+         array_methods::isFlattenProperty(initializer.get()) || awaitOwnsPayload || readsFromDict());
 
     // Keep a moved tensor as the original pointer value. Storing it in a new pointer slot would
     // make a later return use a different LLVM Value and defeat cleanup ownership transfer.
@@ -336,9 +338,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
                  !llvm::isa<llvm::AllocaInst>(initValue) && !cg.stackArrayBase(initValue) && !readsFromDict() &&
                  (dynamic_cast<ArrayCreationExpressionNode*>(initializer.get()) ||
                   dynamic_cast<ArrayCreationNode*>(initializer.get()) ||
-                  dynamic_cast<FunctionCallNode*>(initializer.get()) ||
-                  dynamic_cast<CallExpressionNode*>(initializer.get()) ||
-                  awaitOwnsPayload ||
+                  arrayVectorFromCall ||
                   (moveInitializer && cg.hasCleanup(initValue)))) {
             cg.registerOwnedValueCleanup(initValue, type.get());
         }

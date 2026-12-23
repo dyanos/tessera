@@ -2,10 +2,78 @@
 #include "MapStatementNode.h"
 #include "ASTVisitor.h"
 #include "ArrayLiteralNode.h"
+#include "array_methods.h"
+#include "AccessFieldNode.h"
+#include "IdentifierNode.h"
+#include "type_utils.h"
+#include "type_checker.h"
 
 #include <iostream>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Constants.h>
+
+namespace array_methods {
+const Type* element(const Type* type) {
+    if (auto* a = dynamic_cast<const ArrayType*>(type)) return a->elementType.get();
+    auto* g = dynamic_cast<const GenericType*>(type);
+    if (g && g->getName() == "Array" && g->typeArguments.size() == 1) return g->typeArguments[0].get();
+    return nullptr;
+}
+
+bool isFlattenProperty(ASTNode* node) {
+    auto* access = dynamic_cast<AccessFieldNode*>(node);
+    auto* field = access ? dynamic_cast<IdentifierNode*>(access->field.get()) : nullptr;
+    return field && field->value == "flatten" && access->base && element(stripBorrow(access->base->getType()).get());
+}
+
+std::unique_ptr<Type> arrayOf(const Type* item) {
+    std::vector<std::unique_ptr<Type>> args;
+    args.push_back(const_cast<Type*>(item)->clone());
+    std::unique_ptr<Type> base = std::make_unique<ClassType>("Array");
+    return std::make_unique<GenericType>(base, args);
+}
+
+std::unique_ptr<Type> flattened(const Type* type) {
+    auto* item = element(element(type));
+    return item ? arrayOf(item) : nullptr;
+}
+
+static llvm::Value* sourceBuffer(ASTNode& source, const Type* type) {
+    auto& cg = CodeGenerator::getInstance();
+    auto* data = source.codegen();
+    if (data && dynamic_cast<ArrayLiteralNode*>(&source) && cg.stackArrayBase(data)) {
+        if (auto* drop = cg.arrayDropFunction(type)) {
+            data = cg.copyStackBufferToHeap(data);
+            cg.trackArrayElements(data, cg.arrayLength(data));
+            cg.registerOwnedTemporary(data, drop);
+        }
+    }
+    return data;
+}
+
+llvm::Value* flatten(ASTNode& source) {
+    auto& cg = CodeGenerator::getInstance();
+    auto type = stripBorrow(source.getType());
+    auto* item = element(element(type.get()));
+    if (!item || (!item->isStringTy() && (item->getKind() != Type::Kind::BASIC || !typeIsCopy(item)))) {
+        cg.reportError("flatten requires an array of scalar or String arrays");
+        return nullptr;
+    }
+    auto* rows = sourceBuffer(source, type.get());
+    if (!rows) return nullptr;
+    auto* storage = getABIStorageType(item);
+    if (!storage || !storage->isSized()) return nullptr;
+    const auto width = cg.module->getDataLayout().getTypeAllocSize(storage).getFixedValue();
+    auto& b = cg.builder;
+    cg.requireSystemNative();
+    auto fn = cg.module->getOrInsertFunction("csec_array_flatten", llvm::FunctionType::get(
+        b.getPtrTy(), {b.getPtrTy(), b.getInt64Ty(), b.getInt32Ty()}, false));
+    auto* result = b.CreateCall(fn, {rows, b.getInt64(width), b.getInt32(item->isStringTy())}, "flatten");
+    auto* drop = cg.arrayDropFunction(flattened(type.get()).get());
+    cg.registerOwnedTemporary(result, drop ? drop : cg.arrayFreeFunction());
+    return result;
+}
+}
 
 namespace {
 std::unique_ptr<Type> mapElementSourceType(const std::unique_ptr<Type>& type) {
@@ -30,11 +98,11 @@ llvm::Value* MapStatementNode::codegen() {
     auto& cg = CodeGenerator::getInstance();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
-    llvm::Value* arrayPtr = iterableExpr->codegen();
-    if (!arrayPtr) return nullptr;
-
-    auto iterType = iterableExpr->getType();
+    const bool method = variable == array_methods::parameter;
+    auto iterType = stripBorrow(iterableExpr->getType());
     if (!iterType) return nullptr;
+    llvm::Value* arrayPtr = method ? array_methods::sourceBuffer(*iterableExpr, iterType.get()) : iterableExpr->codegen();
+    if (!arrayPtr) return nullptr;
 
     // Extract element type and array size
     llvm::Type* elementType = nullptr;
@@ -56,6 +124,8 @@ llvm::Value* MapStatementNode::codegen() {
         }
     }
 
+    if (array_methods::element(array_methods::element(iterType.get()))) elementType = cg.builder.getPtrTy();
+
     // Accept both array values and pointers-to-array by decaying to element pointer.
     if (auto* llvmArrayTy = llvm::dyn_cast<llvm::ArrayType>(arrayPtr->getType())) {
         if (!elementType) {
@@ -76,10 +146,13 @@ llvm::Value* MapStatementNode::codegen() {
         arrayPtr = cg.builder.CreateInBoundsGEP(llvmArrayTy, arrayPtr, { zero, zero }, "map_arr_decay");
     }
 
-    if (!elementType || !sizeKnown || arraySize < 0) {
+    if (!elementType || !arrayPtr->getType()->isPointerTy() || arraySize < 0) {
         std::cerr << "Error: Cannot determine array element type or size for map" << std::endl;
         return nullptr;
     }
+
+    llvm::Value* length = cg.builder.getInt32(arraySize);
+    if (!sizeKnown) length = cg.builder.CreateTrunc(cg.arrayLength(arrayPtr), cg.builder.getInt32Ty());
 
     // Allocate loop counter and element variable before the loop
     llvm::Value* counterPtr = cg.createEntryAlloca(cg.builder.getInt32Ty(), "map_i");
@@ -102,7 +175,15 @@ llvm::Value* MapStatementNode::codegen() {
         return nullptr;
     }
 
-    llvm::Value* resultPtr = cg.allocateArray(resultElementType, cg.builder.getInt64(arraySize), CodeGenerator::ArrayStorage::Stack, "mapresult");
+    if (method && array_methods::element(bodyType.get())) resultElementType = cg.builder.getPtrTy();
+    auto storage = method ? CodeGenerator::ArrayStorage::Heap : CodeGenerator::ArrayStorage::Stack;
+    llvm::Value* resultPtr = cg.allocateArray(resultElementType, length, storage, "mapresult");
+    if (method) {
+        auto resultType = array_methods::arrayOf(bodyType.get());
+        auto* drop = cg.arrayDropFunction(resultType.get());
+        if (drop) cg.trackArrayElements(resultPtr, length);
+        cg.registerOwnedTemporary(resultPtr, drop ? drop : cg.arrayFreeFunction());
+    }
 
     llvm::BasicBlock* condBB = llvm::BasicBlock::Create(cg.context, "mapcond", function);
     llvm::BasicBlock* bodyBB = llvm::BasicBlock::Create(cg.context, "mapbody", function);
@@ -113,7 +194,7 @@ llvm::Value* MapStatementNode::codegen() {
     // Condition
     cg.builder.SetInsertPoint(condBB);
     llvm::Value* counter = cg.builder.CreateLoad(cg.builder.getInt32Ty(), counterPtr, "i");
-    llvm::Value* cond = cg.builder.CreateICmpSLT(counter, cg.builder.getInt32(arraySize), "mapcmp");
+    llvm::Value* cond = cg.builder.CreateICmpSLT(counter, length, "mapcmp");
     cg.builder.CreateCondBr(cond, bodyBB, afterBB);
 
     // Body
@@ -123,10 +204,16 @@ llvm::Value* MapStatementNode::codegen() {
     // Load current element and store into loop variable
     llvm::Value* elemPtr = cg.builder.CreateGEP(elementType, arrayPtr, idx, "elemptr");
     llvm::Value* elemValue = cg.builder.CreateLoad(elementType, elemPtr, "elem");
-    cg.builder.CreateStore(elemValue, varPtr);
+    if (array_methods::element(array_methods::element(iterType.get()))) {
+        cg.symbolTable.lookup(variable)->value = elemValue;
+    } else {
+        cg.builder.CreateStore(elemValue, varPtr);
+    }
 
     // Evaluate body
+    if (method) cg.enterTemporaryFrame();
     llvm::Value* bodyResult = body->codegen();
+    if (method && !bodyResult) cg.exitTemporaryFrame();
     if (!bodyResult) {
         std::cerr << "Error: map body evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
@@ -134,7 +221,15 @@ llvm::Value* MapStatementNode::codegen() {
     }
 
     // Store result
-    if (bodyResult->getType()->isPointerTy()) {
+    if (method) {
+        if (cg.stackArrayBase(bodyResult)) {
+            bodyResult = cg.copyStackBufferToHeap(bodyResult);
+            if (cg.arrayDropFunction(bodyType.get())) cg.trackArrayElements(bodyResult, cg.arrayLength(bodyResult));
+        }
+        bodyResult = cg.takeOwned(bodyResult, bodyType.get());
+        cg.exitTemporaryFrame();
+    }
+    if (bodyResult->getType()->isPointerTy() && !resultElementType->isPointerTy()) {
         bodyResult = cg.builder.CreateLoad(resultElementType, bodyResult, "map_body_load");
     }
     if (bodyResult->getType() != resultElementType) {
@@ -156,7 +251,7 @@ llvm::Value* MapStatementNode::codegen() {
 
     // Record the result length so a downstream collection op can iterate the right count even
     // though the bare pointer carries none. `map` preserves the source length.
-    cg.arrayRuntimeLength[resultPtr] = cg.builder.getInt32(arraySize);
+    cg.arrayRuntimeLength[resultPtr] = length;
 
     return resultPtr;
 }

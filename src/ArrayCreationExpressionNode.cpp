@@ -10,6 +10,23 @@ void ArrayCreationExpressionNode::accept(ASTVisitor& visitor) {
     visitor.visit(*this);
 }
 
+llvm::Value* IntRangeNode::codegen() {
+    auto& cg = CodeGenerator::getInstance();
+    auto* first = sizes[0]->codegen();
+    auto* last = sizes[1]->codegen();
+    auto* i32 = cg.builder.getInt32Ty();
+    if (!first || !last || first->getType() != i32 || last->getType() != i32) {
+        cg.reportError("Range bounds must be Int");
+        return nullptr;
+    }
+    cg.requireSystemNative();
+    auto fn = cg.module->getOrInsertFunction("csec_int_range",
+        llvm::FunctionType::get(llvm::PointerType::getUnqual(cg.context), {i32, i32}, false));
+    auto* result = cg.builder.CreateCall(fn, {first, last}, "range");
+    cg.registerOwnedTemporary(result, cg.arrayFreeFunction());
+    return result;
+}
+
 llvm::Value* ArrayCreationExpressionNode::codegen() {
     // sizes로 배열 크기를 받아서 처리하는데 이들은 4차원이 최대이므로, 이들을 곱한다.
     llvm::Value* array_size = sizes[0]->codegen();
