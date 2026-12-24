@@ -2,6 +2,7 @@ import argparse
 import os
 import subprocess
 import tempfile
+from lambda_higher_order import examples as higher_order_examples
 from lambda_scalars import examples as scalar_examples
 from lambda_ownership import examples as ownership_examples
 from pathlib import Path
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def examples(experimental):
     yield from scalar_examples()
     yield from ownership_examples()
+    yield from higher_order_examples()
     yield "higher_order", "def apply(f: (Double) => Double, x: Double): Double { return f(x); } def main(): Int { val g = [=](y: Double) -> { return y + 1.0; }; if (apply(g, 2.5) == 3.5) { return 7; } return 2; }", 7
     if experimental:
         yield "late_double", "def main(): Int { val f: (Double) => Double; val y: Double = 1.5; f = [=](x: Double) -> { return x+y; }; if (f(2.0) == 3.5) { return 7; } return 2; }", 7
