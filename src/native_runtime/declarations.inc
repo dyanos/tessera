@@ -20,6 +20,7 @@ struct SelfhostDeclarations {
         for (int i = 0; csec_token_kind_at(tokens, i) != 'E'; ++i) {
             const auto k = csec_token_kind_at(tokens, i);
             word.emplace_back(k == 'O' || k == 'K' || k == 'I' ? csec_token_text_at(tokens, i) : "");
+            if (k == 'I') identifiers.emplace(word.back(), true);
             close.push_back(i);
             parent.push_back(scope);
             if (word[i] == "{" || word[i] == "(" || word[i] == "[") scope = i;
@@ -29,6 +30,7 @@ struct SelfhostDeclarations {
                     error = "unbalanced delimiters";
                     break;
                 }
+                opens[i] = scope;
                 close[scope] = i;
                 scope = parent[scope];
             }
@@ -52,50 +54,180 @@ struct SelfhostDeclarations {
         }
     }
 
+    std::unordered_map<int, int> opens;
+    std::unordered_map<int, std::unordered_map<std::string, int>> bindings;
+    std::unordered_map<int, std::string> renames;
+    std::unordered_map<std::string, bool> identifiers;
+    std::vector<std::pair<int, int>> deferred;
+
+    std::string fresh(std::string key) {
+        while (identifiers.count(key)) key += "_";
+        identifiers.emplace(key, true);
+        return key;
+    }
+
+    bool label(int i) const {
+        int scope = parent[i];
+        return scope > 0 && word[scope] == "(" && word[i + 1] == "=" &&
+            (scope + 1 == i || word[i - 1] == ",") && csec_token_kind_at(input, scope - 1) == 'I';
+    }
+
+    bool write(int i) const {
+        const auto& op = word[i];
+        if ((op == "|" || op == "&" || op == "^" || op == "<<" || op == ">>") && word[i + 1] == "=")
+            return true;
+        return op == "=" || op == "<-" || op == "+=" || op == "-=" || op == "*=" ||
+            op == "/=" || op == "%=" || op == "++" || op == "--" || op == "|=" ||
+            op == "&=" || op == "^=" || op == ">>=" || op == "<<=";
+    }
+
+    int lookup(int i) const {
+        for (int s = parent[i]; s >= 0; s = parent[s]) {
+            auto table = bindings.find(s);
+            if (table == bindings.end()) continue;
+            auto b = table->second.find(word[i]);
+            if (b != table->second.end() && (b->second <= i || owners.count(s))) return b->second;
+        }
+        return -1;
+    }
+
+    void indexBindings() {
+        for (const auto& pair : owners) {
+            int body = pair.first;
+            int open = pair.second + 2;
+            if (word[open] != "(") continue;
+            for (int j = open + 1; j < close[open]; j = close[j] + 1)
+                if (word[j + 1] == ":") bindings[body][word[j]] = j;
+        }
+        const int n = static_cast<int>(close.size());
+        for (int i = 0; i < n; ++i) {
+            if (word[i] == "{" && i > 0) {
+                int end = i - 1;
+                if (word[end] == "->") --end;
+                while (end > 0 && word[end] != ")" && word[end] != "{" && word[end] != "}" &&
+                       word[end] != ";" && word[end] != "=") --end;
+                if (end > 0 && word[end] == ")" && opens.count(end)) {
+                    int p = opens.at(end);
+                    if (word[i - 1] == "->" || (p >= 2 && word[p - 2] == "def")) {
+                        for (int j = p + 1; j < end; j = close[j] + 1) {
+                            if (word[j + 1] == ":") bindings[i][word[j]] = j;
+                        }
+                    }
+                }
+            }
+            if ((word[i] == "val" || word[i] == "var") && i + 1 < n && parent[i] >= 0 &&
+                word[parent[i]] == "{") {
+                if (!owners.count(parent[i]) && lookup(i + 1) >= 0)
+                    renames[i + 1] = fresh("__local_" + std::to_string(i));
+                bindings[parent[i]][word[i + 1]] = i + 1;
+            }
+        }
+    }
+
+    void validateCaptures() {
+        for (const auto& pair : types) {
+            const auto& t = pair.second;
+            if (parent[t.start] < 0) continue;
+            for (int j = t.body + 1; j < t.end; ++j) {
+                if (types.count(j)) { j = types.at(j).end; continue; }
+                if (csec_token_kind_at(input, j) != 'I' || word[j - 1] == "." ||
+                    word[j - 1] == "def" || word[j - 1] == ":" || word[j - 1] == "new" ||
+                    word[j + 1] == ":" || label(j)) continue;
+                int ref = lookup(j);
+                if (ref >= 0 && ref < t.start) {
+                    error = "cannot capture enclosing field " + word[j];
+                    return;
+                }
+            }
+        }
+    }
+
+    int expressionEnd(int i, int end) const {
+        for (int j = i; j < end; j = close[j] + 1) {
+            if (word[j] == ";" || word[j] == "," || word[j] == "return" || word[j] == "val" ||
+                word[j] == "var" || word[j] == "while" || word[j] == "for" ||
+                (j > i && (word[j] == "if" || (write(j + 1) && word[j - 1] != ".")))) return j;
+        }
+        return end;
+    }
+
+    bool incompatible(int id, int start, int end) const {
+        while (start < end && word[start] == "(" && close[start] + 1 == end) { ++start; --end; }
+        if (start + 1 != end || word[id + 1] != ":") return false;
+        const auto& t = word[id + 2];
+        const char kind = csec_token_kind_at(input, start);
+        if (t == "Int" || csec_is_i64_type_name(t) || csec_is_i16_type_name(t))
+            return kind == 'S' || kind == 'B' || kind == 'F';
+        if (t == "String") return kind == 'N' || kind == 'F' || kind == 'B';
+        if (t == "Boolean" || t == "Bool") return kind == 'N' || kind == 'F' || kind == 'S';
+        if (t == "Double" || t == "Float") return kind == 'B' || kind == 'S';
+        return false;
+    }
+
     enum State { dead = 0, empty = 1, full = 2 };
-    int flow(int i, int end, const std::string& name, int state, bool repeat = false) {
+    int flow(int i, int end, int id, int state, bool repeat = false) {
+        const auto& name = word[id];
         while (i < end && error.empty() && state) {
-            if ((word[i] == "val" || word[i] == "var") && word[i + 1] == name) return state;
+            if (word[i] == "match" && word[i + 1] == "{" && i + 1 < end) {
+                const int stop = close[i + 1];
+                int joined = dead;
+                bool total = false;
+                for (int j = i + 2; j < stop;) {
+                    if (word[j] != "case") { j = close[j] + 1; continue; }
+                    int arrow = next(j + 1, stop, "=>");
+                    if (arrow >= stop) break;
+                    if (word[j + 1] == "_" && j + 2 == arrow) total = true;
+                    int guard = next(j + 1, arrow, "if");
+                    if (guard < arrow) flow(guard + 1, arrow, id, state, true);
+                    int tail = next(arrow + 1, stop, "case");
+                    joined |= flow(arrow + 1, tail, id, state, repeat);
+                    j = tail;
+                }
+                state = total ? joined : joined | state;
+                i = stop + 1;
+                continue;
+            }
             if (word[i] == "if" || word[i] == "while" || word[i] == "for") {
                 const bool loop = word[i] != "if";
                 int yes = dead;
                 for (;;) {
                     const int body = next(i + 1, end, "{");
                     if (body >= end) return state;
-                    flow(i + 1, body, name, state, true);
-                    yes |= flow(body + 1, close[body], name, state, loop || repeat);
+                    flow(i + 1, body, id, state, true);
+                    yes |= flow(body + 1, close[body], id, state, loop || repeat);
                     i = close[body] + 1;
                     if (loop || i + 1 >= end || word[i] != "else" || word[i + 1] != "if") break;
                     ++i;
                 }
-                if (!loop && word[i] == "else" && word[i + 1] == "{" && i + 1 < end) {
-                    state = yes | flow(i + 2, close[i + 1], name, state, repeat);
+                if (!loop && i + 1 < end && word[i] == "else" && word[i + 1] == "{") {
+                    state = yes | flow(i + 2, close[i + 1], id, state, repeat);
                     i = close[i + 1] + 1;
                 } else state |= yes;
                 continue;
             }
             if (word[i] == "return") {
-                flow(i + 1, next(i + 1, end, ";"), name, state, true);
+                flow(i + 1, next(i + 1, end, ";"), id, state, true);
                 return dead;
             }
+            if (word[i] == "break" || word[i] == "continue") return dead;
             if (word[i] == "{") {
-                state = flow(i + 1, close[i], name, state, repeat || word[i - 1] == "->");
+                const bool closure = word[i - 1] == "->";
+                auto out = flow(i + 1, close[i], id, state, repeat || closure);
+                if (!closure) state = out;
                 i = close[i] + 1;
                 continue;
             }
-            if (word[i] == name && word[i - 1] != ".") {
-                if (word[i + 1] == "+=" || word[i + 1] == "-=" || word[i + 1] == "*=" ||
-                    word[i + 1] == "/=" || word[i + 1] == "%=" || word[i + 1] == "++" || word[i + 1] == "--") {
-                    error = "cannot modify immutable binding " + name;
-                    break;
-                }
-                if (word[i + 1] == "=") {
-                    if (state != empty || repeat) {
+            if (word[i] == name && word[i - 1] != "." && !label(i) && lookup(i) == id) {
+                if (write(i + 1)) {
+                    if (state != empty || repeat || (word[i + 1] != "=" && word[i + 1] != "<-") ||
+                        word[parent[i]] != "{") {
                         error = "cannot reassign immutable binding " + name;
                         break;
                     }
-                    int stop = next(i + 2, end, ";");
-                    flow(i + 2, stop, name, empty, true);
+                    int stop = expressionEnd(i + 2, end);
+                    if (incompatible(id, i + 2, stop)) { error = "initializer type mismatch for " + name; break; }
+                    flow(i + 2, stop, id, empty, true);
+                    if (stop < end && word[stop] != ";") terminators[stop] = id;
                     state = full;
                     i = stop;
                     continue;
@@ -116,18 +248,22 @@ struct SelfhostDeclarations {
                 int body = i + 2;
                 while (body < n && word[body] != "{" && word[body] != ";" && word[body] != "class" &&
                        word[body] != "struct" && word[body] != "def") body = close[body] + 1;
-                if (body >= n || word[body] != "{" || close[body] == body) continue;
+                const bool bodyless = body < n && word[body] == ";" && scope >= 0;
+                if (!bodyless && (body >= n || word[body] != "{" || close[body] == body)) continue;
                 const auto path = (scope == -1 ? "" : types.at(owners.at(scope)).path + ".") + word[i + 1];
                 if (scope != -1 && names.count(path)) { error = "duplicate nested type " + path; return; }
-                names[path] = scope == -1 ? path : "__nested_" + std::to_string(i);
+                names[path] = scope == -1 ? path : fresh("__nested_" + std::to_string(i));
                 types.emplace(i, Type{i, body, close[body], path, {}});
-                owners[body] = i;
+                if (!bodyless) owners[body] = i;
             }
             if (word[i] != "val" && word[i] != "var") continue;
             if (word[i + 2] == ";") { error = "expected type or initializer"; return; }
             if (word[i + 2] != ":" || (scope >= 0 && word[scope] != "{")) continue;
             int j = i + 4;
-            if (j > n || csec_token_kind_at(input, i + 3) != 'I') continue;
+            if (j > n) continue;
+            const bool function = word[i + 3] == "(" && word[close[i + 3] + 1] == "=>";
+            if (function) j = close[i + 3] + 3;
+            else if (csec_token_kind_at(input, i + 3) != 'I') continue;
             while (j < n && word[j] == ".") j += 2;
             if (j < n && word[j] == "[") j = close[j] + 1;
             if (j < n && word[j] != ";" && word[j] != "}" && csec_token_kind_at(input, j) != 'K' &&
@@ -138,29 +274,40 @@ struct SelfhostDeclarations {
                 skip[i] = j + (word[j] == ";");
             } else {
                 if (word[j] != ";") terminators[j] = i;
-                flow(j + (word[j] == ";"), close[scope], word[i + 1], empty);
+                deferred.emplace_back(i + 1, j + (word[j] == ";"));
+            }
+        }
+        if (!error.empty()) return;
+        bool nested = false;
+        for (const auto& pair : types) if (parent[pair.first] >= 0) nested = true;
+        if (deferred.empty() && skip.empty() && !nested) return;
+        indexBindings();
+        if (nested) validateCaptures();
+        for (auto [id, start] : deferred) {
+            flow(start, close[parent[id]], id, empty);
+            if (!error.empty()) return;
+            if (word[id + 2] == "(" && word[start] == word[id] && word[start + 1] == "=" &&
+                word[start + 2] == "[") {
+                skip[id + 1] = start + 1;
+                terminators.erase(start);
             }
         }
     }
 
     std::string receiverType(int receiver) const {
-        for (int scope = parent[receiver]; ; scope = parent[scope]) {
-            for (int j = receiver - 1; j > scope; --j) {
-                if (parent[j] != scope || (word[j] != "var" && word[j] != "val") || word[j + 1] != word[receiver]) continue;
-                int start = j + 3;
-                if (word[j + 2] == "=" && word[start] == "new") ++start;
-                else if (word[j + 2] != ":") return "";
-                std::string key = word[start++];
-                while (start + 1 < receiver && word[start] == ".") {
-                    key += "." + word[start + 1];
-                    start += 2;
-                }
-                int owner = scope;
-                while (owner >= 0 && !owners.count(owner)) owner = parent[owner];
-                return resolve(owner < 0 ? "" : types.at(owners.at(owner)).path, key);
-            }
-            if (scope < 0) return "";
+        int id = lookup(receiver);
+        if (id < 0) return "";
+        int start = id + 2;
+        if (word[id + 1] == "=" && word[start] == "new") ++start;
+        else if (word[id + 1] != ":") return "";
+        std::string key = word[start++];
+        while (start + 1 < receiver && word[start] == ".") {
+            key += "." + word[start + 1];
+            start += 2;
         }
+        int owner = parent[receiver];
+        while (owner >= 0 && !owners.count(owner)) owner = parent[owner];
+        return resolve(owner < 0 ? "" : types.at(owners.at(owner)).path, key);
     }
 
     void validateFields() {
@@ -191,8 +338,8 @@ struct SelfhostDeclarations {
                 for (int j = t.body + 1; j < t.end; ++j) {
                     if (types.count(j)) { j = types.at(j).end; continue; }
                     if (word[j] != name || (word[j - 1] == "." && word[j - 2] != "this")) continue;
-                    if (word[j + 1] == "=" || word[j + 1] == "+=" || word[j + 1] == "-=" ||
-                        word[j + 1] == "*=" || word[j + 1] == "/=") {
+                    if (word[j - 1] != "." && (label(j) || lookup(j) != field + 1)) continue;
+                    if (write(j + 1)) {
                         error = "cannot reassign immutable field " + name;
                         return;
                     }
@@ -203,8 +350,7 @@ struct SelfhostDeclarations {
         }
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n && !arities.empty(); ++i) {
-            if (word[i + 1] == "." && (word[i + 3] == "=" || word[i + 3] == "+=" || word[i + 3] == "-=" ||
-                    word[i + 3] == "*=" || word[i + 3] == "/=" || word[i + 3] == "%=")) {
+            if (word[i + 1] == "." && write(i + 3)) {
                 const auto receiver = immutable.find(receiverType(i));
                 if (receiver != immutable.end()) {
                     for (int field : receiver->second->fields) {
@@ -225,7 +371,8 @@ struct SelfhostDeclarations {
                 open += 2;
             }
             const auto found = arities.find(resolve(path, key));
-            if (found == arities.end() || word[open] != "(") continue;
+            if (found == arities.end()) continue;
+            if (word[open] != "(") { error = "missing constructor arguments for " + key; return; }
             int count = close[open] > open + 1;
             for (int j = open + 1; j < close[open]; j = close[j] + 1) if (word[j] == ",") ++count;
             if (count != found->second) { error = "wrong argument count for " + key; return; }
@@ -259,7 +406,11 @@ struct SelfhostDeclarations {
                     }
                     op(")");
                 }
-                emit(out, i, t.end + 1, t.path);
+                if (word[t.body] == ";") {
+                    emit(out, i, t.body, t.path);
+                    op("{");
+                    op("}");
+                } else emit(out, i, t.end + 1, t.path);
                 i = t.end + 1;
                 continue;
             }
@@ -274,6 +425,14 @@ struct SelfhostDeclarations {
                 auto found = resolve(path, key);
                 if (!found.empty()) {
                     csec_token_builder_append(out, 'I', found.c_str());
+                    ++i;
+                    continue;
+                }
+            }
+            if (!renames.empty() && kind == 'I' && i > 0 && word[i - 1] != "." && !label(i)) {
+                auto replacement = renames.find(lookup(i));
+                if (replacement != renames.end()) {
+                    csec_token_builder_append(out, kind, replacement->second.c_str());
                     ++i;
                     continue;
                 }
@@ -296,7 +455,7 @@ char* csec_prepare_declarations(char* tokens) {
         tokens[0] = 0;
         return tokens;
     }
-    bool rewrite = !pass.skip.empty() || !pass.terminators.empty();
+    bool rewrite = !pass.renames.empty() || !pass.skip.empty() || !pass.terminators.empty();
     for (const auto& item : pass.types) if (pass.parent[item.first] >= 0) rewrite = true;
     if (!rewrite) return tokens;
     auto out = csec_token_builder_new();
