@@ -6,7 +6,6 @@
 #include "sugar.h"
 
 #include <algorithm>
-#include <set>
 #include <cctype>
 
 namespace {
@@ -952,11 +951,7 @@ std::unique_ptr<ASTNode> applyPipeline(std::unique_ptr<ASTNode> callable,
     }
     if (auto* call = dynamic_cast<FunctionCallNode*>(callable.get())) {
         prependValues(call->arguments);
-        static const std::set<std::string> methods = {
-            "split", "replace", "trim", "toUpper", "toLower", "toInt", "isBlank",
-            "map", "filter", "flatten", "readLine", "readline", "readLines", "readText", "readBytes"
-        };
-        if (!tupleInput && call->explicitTypeArgs.empty() && methods.count(call->functionName)) {
+        if (!tupleInput && call->explicitTypeArgs.empty()) {
             auto stage = std::make_unique<PipelineCallNode>();
             stage->line = call->line;
             stage->column = call->column;

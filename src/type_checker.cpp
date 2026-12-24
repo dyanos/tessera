@@ -1785,19 +1785,6 @@ void TypeChecker::visit(ProgramNode& node) {
         auto type = method->getType();
         if (containsNamedAxes(type.get())) reportError("Type error: interface methods cannot bind named tensor dimensions");
     });
-    ast_walk::walk(&node, nullptr, [&](ASTNode* part, std::unique_ptr<ASTNode>* slot) {
-        auto* stage = dynamic_cast<PipelineCallNode*>(part);
-        if (!stage || !slot || functionCounts.count(stage->functionName)) return true;
-        auto method = std::make_unique<MethodCallNode>();
-        method->line = stage->line;
-        method->column = stage->column;
-        method->methodName = std::move(stage->functionName);
-        method->object = std::move(stage->arguments.front());
-        stage->arguments.erase(stage->arguments.begin());
-        method->arguments = std::move(stage->arguments);
-        *slot = std::move(method);
-        return true;
-    });
     indexCallSignatures(&node);
     expandTemplateBodies(&node, callReport());
     for (auto& statement : node.statements) {
@@ -1942,6 +1929,14 @@ void TypeChecker::visit(ProgramNode& node) {
     }
     for (auto& instance : operatorInstances) node.statements.push_back(std::move(instance));
     operatorInstances.clear();
+    ast_walk::walk(&node, nullptr, [](ASTNode* part, std::unique_ptr<ASTNode>* slot) {
+        auto* stage = dynamic_cast<PipelineCallNode*>(part);
+        if (slot && stage && stage->method) {
+            auto method = std::move(stage->method);
+            *slot = std::move(method);
+        }
+        return true;
+    });
     if (nextMacroBinding && !hasErrors()) {
         ast_walk::walk(&node, nullptr, [](ASTNode*, std::unique_ptr<ASTNode>* slot) {
             while (slot && *slot) {
@@ -3045,6 +3040,10 @@ void TypeChecker::visit(MethodCallNode& node) {
     if (node.object) {
         node.object->accept(*this);
     }
+    checkMethodCall(node);
+}
+
+void TypeChecker::checkMethodCall(MethodCallNode& node) {
     if (node.object && (node.methodName == "map" || node.methodName == "filter" || node.methodName == "flatten")) {
         auto receiver = stripBorrow(node.object->getType());
         if (auto* item = array_methods::element(receiver.get())) {
@@ -3459,6 +3458,58 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
     }
 }
 
+static bool matchesArguments(const FunctionType& signature, const std::vector<std::unique_ptr<ASTNode>>& args) {
+    if (signature.parameterTypes.size() != args.size()) return false;
+    for (size_t i = 0; i < args.size(); ++i) {
+        const auto& parameter = signature.parameterTypes[i];
+        const auto* expected = parameter.get();
+        auto actual = args[i]->getType();
+        if (isAssignableType(expected, actual.get()) || isInterfaceType(expected) || isArrayVectorAlias(parameter, actual)) continue;
+        if ((expected->getName() == "Char" || expected->getName() == "Nat") && isIntegerTypeName(actual)) continue;
+        if (auto* borrow = dynamic_cast<const BorrowType*>(expected)) {
+            auto base = stripBorrow(actual);
+            if (isAssignableType(borrow->baseType.get(), base.get())) continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+static bool matchesFunction(const std::string& name, const std::vector<std::unique_ptr<ASTNode>>& args) {
+    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto* symbol = table.lookup(name);
+    auto* first = symbol ? dynamic_cast<FunctionType*>(symbol->type.get()) : nullptr;
+    if (first && matchesArguments(*first, args)) return true;
+    for (auto* candidate : table.functionOverloads(name)) {
+        if (candidate == symbol) continue;
+        auto* signature = dynamic_cast<FunctionType*>(candidate->type.get());
+        if (signature && matchesArguments(*signature, args)) return true;
+    }
+    return false;
+}
+
+static bool hasPipelineMethod(PipelineCallNode& stage) {
+    auto receiver = stripBorrow(stage.arguments.front()->getType());
+    if (!isResolvedType(receiver)) return false;
+    const auto& name = stage.functionName;
+    const size_t arity = stage.arguments.size() - 1;
+    if (array_methods::element(receiver.get())) return name == "map" || name == "filter" || name == "flatten";
+    if (isDictType(receiver.get())) return !!dictMethodType(receiver.get(), name, arity);
+    if (isSetType(receiver.get())) return !!setMethodType(receiver.get(), name, arity);
+    if (receiver->isStringTy()) {
+        MethodCallNode probe;
+        probe.object = std::move(stage.arguments.front());
+        probe.methodName = name;
+        auto result = probe.getType();
+        stage.arguments.front() = std::move(probe.object);
+        return isResolvedType(result);
+    }
+    if (receiver->getKind() == Type::Kind::GENERIC)
+        return (receiver->getName() == "Shared" || receiver->getName() == "Weak") && name == "get";
+    return receiver->getKind() == Type::Kind::CLASS &&
+           hasMethodSignatures(declaredClassName(receiver->getName()), name);
+}
+
 void TypeChecker::visit(FunctionCallNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (const auto* state = findOwnership(node.functionName); state && state->initialization != Initialization::Complete)
@@ -3494,6 +3545,35 @@ void TypeChecker::visit(FunctionCallNode& node) {
     } depthGuard(callDepth);
     std::vector<std::unique_ptr<Type>> parameterTypes;
     auto& cg = CodeGenerator::getInstance();
+    auto* stage = dynamic_cast<PipelineCallNode*>(&node);
+    if (stage && stage->method) return;
+    if (stage) {
+        node.arguments.front()->accept(*this);
+        if (hasPipelineMethod(*stage)) {
+            auto* symbol = cg.symbolTable.lookup(node.functionName);
+            bool useFunction = symbol != nullptr;
+            if (dynamic_cast<FunctionSymbol*>(symbol)) {
+                std::vector<std::unique_ptr<ASTNode>> args;
+                for (auto& arg : node.arguments) args.push_back(arg->clone());
+                auto report = callReport();
+                report.error = [](const std::string&) {};
+                useFunction = expandCallArguments(args, CallTarget::Function, "", node.functionName, node.line, report) &&
+                              matchesFunction(node.functionName, args);
+            }
+            if (!useFunction) {
+                auto method = std::make_unique<MethodCallNode>();
+                method->line = node.line;
+                method->column = node.column;
+                method->methodName = node.functionName;
+                method->object = std::move(node.arguments.front());
+                node.arguments.erase(node.arguments.begin());
+                method->arguments = std::move(node.arguments);
+                checkMethodCall(*method);
+                stage->method = std::move(method);
+                return;
+            }
+        }
+    }
     {
         // A declared function (not a closure variable of that name), else a method of the
         // enclosing class called without `this.`.
@@ -3546,11 +3626,16 @@ void TypeChecker::visit(FunctionCallNode& node) {
     for (size_t i = 0; i < node.arguments.size(); ++i) {
         if (node.arguments[i]) {
             const Type* expectedArg = parameterTypes.size() == node.arguments.size() ? parameterTypes[i].get() : nullptr;
-            visitExpecting(node.arguments[i].get(), expectedArg);
+            if (!stage || i != 0) visitExpecting(node.arguments[i].get(), expectedArg);
             coerceToInterface(node.arguments[i], expectedArg);
         }
     }
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
+    if (dynamic_cast<const FunctionSymbol*>(calledSymbol) && !matchesFunction(node.functionName, node.arguments)) {
+        reportError("Type error: no matching overload for '" + node.functionName + "' with " +
+                    std::to_string(node.arguments.size()) + " argument(s)");
+        return;
+    }
     if ((node.functionName == "Int" || node.functionName == "Char") && cg.symbolTable.lookupClass(node.functionName)) {
         const std::string source = node.functionName == "Int" ? "Char" : "Int";
         auto actual = node.arguments.size() == 1 ? node.arguments.front()->getType() : nullptr;

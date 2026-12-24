@@ -98,7 +98,7 @@ assignment   = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '**=' | '<<=' | '>>=' | 
 arithmetic   = '+' | '-' | '*' | '/' | '%' | '**' ;          (* '**' = power *)
 comparison   = '==' | '!=' | '<' | '>' | '<=' | '>=' ;
 bitwise      = '&' | '|' | '^' | '~' | '<<' | '>>' ;
-pipeline     = '>>|' | '<<|' ;                              (* x >>| f(a) = f(x, a); tuple input expands: (x, a) >>| f = f(x, a) *)
+pipeline     = '>>|' | '<<|' ;                              (* x >>| f(a) tries f(x, a), then x.f(a). Tuple literals expand into positional arguments. *)
 increment    = '++' | '--' ;
 borrow/move  = '&' | '<-' ;                                  (* '&mut' = '&' 'mut' *)
 punct        = ':' '..' '.' ',' ';' '(' ')' '{' '}' '[' ']' '_' ;

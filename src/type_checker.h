@@ -60,6 +60,7 @@ public:
     void visit(CallExpressionNode& node) override;
 
 	void visit(MethodCallNode& node) override;
+	void checkMethodCall(MethodCallNode& node);
 
     // if 문 노드를 방문합니다.
     void visit(IfStatementNode& node) override;
