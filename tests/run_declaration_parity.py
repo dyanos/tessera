@@ -73,8 +73,9 @@ def main():
     os.environ["PATH"] = str(native.parent) + os.pathsep + os.environ["PATH"]
     failures = []
     with tempfile.TemporaryDirectory() as directory:
-        def run(command):
-            return subprocess.run(command, cwd=directory, capture_output=True, timeout=60)
+        def run(command, check_leaks=False):
+            env = dict(os.environ, CSEC_LEAK_CHECK="1") if check_leaks else None
+            return subprocess.run(command, cwd=directory, capture_output=True, timeout=60, env=env)
 
         cases = ((flag, case) for flag in (False, True) for case in examples(flag))
         for count, (experimental, (name, source, expected)) in enumerate(cases, 1):
@@ -92,8 +93,10 @@ def main():
                     if result.returncode == 1 and not ir.exists() and b"error" in diagnostic and (not gated or b"--experimental-deferred-lambda" in diagnostic):
                         continue
                 elif result.returncode == 0 and ir.is_file():
-                    result = run([native, "--run-ir", ir])
-                    if result.returncode == expected and not result.stderr:
+                    check_leaks = engine == "selfhost" and name.endswith(("string_concat", "string_escape", "returned_closure", "transitive_value_escape"))
+                    result = run([native, "--run-ir", ir], check_leaks)
+                    diagnostic = b"csec-leak-check: 0 block(s), 0 byte(s) not freed" if check_leaks else b""
+                    if result.returncode == expected and result.stderr.strip() == diagnostic:
                         continue
                 detail = (result.stderr or result.stdout).decode(errors="replace").splitlines()
                 failures.append((engine, name, result.returncode, detail[:2]))
