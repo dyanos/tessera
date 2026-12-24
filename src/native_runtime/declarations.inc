@@ -59,6 +59,8 @@ struct SelfhostDeclarations {
     std::unordered_map<int, std::string> renames;
     std::unordered_map<std::string, bool> identifiers;
     std::vector<std::pair<int, int>> deferred;
+    std::unordered_map<std::string, std::string> returns;
+    std::unordered_map<int, int> relocated;
 
     std::string fresh(std::string key) {
         while (identifiers.count(key)) key += "_";
@@ -101,6 +103,13 @@ struct SelfhostDeclarations {
         }
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n; ++i) {
+            if (word[i] == "def" && parent[i] < 0 && i + 2 < n && word[i + 2] == "(") {
+                int after = close[i + 2] + 1;
+                if (word[after] == ":") {
+                    auto result = returns.emplace(word[i + 1], word[after + 1]);
+                    if (!result.second && result.first->second != word[after + 1]) result.first->second.clear();
+                }
+            }
             if (word[i] == "{" && i > 0) {
                 int end = i - 1;
                 if (word[end] == "->") --end;
@@ -153,9 +162,24 @@ struct SelfhostDeclarations {
 
     bool incompatible(int id, int start, int end) const {
         while (start < end && word[start] == "(" && close[start] + 1 == end) { ++start; --end; }
-        if (start + 1 != end || word[id + 1] != ":") return false;
+        if (start >= end || word[id + 1] != ":") return false;
         const auto& t = word[id + 2];
-        const char kind = csec_token_kind_at(input, start);
+        char kind = csec_token_kind_at(input, start);
+        std::string source;
+        if (kind == 'I' && start + 1 == end) {
+            int binding = lookup(start);
+            if (binding < 0) return false;
+            if (word[binding + 1] == ":") source = word[binding + 2];
+            else if (word[binding + 1] == "=" && word[binding + 3] == ";")
+                kind = csec_token_kind_at(input, binding + 2);
+        } else if (kind == 'I' && start + 1 < end && word[start + 1] == "(" && close[start + 1] + 1 == end) {
+            auto it = returns.find(word[start]);
+            if (it != returns.end()) source = it->second;
+        } else if (start + 1 != end) return false;
+        if (source == "String") kind = 'S';
+        else if (source == "Boolean" || source == "Bool") kind = 'B';
+        else if (source == "Double" || source == "Float") kind = 'F';
+        else if (source == "Int" || csec_is_i64_type_name(source) || csec_is_i16_type_name(source)) kind = 'N';
         if (t == "Int" || csec_is_i64_type_name(t) || csec_is_i16_type_name(t))
             return kind == 'S' || kind == 'B' || kind == 'F';
         if (t == "String") return kind == 'N' || kind == 'F' || kind == 'B';
@@ -286,10 +310,18 @@ struct SelfhostDeclarations {
         for (auto [id, start] : deferred) {
             flow(start, close[parent[id]], id, empty);
             if (!error.empty()) return;
-            if (word[id + 2] == "(" && word[start] == word[id] && word[start + 1] == "=" &&
-                word[start + 2] == "[") {
-                skip[id + 1] = start + 1;
-                terminators.erase(start);
+            if (word[id + 2] == "(") {
+                for (int j = start; j < close[parent[id]]; ++j) {
+                    if (word[j] != word[id] || lookup(j) != id || word[j - 1] == "." || label(j) || word[j + 1] != "=") continue;
+                    if (parent[j] != parent[id] || word[j + 2] != "[") {
+                        error = "unsupported deferred function assignment for " + word[id];
+                        return;
+                    }
+                    skip[id - 1] = start;
+                    relocated[j] = id;
+                    terminators.erase(start);
+                    break;
+                }
             }
         }
     }
@@ -383,6 +415,7 @@ struct SelfhostDeclarations {
         auto op = [out](const char* s) { csec_token_builder_append(out, 'O', s); };
         while (i < end) {
             if (terminators.count(i)) op(";");
+            if (relocated.count(i)) csec_token_builder_append(out, 'K', "val");
             if (skip.count(i)) { i = skip.at(i); continue; }
             if (types.count(i)) {
                 auto& t = types.at(i);

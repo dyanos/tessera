@@ -6264,7 +6264,14 @@ def generateMainCall(tokens: String, decl: Int): String {
 def generateLLVMModuleInto(tokens: String, builder: Long): Int {
     var decl: Int = 0;
     while (tokenKindAt(tokens, decl) != kindEof()) {
-        if (tokenIs(tokens, decl, kindKeyword(), "struct") or tokenIs(tokens, decl, kindKeyword(), "class") or
+        if (tokenIs(tokens, decl, kindKeyword(), "val") and tokenIs(tokens, decl + 2, kindOperator(), ":")) {
+            val end = advanceStatement(tokens, decl, 1000000000);
+            if (findTopLevelOperator(tokens, decl, end, 1) < 0) {
+                return csec_generate_llvm_module_into(tokens, builder);
+            }
+        }
+        if (tokenIs(tokens, decl, kindOperator(), "->") or
+            tokenIs(tokens, decl, kindKeyword(), "struct") or tokenIs(tokens, decl, kindKeyword(), "class") or
             tokenIs(tokens, decl, kindKeyword(), "operator") or tokenIs(tokens, decl, kindIdentifier(), "precedencegroup")) {
             return csec_generate_llvm_module_into(tokens, builder);
         }
