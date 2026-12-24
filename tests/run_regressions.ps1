@@ -62,7 +62,10 @@ foreach ($file in Get-ChildItem (Join-Path $base "negative") -Filter *.t -ErrorA
     $c = Invoke-Tess @("--emit-ir", "-o", $ll, $file.FullName)
     $text = $c.Err + $c.Out
     $ok = $c.Code -ne 0 -and $c.Code -ne 124 -and $expect -and $text.Contains($expect)
-    if ($ok -and $expectLine) { $ok = $text -match "line $expectLine\b" }
+    if ($ok -and $expectLine) {
+        $source = [regex]::Escape($file.Name)
+        $ok = $text -match "line $expectLine\b" -or $text -match "${source}:${expectLine}:\d+: error:"
+    }
     foreach ($a in $absent) { if ($ok -and $text.Contains($a)) { $ok = $false } }
     $detail = if ($ok) { "" } else { "exit $($c.Code); wanted '$expect' line '$expectLine'; got: " + $text.Trim() }
     Add-Result "negative" $file.Name $ok $detail
