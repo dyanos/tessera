@@ -158,6 +158,7 @@ $stage2Subset = Join-Path $binDir "stage2_subset.ll"
 Invoke-Checked $stage2Exe @($llvmSubsetSource, $stage2Subset, "llvm")
 Invoke-Checked $compilerPath @("--run-ir", $stage2Subset) 10
 foreach ($stage in @($selfhostExe, $stage2Exe)) {
+    Invoke-Checked "python" @((Join-Path $repoRoot "tests/run_declaration_parity.py"), $compilerPath, $stage)
     $declarationsIr = "$stage.declarations.ll"
     Invoke-Checked $stage @((Join-Path $PSScriptRoot "declarations_smoke.csec"), $declarationsIr, "llvm")
     Invoke-Checked $compilerPath @("--run-ir", $declarationsIr) 22
