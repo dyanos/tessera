@@ -1,0 +1,36 @@
+import std.macro;
+
+[@DeriveMacro("Reflect")]
+def deriveReflect(item: TokenStream): TokenStream {
+    val name = item.structName();
+    val count = item.fieldCount();
+    var out = tokens().code("def").callSiteIdent(name + "TypeName").code("(): String { return").str(name).code("; }");
+    out = out.code("def").callSiteIdent(name + "ParentName").code("(): String { return").str(item.parentName()).code("; }");
+    out = out.code("def").callSiteIdent(name + "FieldCount").code("(): Int { return").int(count).code("; }");
+    out = out.code("def").callSiteIdent(name + "ConstructorCount").code("(): Int { return").int(item.constructorCount()).code("; }");
+    var names = tokens().code("def").callSiteIdent(name + "FieldName").code("(index: Int): String {");
+    var types = tokens().code("def").callSiteIdent(name + "FieldType").code("(index: Int): String {");
+    var indices = tokens().code("def").callSiteIdent(name + "FieldIndex").code("(key: String): Int {");
+    var mutability = tokens().code("def").callSiteIdent(name + "FieldIsMutable").code("(index: Int): Boolean {");
+    var defaults = tokens().code("def").callSiteIdent(name + "FieldHasDefault").code("(index: Int): Boolean {");
+    for (i <- 0 until count) {
+        val field = item.fieldName(i);
+        val branch = tokens().code("if (index ==").int(i).code(") { return");
+        names = names.append(branch).str(field).code("; }");
+        indices = indices.code("if (key ==").str(field).code(") { return").int(i).code("; }");
+        if (item.fieldHasType(i)) {
+            types = types.append(branch).str(item.fieldType(i)).code("; }");
+        }
+        if (item.fieldIsMutable(i)) {
+            mutability = mutability.append(branch).code("true; }");
+        }
+        if (item.fieldHasDefault(i)) {
+            defaults = defaults.append(branch).code("true; }");
+        }
+    }
+    out = out.append(names).code("return").str("").code("; }");
+    out = out.append(types).code("return").str("").code("; }");
+    out = out.append(indices).code("return -1; }");
+    out = out.append(mutability).code("return false; }");
+    return out.append(defaults).code("return false; }");
+}

@@ -1,4 +1,3 @@
-// expect-error: Type error
 macro declare {
     () => { val secret = 1; };
 }

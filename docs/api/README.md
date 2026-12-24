@@ -14,6 +14,9 @@ The [syntax guide](../syntax.md) covers compiler built-ins.
 | Module | Use it to |
 | --- | --- |
 | [std.io](std.io.md) | Read binary chunks or map files into memory. |
+| [std.binary](std.binary.md) | Read and write versioned or headerless binary streams. |
+| [std.serde](std.serde.md) | Derive JSON and binary codecs for structs and enums. |
+| [std.reflect](../reflection.md) | Generate runtime field metadata for a struct. |
 | [std.json](std.json.md) | Parse, query and edit JSON by path. |
 | [std.dataframe](std.dataframe.md) | Read Parquet and NumPy data, build expressions and run eager or lazy queries. |
 | [std.tui](std.tui.md) | Compose ANSI terminal controls, menus and progress bars. |

@@ -36,3 +36,25 @@ def main(): Int {
 | `mappedBytes(mapping: Long): String` | Borrow the bytes until unmapping. Index only within the mapped size. No terminating NUL is guaranteed. |
 | `mappedSize(mapping: Long): Long` | Length of the mapping in bytes. |
 | `unmapFile(mapping: Long): Int` | Invalidate all views and release the mapping. Returns zero. |
+
+## Writing bytes
+
+Use `openFile(path, "wb")` to create or truncate a binary file and `"ab"` to append.
+`File.writeBytes(bytes: &Array<Int>): Long` writes one byte per element, including zero.
+It validates the entire array before writing and returns `-1` for values outside 0 through 255 or a closed or read-only handle. Check the byte count and flush result for I/O errors.
+
+```tessera
+import std.io
+
+def main(): Int {
+    val bytes: Array<Int> = [65, 0, 255];
+    val file = openFile("bytes.bin", "wb");
+    val count = file.writeBytes(&bytes);
+    val flushed = file.flush();
+    file.close();
+    if (count != bytes.length or !flushed) { return 1; }
+    return 0;
+}
+```
+
+For typed values and length-prefixed strings, see [std.binary](std.binary.md).

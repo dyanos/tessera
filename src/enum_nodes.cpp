@@ -236,7 +236,7 @@ llvm::Value* TryNode::codegen() {
     auto* failBB = llvm::BasicBlock::Create(cg.context, "try.fail", function);
     auto* okBB = llvm::BasicBlock::Create(cg.context, "try.ok", function);
     cg.builder.CreateCondBr(
-        cg.builder.CreateICmpEQ(tag, llvm::ConstantInt::get(tag->getType(), failure->tag), "try.failed"), failBB, okBB);
+        cg.builder.CreateICmpNE(tag, llvm::ConstantInt::get(tag->getType(), success->tag), "try.failed"), failBB, okBB);
 
     // None / Err(e): return it, rebuilt as the function's own Option/Result type.
     cg.builder.SetInsertPoint(failBB);

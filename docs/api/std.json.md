@@ -1,5 +1,13 @@
 # std.json
 
+## Strict input
+
+`parseJsonStrict(text)` returns a Json document. Check `isValid()` and `jsonLastError()`. Strict input rejects duplicate keys, invalid UTF-8, unpaired surrogates and escaped NUL. Limits are 16 MiB, depth 64 and 1,048,576 values. Use text without embedded zero bytes because the String ABI stops at NUL.
+
+`doc.matches(path, typeName)` validates Int, Long, Float, Double, String, Boolean, Array or Object before getter conversion. Integer fields require integer tokens in range. The Boolean-returning setters are putInt, putLong, putFloat, putDouble, putString and putBoolean. Floating-point setters reject non-finite values.
+
+## Document API
+
 [Standard library](README.md) · [Source](../../lib/std/json.csec)
 
 Parse and build JSON documents. Paths use `""` for the root, `user.name` for fields, `items[0]` for the first element and `items[-1]` for the last. Setters create intermediate containers and support `items[]` to append. Chain setters on the same document.

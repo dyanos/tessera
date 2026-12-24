@@ -14,9 +14,12 @@
 // text, so 64-bit integers round-trip exactly. Strings returned to the caller are new allocations.
 
 #include <cerrno>
+#include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,12 +35,38 @@ struct Value {
     std::string text;  // number source text, or the string's (UTF-8) value
     std::vector<ValuePtr> items;
     std::vector<std::pair<std::string, ValuePtr>> members;
+    using Index = std::map<std::string, size_t>;
+    std::unique_ptr<Index> index;
+
+    void rebuildIndex() {
+        if (members.size() < 8) {
+            index.reset();
+            return;
+        }
+        index = std::make_unique<Index>();
+        for (size_t i = 0; i < members.size(); ++i) index->emplace(members[i].first, i);
+    }
+
+    void appendMember(std::string key, ValuePtr item) {
+        members.emplace_back(std::move(key), std::move(item));
+        if (index) index->emplace(members.back().first, members.size() - 1);
+        else if (members.size() == 8) rebuildIndex();
+    }
+
+    size_t memberIndex(const std::string& key) const {
+        if (index) {
+            const auto it = index->find(key);
+            return it == index->end() ? members.size() : it->second;
+        }
+        for (size_t i = 0; i < members.size(); ++i) {
+            if (members[i].first == key) return i;
+        }
+        return members.size();
+    }
 
     ValuePtr member(const std::string& key) const {
-        for (const auto& entry : members) {
-            if (entry.first == key) return entry.second;
-        }
-        return nullptr;
+        const size_t i = memberIndex(key);
+        return i == members.size() ? nullptr : members[i].second;
     }
 };
 
@@ -47,7 +76,7 @@ ValuePtr deepCopy(const ValuePtr& value) {
     copy->flag = value->flag;
     copy->text = value->text;
     for (const auto& item : value->items) copy->items.push_back(deepCopy(item));
-    for (const auto& entry : value->members) copy->members.emplace_back(entry.first, deepCopy(entry.second));
+    for (const auto& entry : value->members) copy->appendMember(entry.first, deepCopy(entry.second));
     return copy;
 }
 
@@ -73,7 +102,8 @@ void setError(const std::string& message) {
 
 class Parser {
 public:
-    Parser(const char* text, size_t size) : p_(text), begin_(text), end_(text + size) {}
+    Parser(const char* text, size_t size, bool strict = false)
+        : p_(text), begin_(text), end_(text + size), strict_(strict) {}
 
     ValuePtr parseDocument() {
         skipSpace();
@@ -90,6 +120,8 @@ private:
     const char* p_;
     const char* begin_;
     const char* end_;
+    bool strict_;
+    size_t nodes_ = 0;
 
     ValuePtr fail(const std::string& message) {
         if (error.empty()) error = message + " at offset " + std::to_string(p_ - begin_);
@@ -108,7 +140,8 @@ private:
     }
 
     ValuePtr parseValue(int depth) {
-        if (depth > 512) return fail("JSON nested too deeply");
+        if (depth > (strict_ ? 64 : 512)) return fail("JSON nested too deeply");
+        if (strict_ && ++nodes_ > 1048576) return fail("too many JSON values");
         if (p_ >= end_) return fail("unexpected end of JSON");
         auto value = std::make_shared<Value>();
         const char c = *p_;
@@ -125,21 +158,16 @@ private:
                 if (p_ >= end_ || *p_ != '"') return fail("expected a member name");
                 std::string key;
                 if (!parseString(key)) return nullptr;
+                const size_t slot = value->memberIndex(key);
+                if (strict_ && slot != value->members.size()) return fail("duplicate JSON key");
                 skipSpace();
                 if (p_ >= end_ || *p_ != ':') return fail("expected ':'");
                 ++p_;
                 skipSpace();
                 ValuePtr item = parseValue(depth + 1);
                 if (!item) return nullptr;
-                bool replaced = false;
-                for (auto& entry : value->members) {
-                    if (entry.first == key) {
-                        entry.second = item;  // a repeated name keeps its last value
-                        replaced = true;
-                        break;
-                    }
-                }
-                if (!replaced) value->members.emplace_back(std::move(key), item);
+                if (slot == value->members.size()) value->appendMember(std::move(key), item);
+                else value->members[slot].second = item;
                 skipSpace();
                 if (p_ < end_ && *p_ == ',') {
                     ++p_;
@@ -290,6 +318,10 @@ private:
                     fail("invalid \\u escape");
                     return false;
                 }
+                if (strict_ && code == 0) {
+                    fail("NUL in JSON string");
+                    return false;
+                }
                 if (code >= 0xD800 && code <= 0xDBFF && end_ - p_ >= 6 && p_[0] == '\\' && p_[1] == 'u') {
                     const char* save = p_;
                     p_ += 2;
@@ -297,10 +329,18 @@ private:
                     if (hex4(low) && low >= 0xDC00 && low <= 0xDFFF) {
                         code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
                     } else {
+                        if (strict_) {
+                            fail("invalid surrogate pair");
+                            return false;
+                        }
                         p_ = save;
                         code = 0xFFFD;
                     }
                 } else if (code >= 0xD800 && code <= 0xDFFF) {
+                    if (strict_) {
+                        fail("unpaired surrogate");
+                        return false;
+                    }
                     code = 0xFFFD;  // lone surrogate
                 }
                 appendUtf8(out, code);
@@ -499,7 +539,7 @@ ValuePtr locate(const ValuePtr& root, const char* path, std::string& error) {
             ValuePtr next = node->member(step.key);
             if (!next) {
                 next = std::make_shared<Value>();
-                node->members.emplace_back(step.key, next);
+                node->appendMember(step.key, next);
             }
             node = next;
         } else {
@@ -540,6 +580,7 @@ int assign(long long handle, const char* path, const Value& value) {
     node->text = value.text;
     node->items = value.items;
     node->members = value.members;
+    node->rebuildIndex();
     return 1;
 }
 
@@ -564,9 +605,75 @@ char* owned(const std::string& text) {
     return csec_microthread::ownedText(text);
 }
 
+template<class T>
+bool readNumber(const std::string& text, T& number) {
+    const char* end = text.data() + text.size();
+    auto result = std::from_chars(text.data(), end, number);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
 } // namespace csec_json
 
 extern "C" {
+
+long long csec_json_parse_strict(const char* text) {
+    constexpr size_t limit = 16 * 1024 * 1024;
+    size_t size = 0;
+    while (text && size <= limit && text[size]) ++size;
+    if (size > limit) {
+        csec_json::setError("JSON exceeds 16 MiB");
+        return 0;
+    }
+    if (!text || !csec_io::validText(text, size)) {
+        csec_json::setError("invalid UTF-8 in JSON");
+        return 0;
+    }
+    try {
+        csec_json::Parser parser(text, size, true);
+        auto value = parser.parseDocument();
+        if (!value) {
+            csec_json::setError(parser.error);
+            return 0;
+        }
+        return csec_json::documents().add(value);
+    } catch (const std::bad_alloc&) {
+        csec_json::setError("JSON allocation failed");
+        return 0;
+    }
+}
+
+int csec_json_matches(long long handle, const char* path, const char* typeName) {
+    using csec_json::Value;
+    auto node = csec_json::at(handle, path);
+    if (!node || !typeName) return 0;
+    const std::string_view type(typeName);
+    if (type == "String") return node->kind == Value::String &&
+        csec_io::validText(node->text.data(), node->text.size());
+    if (type == "Boolean" || type == "Bool") return node->kind == Value::Bool;
+    if (type == "Array") return node->kind == Value::Array;
+    if (type == "Object") return node->kind == Value::Object;
+    if (node->kind != Value::Number) return 0;
+    if (type == "Int") {
+        int value;
+        return csec_json::readNumber(node->text, value);
+    }
+    if (type == "Long") {
+        long long value;
+        return csec_json::readNumber(node->text, value);
+    }
+    if (type == "Float") {
+        double wide;
+        float rounded;
+        return csec_json::readNumber(node->text, wide) &&
+            std::abs(wide) <= (std::numeric_limits<float>::max)() &&
+            csec_json::readNumber(node->text, rounded) && static_cast<float>(wide) == rounded;
+    }
+    if (type == "Double" || type == "Real") {
+        double value;
+        return csec_json::readNumber(node->text, value) && std::isfinite(value);
+    }
+    return 0;
+}
 
 long long csec_json_parse(const char* text) {
     std::string error;
@@ -634,6 +741,8 @@ long long csec_json_get_long(long long handle, const char* path, long long fallb
     if (!node) return fallback;
     if (node->kind == Value::Bool) return node->flag ? 1 : 0;
     if (node->kind != Value::Number && node->kind != Value::String) return fallback;
+    long long exact;
+    if (node->kind == Value::Number && csec_json::readNumber(node->text, exact)) return exact;
     const char* text = node->text.c_str();
     char* stop = nullptr;
     errno = 0;
@@ -652,6 +761,8 @@ double csec_json_get_double(long long handle, const char* path, double fallback)
     if (!node) return fallback;
     if (node->kind == Value::Bool) return node->flag ? 1.0 : 0.0;
     if (node->kind != Value::Number && node->kind != Value::String) return fallback;
+    double exact;
+    if (node->kind == Value::Number && csec_json::readNumber(node->text, exact)) return exact;
     char* stop = nullptr;
     const double number = std::strtod(node->text.c_str(), &stop);
     return stop == node->text.c_str() || *stop != '\0' ? fallback : number;
@@ -693,6 +804,31 @@ int csec_json_set_string(long long handle, const char* path, const char* value) 
     csec_json::Value v;
     v.kind = csec_json::Value::String;
     v.text = value ? value : "";
+    return csec_json::assign(handle, path, v);
+}
+
+int csec_json_put_string(long long handle, const char* path, const char* value) {
+    if (!value || !csec_io::validText(value, std::strlen(value))) {
+        csec_json::setError("invalid UTF-8 in string");
+        return 0;
+    }
+    return csec_json_set_string(handle, path, value);
+}
+
+int csec_json_put_double(long long handle, const char* path, double value) {
+    if (!std::isfinite(value)) {
+        csec_json::setError("non-finite JSON number");
+        return 0;
+    }
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    if (result.ec != std::errc{}) {
+        csec_json::setError("cannot format JSON number");
+        return 0;
+    }
+    csec_json::Value v;
+    v.kind = csec_json::Value::Number;
+    v.text.assign(buffer, result.ptr);
     return csec_json::assign(handle, path, v);
 }
 
@@ -776,13 +912,11 @@ int csec_json_remove(long long handle, const char* path) {
     auto parent = csec_json::lookup(root, parentPath.c_str());
     if (!parent) return 0;
     if (last.kind == csec_json::Step::Member && parent->kind == csec_json::Value::Object) {
-        for (auto it = parent->members.begin(); it != parent->members.end(); ++it) {
-            if (it->first == last.key) {
-                parent->members.erase(it);
-                return 1;
-            }
-        }
-        return 0;
+        const size_t i = parent->memberIndex(last.key);
+        if (i == parent->members.size()) return 0;
+        parent->members.erase(parent->members.begin() + i);
+        parent->rebuildIndex();
+        return 1;
     }
     if (last.kind == csec_json::Step::Index && parent->kind == csec_json::Value::Array) {
         long long index = last.index;

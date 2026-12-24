@@ -1,0 +1,90 @@
+import std.binary
+import std.io
+
+def main(): Int {
+    val path = "tests/stdlib/data/codec.tmp.bin";
+    val writer = binaryWriter(path);
+    if (!writer.ok()) { return 1; }
+    writer.writeByte(255);
+    writer.writeBoolean(true);
+    writer.writeInt(-123);
+    writer.writeLong(9007199254740993);
+    writer.writeFloat(1.25);
+    writer.writeDouble(-2.5e0);
+    writer.writeCount(2);
+    writer.writeString("서울");
+    writer.writeString("");
+    if (!writer.close() or fileSize(path) != 49) { return 2; }
+
+    val reader = binaryReader(path);
+    if (reader.readByte() != 255 or !reader.readBoolean()) { return 3; }
+    if (reader.readInt() != -123 or reader.readLong() != 9007199254740993) { return 4; }
+    if (reader.readFloat() != 1.25 or reader.readDouble() != -2.5e0) { return 5; }
+    if (reader.readCount() != 2 or reader.readString() != "서울" or reader.readString() != "") { return 6; }
+    if (!reader.close()) { return 7; }
+
+    val raw = rawBinaryWriter(path);
+    raw.writeInt(1145258561);
+    if (!raw.close()) { return 8; }
+    val bytes = openFile(path, "rb");
+    if (bytes.readBytes() != "ABCD") { return 9; }
+    bytes.close();
+    val rawRead = rawBinaryReader(path);
+    if (rawRead.readInt() != 1145258561 or !rawRead.close()) { return 22; }
+
+    val file = openFile(path, "wb");
+    val badBytes: Array<Int> = [1, 256];
+    val payload: Array<Int> = [84, 69, 83, 83, 1, 2, 0, 0, 0, 255];
+    val noBytes: Array<Int> = [];
+    if (file.writeBytes(&noBytes) != 0) { return 23; }
+    if (file.writeBytes(&badBytes) != -1) { return 10; }
+    if (file.writeBytes(&payload) != 10) { return 11; }
+    file.close();
+    if (file.writeBytes(&payload) != -1) { return 24; }
+    val truncated = binaryReader(path);
+    if (truncated.readString() != "" or truncated.ok() or truncated.close()) { return 12; }
+    val invalid = binaryReader(path);
+    invalid.readBoolean();
+    if (invalid.ok() or invalid.close()) { return 13; }
+    val extra = binaryReader(path);
+    if (extra.close()) { return 14; }
+
+    val oversized = binaryWriter(path);
+    oversized.writeInt(2147483647);
+    if (!oversized.close()) { return 15; }
+    val limits = binaryReader(path);
+    if (limits.readCount() != 0 or limits.close()) { return 16; }
+    val text = binaryReader(path);
+    if (text.readString() != "" or text.close()) { return 17; }
+
+    val malformed = binaryWriter(path);
+    malformed.writeInt(2);
+    malformed.writeByte(192);
+    malformed.writeByte(128);
+    if (!malformed.close()) { return 18; }
+    val utf = binaryReader(path);
+    if (utf.readString() != "" or utf.close()) { return 19; }
+    val version = openFile(path, "wb");
+    val future: Array<Int> = [84, 69, 83, 83, 2];
+    version.writeBytes(&future);
+    version.close();
+    val unknown = binaryReader(path);
+    if (unknown.ok() or unknown.close()) { return 20; }
+    val restricted = rawBinaryWriter(path);
+    if (restricted.writeString("test") or restricted.close()) { return 21; }
+    val nul = binaryWriter(path);
+    nul.writeInt(1);
+    nul.writeByte(0);
+    if (!nul.close() or nul.ok() or nul.writeInt(12) or nul.close()) { return 25; }
+    val badText = binaryReader(path);
+    if (badText.readString() != "" or badText.close()) { return 26; }
+    val wrongHeader = rawBinaryWriter(path);
+    wrongHeader.writeInt(0);
+    wrongHeader.writeByte(1);
+    if (!wrongHeader.close()) { return 27; }
+    val rejected = binaryReader(path);
+    if (rejected.ok() or rejected.readInt() != 0 or rejected.close()) { return 28; }
+    val aggregate = binaryWriter(path);
+    if (!aggregate.writeCount(1048576) or aggregate.writeCount(1) or aggregate.close()) { return 29; }
+    return 0;
+}

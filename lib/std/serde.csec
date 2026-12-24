@@ -1,0 +1,302 @@
+import std.macro;
+
+def serdeScalar(t: String): Boolean {
+    return t == "Int" || t == "Long" || t == "String" || t == "Boolean" || t == "Double" || t == "Float" || t == "Char";
+}
+
+def serdeTokens(source: String): TokenStream {
+    val parsed = parseTokens(source);
+    var out = tokens();
+    for (i <- 0 until parsed.len()) {
+        if (parsed.isIdent(i)) { out = out.callSiteIdent(parsed.text(i)); }
+        else { out = out.token(parsed, i); }
+    }
+    return out;
+}
+
+def serdeGet(t: String): String {
+    if (t == "Int") { return "Long"; }
+    if (t == "Float") { return "Double"; }
+    if (t == "Boolean") { return "Bool"; }
+    return t;
+}
+
+def serdeWrite(t: String, v: String, p: String, binary: Boolean): String {
+    if (t == "Char") {
+        if (binary) { return "if (!sink.writeByte(Int(" + v + "))) { return false; }"; }
+        return "if (!doc.putInt(" + p + ", Int(" + v + "))) { return false; }";
+    }
+    if (serdeScalar(t)) {
+        if (binary) { return "if (!sink.write" + t + "(" + v + ")) { return false; }"; }
+        return "if (!doc.put" + t + "(" + p + ", " + v + ")) { return false; }";
+    }
+    if (binary) { return "if (!" + t + "WriteBinary(&sink, &" + v + ")) { return false; }"; }
+    return "if (!" + t + "WriteJson(doc, " + p + ", &" + v + ")) { return false; }";
+}
+
+def serdeRead(t: String, v: String, p: String, binary: Boolean): String {
+    val decl = "val " + v + ": " + t + " = ";
+    if (t == "Char") {
+        if (binary) { return decl + "Char(src.readByte()); if (!src.ok()) { return Err(\"invalid byte\"); }"; }
+        val b = v + "Byte";
+        return "if (!doc.matches(" + p + ", \"Int\")) { return Err(\"expected byte\"); } val " + b + ": Int = doc.getLong(" + p + "); if (" + b + " < 0 || " + b + " > 255) { return Err(\"invalid byte\"); }" + decl + "Char(" + b + ");";
+    }
+    if (serdeScalar(t)) {
+        if (binary) { return decl + "src.read" + t + "(); if (!src.ok()) { return Err(\"invalid binary " + t + "\"); }"; }
+        return "if (!doc.matches(" + p + ", \"" + t + "\")) { return Err(\"expected " + t + " at \" + " + p + "); }" + decl + "doc.get" + serdeGet(t) + "(" + p + ");";
+    }
+    if (binary) { return decl + t + "ReadBinary(&src)?;"; }
+    return decl + t + "ReadJson(doc, " + p + ")?;";
+}
+
+def serdeContainer(item: TokenStream, i: Int): String {
+    val name = item.fieldTypeName(i);
+    val count = item.fieldTypeArgCount(i);
+    if (count == 1 && (name == "Array" || name == "Option")) { return name; }
+    if (count == 2 && name == "Dict" && item.fieldTypeArg(i, 0) == "String") { return name; }
+    return "";
+}
+
+def serdeElement(item: TokenStream, i: Int): String {
+    if (serdeContainer(item, i) == "") { return item.fieldType(i); }
+    return item.fieldTypeArg(i, item.fieldTypeArgCount(i) - 1);
+}
+
+def serdeCollection(item: TokenStream, i: Int, v: String, p: String, binary: Boolean, writing: Boolean): String {
+    val t = item.fieldType(i);
+    val field = item.fieldName(i);
+    val elem = serdeElement(item, i);
+    val kind = serdeContainer(item, i);
+    var x = "record." + field;
+    val size = v + "Size";
+    val idx = v + "Index";
+    val key = v + "Key";
+    val value = v + "Value";
+    var code = "";
+    if (kind == "Option") {
+        if (writing) {
+            x = v + "Option";
+            code = "val " + x + ": " + t + " = record." + field + ";";
+            if (binary) { code = code + "if (!sink.writeBoolean(" + x + ".isSome())) { return false; }"; }
+            code = code + "if (" + x + ".isSome()) { val " + value + " = " + x + ".unwrap();" + serdeWrite(elem, value, p, binary) + "}";
+            if (!binary) { code = code + "else { if (csec_json_set_null(doc.handle(), " + p + ") == 0) { return false; } }"; }
+            return code;
+        }
+        code = "var " + v + ": " + t + " = None;";
+        if (binary) { code = code + "if (src.readBoolean()) {"; }
+        else { code = code + "if (doc.kind(" + p + ") != \"null\") {"; }
+        code = code + serdeRead(elem, value, p, binary) + v + " = Some(" + value + "); }";
+        if (binary) { code = code + "if (!src.ok()) { return Err(\"invalid option tag\"); }"; }
+        return code;
+    }
+    var path = p + " + \"[\" + " + idx + " + \"]\"";
+    var shape = "Array";
+    var setter = "array";
+    var access = idx;
+    if (kind == "Dict") {
+        path = p + " + jsonKey(" + key + ")";
+        shape = "Object";
+        setter = "object";
+        access = key;
+    }
+    if (writing) {
+        if (kind == "Dict") {
+            x = v + "Map";
+            code = "val " + x + ": &" + t + " = &record." + field + ";val " + size + ": Int = " + x + ".size();";
+        }
+        else {
+            x = v + "Array";
+            code = "val " + x + ": &Array<" + elem + "> = &record." + field + ";val " + size + ": Int = " + x + ".length;";
+        }
+        if (binary) { code = code + "if (!sink.writeCount(" + size + ")) { return false; }"; }
+        else { code = code + "if (csec_json_set_empty_" + setter + "(doc.handle(), " + p + ") == 0) { return false; }"; }
+    } else {
+        if (binary) { code = "val " + size + " = src.readCount(); if (!src.ok()) { return Err(\"invalid count\"); }"; }
+        else {
+            code = "if (!doc.matches(" + p + ", \"" + shape + "\")) { return Err(\"invalid collection\"); } val " + size + ": Int = doc.length(" + p + ");";
+        }
+        if (kind == "Dict") { code = code + "var " + v + ": " + t + " = {};"; }
+        else { code = code + "var " + v + " = new " + elem + "[" + size + "];"; }
+    }
+    code = code + "for (" + idx + " <- 0 until " + size + ") {";
+    if (kind == "Dict") {
+        if (writing) {
+            code = code + "val " + key + " = " + x + ".keyAt(" + idx + ");";
+            if (binary) { code = code + "if (!sink.writeString(" + key + ")) { return false; }"; }
+        } else {
+            if (binary) {
+                code = code + "val " + key + " = src.readString(); if (!src.ok() || " + v + ".contains(" + key + ")) { return Err(\"invalid dictionary key\"); }";
+            } else { code = code + "val " + key + " = doc.key(" + p + ", " + idx + ");"; }
+        }
+    }
+    if (writing) { code = code + serdeWrite(elem, x + "[" + access + "]", path, binary); }
+    else { code = code + serdeRead(elem, value, path, binary) + v + "[" + access + "] = " + value + ";"; }
+    return code + "}";
+}
+
+def serdeFields(item: TokenStream, binary: Boolean, writing: Boolean): String {
+    var code = "";
+    for (i <- 0 until item.fieldCount()) {
+        val t = item.fieldType(i);
+        val f = item.fieldName(i);
+        val p = "path + \"[\\\"" + f + "\\\"]\"";
+        val v = "arg" + i;
+        if (serdeContainer(item, i) != "") { code = code + serdeCollection(item, i, v, p, binary, writing); }
+        else if (writing) { code = code + serdeWrite(t, "record." + f, p, binary); }
+        else { code = code + serdeRead(t, v, p, binary); }
+    }
+    if (writing) { return code + "return true; }"; }
+    code = code + "var record = new " + item.structName() + "(";
+    for (i <- 0 until item.constructorCount()) {
+        if (i > 0) { code = code + ", "; }
+        val container = serdeContainer(item, i);
+        if (container == "Array" || container == "Dict" || (container == "" && !serdeScalar(item.fieldType(i)))) { code = code + "<- "; }
+        code = code + "arg" + i;
+    }
+    code = code + ");";
+    for (i <- item.constructorCount() until item.fieldCount()) {
+        code = code + "record." + item.fieldName(i) + " = arg" + i + ";";
+    }
+    return code + "return Ok(record); }";
+}
+
+def serdeCheck(item: TokenStream, writing: Boolean): String {
+    if (item.parentName() != "") { return "serde requires a struct without inheritance"; }
+    for (i <- 0 until item.fieldCount()) {
+        if (!item.fieldHasType(i)) { return "serde requires explicit field types"; }
+        val elem = serdeElement(item, i);
+        if (elem == item.structName()) { return "recursive struct serialization is unsupported"; }
+        if (elem.contains("<") || elem.contains("[") || elem.contains("(") || elem.contains("&")) { return "unsupported serde field type"; }
+        if (!writing && i >= item.constructorCount() && !item.fieldIsMutable(i)) {
+            return "Deserialize requires constructor fields or mutable body fields";
+        }
+    }
+    return "";
+}
+
+def serdeMethods(n: String): String {
+    val json = "def toJson(): Result<String, String> { return " + n + "ToJson(&this); }";
+    val binary = "def saveBinary(fileName: String): Boolean { return " + n + "SaveBinary(fileName, &this); }";
+    return "members {" + json + binary + "}";
+}
+
+def serdeWriteWrappers(n: String): String {
+    var code = "def " + n + "ToJson(record: &" + n + "): Result<String, String> { val doc = jsonObject(); if (!" + n + "WriteJson(doc, \"\", &record)) { doc.free(); return Err(\"JSON encode failed\"); } val text = doc.toString(); doc.free(); return Ok(text); }";
+    code = code + "def " + n + "SaveBinary(fileName: String, record: &" + n + "): Boolean { val sink = binaryWriter(fileName); val good = " + n + "WriteBinary(&sink, &record); return sink.close() && good; }";
+    return code;
+}
+
+def serdeReadWrappers(n: String): String {
+    val result = "Result<" + n + ", String>";
+    var code = "def " + n + "FromJson(text: String): " + result + " { val doc = parseJsonStrict(text); if (!doc.isValid()) { return Err(jsonLastError()); } val decoded = " + n + "ReadJson(doc, \"\"); doc.free(); return decoded; }";
+    code = code + "def " + n + "LoadBinary(fileName: String): " + result + " { val src = binaryReader(fileName); val decoded = " + n + "ReadBinary(&src); if (!src.close()) { return Err(\"invalid binary file\"); } return decoded; }";
+    return code;
+}
+
+def serdeEnum(item: TokenStream, writing: Boolean): TokenStream {
+    val n = item.text(1);
+    if (!item.isOp(2, "{")) { return item.error("serde requires a concrete enum", 1); }
+    var json = "";
+    var binary = "";
+    if (writing) {
+        json = "def " + n + "WriteJson(doc: Json, path: String, record: &" + n + "): Boolean { record match {";
+        binary = "def " + n + "WriteBinary(sink: &BinaryWriter, record: &" + n + "): Boolean { record match {";
+    } else {
+        val result = "Result<" + n + ", String>";
+        json = "def " + n + "ReadJson(doc: Json, path: String): " + result + " {";
+        binary = "def " + n + "ReadBinary(src: &BinaryReader): " + result + " { val tag = src.readInt(); if (!src.ok()) { return Err(\"missing enum tag\"); }";
+    }
+    var pos = 3;
+    var tag = 0;
+    while (pos < item.len() && !item.isOp(pos, "}") && item.text(pos) != "def" && item.text(pos) != "override") {
+        if (item.isOp(pos, ",") || item.isOp(pos, ";") || item.kind(pos) == 13) {
+            pos = pos + 1;
+        } else {
+            if (!item.isIdent(pos)) { return item.error("expected enum variant", pos); }
+            val variant = item.text(pos);
+            pos = pos + 1;
+            var args = "";
+            var fields = "";
+            var bytes = "";
+            if (item.isOp(pos, "(")) {
+                pos = pos + 1;
+                var index = 0;
+                while (pos < item.len() && !item.isOp(pos, ")")) {
+                    if (!item.isIdent(pos) || !item.isOp(pos + 1, ":") || (!item.isOp(pos + 3, ",") && !item.isOp(pos + 3, ")"))) {
+                        return item.error("serde enum payload requires named fields with simple types", pos);
+                    }
+                    val field = item.text(pos);
+                    val t = item.text(pos + 2);
+                    if (t == n) { return item.error("recursive enum serialization is unsupported", pos); }
+                    val p = "path + \"[\\\"fields\\\"][\\\"" + field + "\\\"]\"";
+                    val v = "arg" + index;
+                    if (index > 0) { args = args + ", "; }
+                    args = args + v;
+                    if (writing) {
+                        fields = fields + serdeWrite(t, v, p, false);
+                        bytes = bytes + serdeWrite(t, v, p, true);
+                    } else {
+                        fields = fields + serdeRead(t, v, p, false);
+                        bytes = bytes + serdeRead(t, v, p, true);
+                    }
+                    pos = pos + 3;
+                    if (item.isOp(pos, ",")) { pos = pos + 1; }
+                    index = index + 1;
+                }
+                pos = pos + 1;
+                if (index > 0) { args = "(" + args + ")"; }
+            }
+            val literal = "\"" + variant + "\"";
+            if (writing) {
+                val arm = "case " + variant + args + " => {";
+                if (args == "") {
+                    json = json + arm + "return doc.putString(path," + literal + "); }";
+                } else {
+                    json = json + arm + "if (csec_json_set_empty_object(doc.handle(), path) == 0 || !doc.putString(path + \"[\\\"tag\\\"]\"," + literal + ")) { return false; }" + fields + "return true; }";
+                }
+                binary = binary + arm + "if (!sink.writeInt(" + tag + ")) { return false; }" + bytes + "return true; }";
+            } else {
+                val done = "return Ok(" + n + "." + variant + args + "); }";
+                var key = "path";
+                if (args != "") { key = "path + \"[\\\"tag\\\"]\""; }
+                json = json + "if (doc.matches(" + key + ", \"String\") && doc.getString(" + key + ") == " + literal + ") {" + fields + done;
+                binary = binary + "if (tag == " + tag + ") {" + bytes + done;
+            }
+            tag = tag + 1;
+        }
+    }
+    if (tag == 0) { return item.error("serde requires a non-empty enum", 1); }
+    if (writing) {
+        val end = "} return false; }";
+        return serdeTokens(serdeMethods(n) + json + end + binary + end + serdeWriteWrappers(n));
+    }
+    val failure = "return Err(\"unknown enum variant\"); }";
+    return serdeTokens(json + failure + binary + "src.fail();" + failure + serdeReadWrappers(n));
+}
+
+[@DeriveMacro("Serialize")]
+def deriveSerialize(item: TokenStream): TokenStream {
+    if (item.text(0) == "enum") { return serdeEnum(item, true); }
+    val problem = serdeCheck(item, true);
+    if (problem != "") { return item.error(problem, 0); }
+    val n = item.structName();
+    var code = "def " + n + "WriteJson(doc: Json, path: String, record: &" + n + "): Boolean { if (csec_json_set_empty_object(doc.handle(), path) == 0) { return false; }";
+    code = code + serdeFields(item, false, true);
+    code = code + "def " + n + "WriteBinary(sink: &BinaryWriter, record: &" + n + "): Boolean {" + serdeFields(item, true, true);
+    code = code + serdeWriteWrappers(n);
+    return serdeTokens(serdeMethods(n) + code);
+}
+
+[@DeriveMacro("Deserialize")]
+def deriveDeserialize(item: TokenStream): TokenStream {
+    if (item.text(0) == "enum") { return serdeEnum(item, false); }
+    val problem = serdeCheck(item, false);
+    if (problem != "") { return item.error(problem, 0); }
+    val n = item.structName();
+    val result = "Result<" + n + ", String>";
+    var code = "def " + n + "ReadJson(doc: Json, path: String): " + result + " { if (!doc.matches(path, \"Object\")) { return Err(\"expected object at \" + path); }";
+    code = code + serdeFields(item, false, false);
+    code = code + "def " + n + "ReadBinary(src: &BinaryReader): " + result + " { if (!src.ok()) { return Err(\"invalid binary header\"); }" + serdeFields(item, true, false);
+    code = code + serdeReadWrappers(n);
+    return serdeTokens(code);
+}

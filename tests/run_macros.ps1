@@ -48,7 +48,9 @@ foreach ($file in Get-ChildItem (Join-Path $base "positive") -Filter *.t -ErrorA
     if ($c.Code -ne 0) { Add-Result "positive" $file.Name $false ("compile exit $($c.Code): " + ($c.Err + $c.Out).Trim()); continue }
     $bytes = [System.IO.File]::ReadAllBytes($ll)
     if ($bytes -contains 1) { Add-Result "positive" $file.Name $false "hygiene marker byte leaked into IR"; continue }
-    $r = Invoke-Tess @("--run-ir", $ll)
+    $run = @("--run-ir", $ll)
+    if ($file.BaseName -like "serde*") { $run += @("--", (Join-Path $work ($file.BaseName + ".bin"))) }
+    $r = Invoke-Tess $run
     Add-Result "positive" $file.Name ($r.Code -eq 0) ("run exit $($r.Code)")
 }
 

@@ -2,10 +2,32 @@
 #include "all_ast.h"
 #include "type_checker.h"
 #include "macro_expander.h"
+#include "codegen.h"
 
 #include <iostream>
 
 namespace {
+
+macros::StructField describeField(const std::string& name, const Type* type, bool mutableField, bool hasDefault) {
+    macros::StructField field{macros::baseName(name), "", mutableField, hasDefault, "", {}};
+    if (!type) return field;
+    field.type = TypeChecker::typeDisplayName(type);
+    field.typeName = type->getName();
+    if (auto* array = dynamic_cast<const ArrayType*>(type)) {
+        field.typeName = "Array";
+        field.typeArgs.push_back(TypeChecker::typeDisplayName(array->elementType.get()));
+    } else if (auto* generic = dynamic_cast<const GenericType*>(type)) {
+        for (const auto& arg : generic->typeArguments) field.typeArgs.push_back(TypeChecker::typeDisplayName(arg.get()));
+    } else if (type->getKind() == Type::Kind::CLASS) {
+        std::string base;
+        std::vector<std::unique_ptr<Type>> args;
+        if (templateInstanceArguments(type->getName(), &base, &args)) {
+            field.typeName = base;
+            for (const auto& arg : args) field.typeArgs.push_back(TypeChecker::typeDisplayName(arg.get()));
+        }
+    }
+    return field;
+}
 
 size_t skipComments(const std::vector<Token>& tokens, size_t i) {
     while (i < tokens.size() && tokens[i].type == TokenType::COMMENT) ++i;
@@ -209,15 +231,20 @@ void Parser::expandMacroAttribute() {
     auto* structure = dynamic_cast<ClassDeclarationNode*>(declaration.get());
     const bool reflectable = structure && structure->isStruct && !structure->isExternal;
     if (reflectable) {
+        fields.name = macros::baseName(structure->name);
+        fields.parent = macros::baseName(structure->superClassName);
         for (const auto& param : structure->constructorParams) {
             auto* field = dynamic_cast<ParameterNode*>(param.get());
-            if (field) fields.push_back({macros::baseName(field->name), TypeChecker::typeDisplayName(field->type.get())});
+            if (field) fields.entries.push_back(describeField(field->name, field->type.get(),
+                field->isMutable, field->defaultValue != nullptr));
         }
+        fields.constructorCount = static_cast<int32_t>(fields.entries.size());
         if (auto* body = dynamic_cast<ClassBodyNode*>(structure->body.get())) {
             for (const auto& member : body->fields) {
                 auto* field = dynamic_cast<VariableDeclarationNode*>(member.get());
-                if (field) fields.push_back({macros::baseName(field->name),
-                    field->hasExplicitType ? TypeChecker::typeDisplayName(field->type.get()) : ""});
+                if (field) fields.entries.push_back(describeField(field->name,
+                    field->hasExplicitType ? field->type.get() : nullptr,
+                    field->isMutable, field->initializer != nullptr));
             }
         }
     }
@@ -228,8 +255,8 @@ void Parser::expandMacroAttribute() {
     std::vector<Token> replacement;
     try {
         if (callSite.value == "Derive") {
-            replacement = item;
-            std::vector<std::string> unknown;
+            std::vector<Token> members;
+            std::vector<Token> functions;
             for (const Token& t : args) {
                 if (t.type != TokenType::IDENTIFIER) continue;
                 const macros::MacroDef* def = macros::registry().find(t.value);
@@ -237,8 +264,25 @@ void Parser::expandMacroAttribute() {
                     throw macros::MacroError("unknown derive macro '" + macros::baseName(t.value) + "'", t.line, t.column);
                 }
                 std::vector<Token> out = macros::expandProc(*def, {}, item, t, callSite.expansion, reflectable ? &fields : nullptr);
-                replacement.insert(replacement.end(), out.begin(), out.end());
+                size_t start = 0;
+                if (out.size() >= 2 && out[0].type == TokenType::IDENTIFIER &&
+                    macros::baseName(out[0].value) == "members" && out[1].value == "{") {
+                    const size_t close = macros::matchingClose(out, 1);
+                    members.insert(members.end(), out.begin() + 2, out.begin() + close);
+                    start = close + 1;
+                }
+                functions.insert(functions.end(), out.begin() + start, out.end());
             }
+            replacement = item;
+            if (!members.empty()) {
+                size_t end = item.size();
+                while (end && (item[end - 1].type == TokenType::COMMENT || item[end - 1].value == ";")) --end;
+                if (!end || item[end - 1].type != TokenType::OPERATOR || item[end - 1].value != "}") {
+                    throw macros::MacroError("derived members require a declaration body", callSite.line, callSite.column);
+                }
+                replacement.insert(replacement.begin() + end - 1, members.begin(), members.end());
+            }
+            replacement.insert(replacement.end(), functions.begin(), functions.end());
         }
         else {
             const macros::MacroDef* def = macros::registry().find(callSite.value);

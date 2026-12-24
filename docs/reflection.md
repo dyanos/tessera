@@ -1,5 +1,13 @@
 # Static struct fields
 
+## Runtime metadata
+
+Use `import macro std.reflect;` and `[@Derive(Reflect)]` on a concrete struct. For a struct named Entry the generated functions are EntryTypeName(), EntryParentName(), EntryFieldCount(), EntryConstructorCount(), EntryFieldName(i), EntryFieldType(i), EntryFieldIndex(name), EntryFieldIsMutable(i) and EntryFieldHasDefault(i). Indices and names may come from runtime input. Invalid indices return empty strings or false. Unknown names return -1. Inferred fields have an empty type name. Only directly declared fields are listed.
+
+See the [runtime test](../tests/macros/positive/reflect_runtime.t) and [serialization guide](api/std.serde.md). There is no global type registry or dynamic method invocation.
+
+## Derive API
+
 A procedural derive macro imported with `import macro` can query its annotated struct during parsing. The example in [reflect.t](../tests/macros/modules/reflect.t) emits a validator that reports the first negative Int field. Its [caller](../tests/macros/positive/reflect.t) uses existing derive syntax.
 
 ```tessera

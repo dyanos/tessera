@@ -228,6 +228,9 @@ llvm::Value* PrefixExpressionNode::codegen() {
     }
 
     if (op == "&" || op == "&mut") {
+        if (value->getType()->isStructTy()) {
+            if (auto* load = llvm::dyn_cast<llvm::LoadInst>(value)) return load->getPointerOperand();
+        }
         if (auto* id = dynamic_cast<IdentifierNode*>(expression.get())) {
             auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(id->value);
             if (symbol && symbol->value) {
@@ -247,6 +250,8 @@ llvm::Value* PrefixExpressionNode::codegen() {
     }
     else if (op == "<-") {
         auto& cg = CodeGenerator::getInstance();
+        auto movedType = expression->getType();
+        if (cg.structHoldsCounted(movedType.get()) && typeIsCopy(movedType.get())) return value;
         cg.noteMoved(value);
         if (auto* id = dynamic_cast<IdentifierNode*>(expression.get())) {
             if (Symbol* symbol = cg.symbolTable.lookup(id->value)) {

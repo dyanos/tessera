@@ -71,6 +71,7 @@ external def csec_io_read_line(handle: Long): String;
 external def csec_io_read_lines(handle: Long): Array<String>;
 external def csec_io_read_all(handle: Long): String;
 external def csec_io_write(handle: Long, text: String): Long;
+external def csec_io_write_bytes(handle: Long, bytes: &Array<Int>): Long;
 external def csec_io_flush(handle: Long): Int;
 
 class File(filepointer: Long) {
@@ -87,6 +88,7 @@ class File(filepointer: Long) {
     def lastReadCount(): Long = csec_io_last_count(filepointer)
     def seek(offset: Long): Boolean = csec_io_seek(filepointer, offset) != 0
     def write(text: String): Long = csec_io_write(filepointer, text)
+    def writeBytes(bytes: &Array<Int>): Long = csec_io_write_bytes(filepointer, &bytes)
     def writeLine(text: String): Long = csec_io_write(filepointer, text + "\n")
     def flush(): Boolean = csec_io_flush(filepointer) != 0
     def close(): Unit {

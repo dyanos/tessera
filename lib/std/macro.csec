@@ -1,4 +1,8 @@
+external def tess_ts_struct_name(h: Long, parent: Int): String;
+external def tess_ts_constructor_count(h: Long): Int;
+external def tess_ts_field_property(h: Long, i: Int, kind: Int): Int;
 external def tess_ts_field_count(h: Long): Int;
+external def tess_ts_field_type_arg(h: Long, i: Int, index: Int): String;
 external def tess_ts_field(h: Long, i: Int, kind: Int): String;
 external def tess_ts_new(): Long;
 external def tess_ts_len(h: Long): Int;
@@ -26,9 +30,18 @@ val TOK_BOOL: Int = 11;
 val TOK_OP: Int = 12;
 
 struct TokenStream(h: Long) {
+    def structName(): String = tess_ts_struct_name(h, 0)
+    def parentName(): String = tess_ts_struct_name(h, 1)
+    def constructorCount(): Int = tess_ts_constructor_count(h)
+    def fieldIsMutable(i: Int): Boolean = tess_ts_field_property(h, i, 0) != 0
+    def fieldHasDefault(i: Int): Boolean = tess_ts_field_property(h, i, 1) != 0
+    def fieldHasType(i: Int): Boolean = tess_ts_field_property(h, i, 2) != 0
     def fieldCount(): Int = tess_ts_field_count(h)
     def fieldName(i: Int): String = tess_ts_field(h, i, 0)
     def fieldType(i: Int): String = tess_ts_field(h, i, 1)
+    def fieldTypeName(i: Int): String = tess_ts_field(h, i, 2)
+    def fieldTypeArgCount(i: Int): Int = tess_ts_field_property(h, i, 3)
+    def fieldTypeArg(i: Int, index: Int): String = tess_ts_field_type_arg(h, i, index)
     def len(): Int = tess_ts_len(h)
     def isEmpty(): Boolean = tess_ts_len(h) == 0
     def kind(i: Int): Int = tess_ts_kind(h, i)

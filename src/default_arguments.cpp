@@ -14,6 +14,7 @@
 #include "default_arguments.h"
 
 #include "ast_walk.h"
+#include "PrefixExpressionNode.h"
 #include "interfaces.h"
 #include "source_map.h"
 
@@ -359,6 +360,20 @@ bool mayKeepThis(const std::string& className, const std::string& method, std::s
         bool keeps = false;
         std::function<void(ASTNode*, ASTNode*)> scan = [&](ASTNode* node, ASTNode* parent) {
             if (!node || keeps) return;
+            if (auto* borrow = dynamic_cast<PrefixExpressionNode*>(node); borrow && borrow->op == "&") {
+                auto* receiver = dynamic_cast<IdentifierNode*>(borrow->expression.get());
+                auto* call = dynamic_cast<FunctionCallNode*>(parent);
+                if (receiver && receiver->value == "this" && call && !hasMethodSignatures(declaringClass, call->functionName)) {
+                    auto target = table.functions.find(call->functionName);
+                    if (target != table.functions.end() && target->second.size() == 1) {
+                        const auto& params = target->second.front().parameters;
+                        for (size_t i = 0; i < params.size() && i < call->arguments.size(); ++i) {
+                            if (call->arguments[i].get() == node && params[i]->type &&
+                                params[i]->type->getKind() == Type::Kind::BORROW) return;
+                        }
+                    }
+                }
+            }
             if (auto* id = dynamic_cast<IdentifierNode*>(node)) {
                 if (id->value != "this" && id->value != "super") return;
                 if (auto* access = dynamic_cast<AccessFieldNode*>(parent)) { if (access->base.get() == node) return; }

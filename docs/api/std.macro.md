@@ -51,6 +51,9 @@ def main(): Int {
 | `def fieldCount(): Int` | Count constructor fields followed by body fields. |
 | `def fieldName(i: Int): String` | Read a field name. |
 | `def fieldType(i: Int): String` | Read its type as text. |
+| `structName()`, `parentName()`, `constructorCount()` | Read the declaration name, optional parent name and number of constructor fields. |
+| `fieldHasType(i)`, `fieldIsMutable(i)`, `fieldHasDefault(i)` | Inspect explicit typing, mutability and initializers. |
+| `fieldTypeName(i)`, `fieldTypeArgCount(i)`, `fieldTypeArg(i, index)` | Inspect the base name and direct type arguments. Indices start at zero. |
 | `def len(): Int` | Count tokens. |
 | `def isEmpty(): Boolean` | Test for zero tokens. |
 | `def kind(i: Int): Int` | Read the token kind code. |

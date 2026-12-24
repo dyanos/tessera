@@ -6,6 +6,9 @@
 // chunk is a fresh allocation: release it with csec_string_release once it is no longer needed.
 
 #include <cstdio>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
 #include <memory>
 
 #ifndef _WIN32
@@ -97,6 +100,115 @@ csec_threads::HandleTable<MappedFile>& mappedFiles() {
     return table;
 }
 
+std::shared_ptr<InputFile> openFile(const char* path, const char* flags) {
+    if (!path || !*path) return {};
+    auto input = std::make_shared<InputFile>();
+#ifdef _WIN32
+    try {
+        auto wide = std::filesystem::u8path(path).wstring();
+        if (_wfopen_s(&input->file, wide.c_str(), std::wstring(flags, flags + 2).c_str()) != 0) return {};
+    } catch (const std::exception&) {
+        return {};
+    }
+#else
+    input->file = std::fopen(path, flags);
+#endif
+    if (!input->file) return {};
+    input->readable = flags[0] == 'r';
+    return input;
+}
+
+bool validText(const char* data, size_t length) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < length;) {
+        const unsigned lead = bytes[i++];
+        if (lead == 0) return false;
+        if (lead < 0x80) continue;
+        if (lead < 0xc2 || lead > 0xf4) return false;
+        const unsigned n = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        if (length - i < n) return false;
+        if ((lead == 0xe0 && bytes[i] < 0xa0) || (lead == 0xed && bytes[i] > 0x9f) ||
+            (lead == 0xf0 && bytes[i] < 0x90) || (lead == 0xf4 && bytes[i] > 0x8f)) return false;
+        for (unsigned j = 0; j < n; ++j) {
+            if ((bytes[i++] & 0xc0) != 0x80) return false;
+        }
+    }
+    return true;
+}
+
+struct BinaryStream {
+    static_assert(sizeof(int) == 4 && sizeof(long long) == 8);
+    static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+    static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
+    std::shared_ptr<InputFile> input;
+    bool raw = false;
+    std::mutex mutex;
+    bool good = true;
+    size_t remaining = 64 * 1024 * 1024;
+    int elements = 1024 * 1024;
+    static constexpr size_t maxText = 16 * 1024 * 1024;
+
+    bool transfer(void* bytes, size_t size) {
+        if (!good || size > remaining) return good = false;
+        remaining -= size;
+        const size_t actual = input->readable ? std::fread(bytes, 1, size, input->file)
+                                              : std::fwrite(bytes, 1, size, input->file);
+        return good = actual == size;
+    }
+
+    template<class T>
+    bool scalar(T& value) {
+        static_assert(sizeof(T) == 1 || sizeof(T) == 4 || sizeof(T) == 8);
+        using Bits = std::conditional_t<sizeof(T) == 8, uint64_t, std::conditional_t<sizeof(T) == 4, uint32_t, uint8_t>>;
+        Bits bits = 0;
+        unsigned char bytes[sizeof(T)]{};
+        if (!input->readable) {
+            std::memcpy(&bits, &value, sizeof(T));
+            for (size_t i = 0; i < sizeof(T); ++i) bytes[i] = static_cast<unsigned char>(bits >> (i * 8));
+        }
+        if (!transfer(bytes, sizeof(bytes))) return false;
+        if (input->readable) {
+            for (size_t i = 0; i < sizeof(T); ++i) bits |= static_cast<Bits>(bytes[i]) << (i * 8);
+            std::memcpy(&value, &bits, sizeof(T));
+        }
+        return true;
+    }
+
+    bool count(int& value) {
+        if (raw) return false;
+        if (input->readable && !scalar(value)) return false;
+        if (value < 0 || value > elements) return false;
+        elements -= value;
+        return input->readable || scalar(value);
+    }
+};
+
+csec_threads::HandleTable<BinaryStream>& binaryFiles() {
+    static csec_threads::HandleTable<BinaryStream> table;
+    return table;
+}
+
+template<class Operation>
+bool binaryOperation(long long handle, bool reading, Operation operation) {
+    auto stream = binaryFiles().get(handle);
+    if (!stream) return false;
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    if (!stream->good || stream->input->readable != reading) return stream->good = false;
+    return stream->good = operation(*stream);
+}
+
+template<class T>
+int writeScalar(long long handle, T value) {
+    return binaryOperation(handle, false, [&](BinaryStream& stream) { return stream.scalar(value); });
+}
+
+template<class T>
+T readScalar(long long handle) {
+    T value{};
+    binaryOperation(handle, true, [&](BinaryStream& stream) { return stream.scalar(value); });
+    return value;
+}
+
 } // namespace csec_io
 
 extern "C" {
@@ -120,18 +232,8 @@ long long csec_io_open(const char* path, const char* mode) {
                         m == "w" || m == "wb" ? "wb" :
                         m == "a" || m == "ab" ? "ab" : nullptr;
     if (!flags) return 0;
-#ifdef _WIN32
-    FILE* file = nullptr;
-    std::wstring wide = std::filesystem::u8path(path).wstring();
-    if (_wfopen_s(&file, wide.c_str(), std::wstring(flags, flags + 2).c_str()) != 0) file = nullptr;
-#else
-    FILE* file = std::fopen(path, flags);
-#endif
-    if (!file) return 0;
-    auto input = std::make_shared<csec_io::InputFile>();
-    input->file = file;
-    input->readable = flags[0] == 'r';
-    return csec_io::inputFiles().add(input);
+    auto input = csec_io::openFile(path, flags);
+    return input ? csec_io::inputFiles().add(input) : 0;
 }
 
 // Move to byte `offset` from the start; 1 on success.
@@ -207,6 +309,129 @@ long long csec_io_write(long long handle, const char* text) {
     auto input = csec_io::inputFiles().get(handle);
     if (!input || input->readable || !text) return -1;
     return static_cast<long long>(std::fwrite(text, 1, std::strlen(text), input->file));
+}
+
+long long csec_io_write_bytes(long long handle, const int* bytes) {
+    auto output = csec_io::inputFiles().get(handle);
+    if (!output || output->readable || !bytes) return -1;
+    long long length;
+    std::memcpy(&length, reinterpret_cast<const char*>(bytes) - sizeof(length), sizeof(length));
+    if (length < 0 || length > 2147483647) return -1;
+    for (long long i = 0; i < length; ++i) {
+        if (bytes[i] < 0 || bytes[i] > 255) return -1;
+    }
+    unsigned char buffer[8192];
+    long long written = 0;
+    while (written < length) {
+        const size_t left = static_cast<size_t>(length - written);
+        const size_t count = left < sizeof(buffer) ? left : sizeof(buffer);
+        for (size_t i = 0; i < count; ++i) buffer[i] = static_cast<unsigned char>(bytes[written + i]);
+        const size_t n = std::fwrite(buffer, 1, count, output->file);
+        written += n;
+        if (n != count) break;
+    }
+    return written;
+}
+
+long long csec_binary_open(const char* path, int mode) {
+    if (mode < 0 || mode > 3) return 0;
+    auto stream = std::make_shared<csec_io::BinaryStream>();
+    stream->input = csec_io::openFile(path, (mode & 1) ? "rb" : "wb");
+    if (!stream->input) return 0;
+    stream->raw = mode >= 2;
+    if (stream->raw) return csec_io::binaryFiles().add(stream);
+    constexpr unsigned char header[] = {'T', 'E', 'S', 'S', 1};
+    unsigned char bytes[sizeof(header)];
+    std::memcpy(bytes, header, sizeof(header));
+    if (!stream->transfer(bytes, sizeof(bytes)) || std::memcmp(bytes, header, sizeof(bytes)) != 0) return 0;
+    return csec_io::binaryFiles().add(stream);
+}
+
+int csec_binary_ok(long long handle) {
+    auto stream = csec_io::binaryFiles().get(handle);
+    if (!stream) return 0;
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    return stream->good;
+}
+
+int csec_binary_fail(long long handle) {
+    auto stream = csec_io::binaryFiles().get(handle);
+    if (stream) {
+        std::lock_guard<std::mutex> lock(stream->mutex);
+        stream->good = false;
+    }
+    return 0;
+}
+
+int csec_binary_close(long long handle) {
+    auto stream = csec_io::binaryFiles().take(handle);
+    if (!stream) return 0;
+    std::lock_guard<std::mutex> lock(stream->mutex);
+    FILE* file = stream->input->file;
+    if (stream->input->readable && std::fgetc(file) != EOF) stream->good = false;
+    const bool good = stream->good && !std::ferror(file);
+    stream->good = false;
+    stream->input->file = nullptr;
+    return std::fclose(file) == 0 && good;
+}
+
+int csec_binary_write_byte(long long handle, int value) {
+    if (value < 0 || value > 255) return csec_binary_fail(handle);
+    return csec_io::writeScalar(handle, static_cast<unsigned char>(value));
+}
+
+int csec_binary_write_count(long long handle, int value) {
+    return csec_io::binaryOperation(handle, false, [&](auto& stream) { return stream.count(value); });
+}
+
+int csec_binary_write_int(long long handle, int value) { return csec_io::writeScalar(handle, value); }
+int csec_binary_write_long(long long handle, long long value) { return csec_io::writeScalar(handle, value); }
+int csec_binary_write_float(long long handle, float value) { return csec_io::writeScalar(handle, value); }
+int csec_binary_write_double(long long handle, double value) { return csec_io::writeScalar(handle, value); }
+
+int csec_binary_write_string(long long handle, const char* value) {
+    return csec_io::binaryOperation(handle, false, [&](auto& stream) {
+        if (stream.raw || !value) return false;
+        const size_t length = std::strlen(value);
+        if (length > stream.maxText || !csec_io::validText(value, length)) return false;
+        auto size = static_cast<uint32_t>(length);
+        return stream.scalar(size) && stream.transfer(const_cast<char*>(value), size);
+    });
+}
+
+int csec_binary_read_byte(long long handle) { return csec_io::readScalar<unsigned char>(handle); }
+
+int csec_binary_read_bool(long long handle) {
+    const int value = csec_binary_read_byte(handle);
+    return value <= 1 ? value : csec_binary_fail(handle);
+}
+
+int csec_binary_read_count(long long handle) {
+    int count = 0;
+    return csec_io::binaryOperation(handle, true, [&](auto& stream) { return stream.count(count); }) ? count : 0;
+}
+
+int csec_binary_read_int(long long handle) { return csec_io::readScalar<int>(handle); }
+long long csec_binary_read_long(long long handle) { return csec_io::readScalar<long long>(handle); }
+float csec_binary_read_float(long long handle) { return csec_io::readScalar<float>(handle); }
+double csec_binary_read_double(long long handle) { return csec_io::readScalar<double>(handle); }
+
+char* csec_binary_read_string(long long handle) {
+    char* text = nullptr;
+    csec_io::binaryOperation(handle, true, [&](auto& stream) {
+        uint32_t size = 0;
+        if (stream.raw || !stream.scalar(size) || size > stream.maxText || size > stream.remaining) return false;
+        text = static_cast<char*>(csecAlloc(size + 1));
+        if (!text) return false;
+        if (!stream.transfer(text, size) || !csec_io::validText(text, size)) {
+            csecFree(text);
+            text = nullptr;
+            return false;
+        }
+        text[size] = 0;
+        return true;
+    });
+    return text ? text : csec_microthread::ownedText("");
 }
 
 int csec_io_flush(long long handle) {

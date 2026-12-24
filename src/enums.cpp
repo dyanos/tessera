@@ -62,7 +62,7 @@ enum Result<T, E> {
         return fallback;
     }
     def unwrapErr(): E {
-        assert(__tag != 0, "Result.unwrapErr() called on Ok");
+        assert(__tag == 1, "Result.unwrapErr() requires Err");
         return __Err_error;
     }
 }

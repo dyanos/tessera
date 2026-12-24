@@ -1,0 +1,57 @@
+import std.io
+
+external def csec_binary_open(path: String, mode: Int): Long;
+external def csec_binary_ok(h: Long): Int;
+external def csec_binary_fail(h: Long): Int;
+external def csec_binary_close(h: Long): Int;
+external def csec_binary_read_bool(h: Long): Int;
+external def csec_binary_write_byte(h: Long, value: Int): Int;
+external def csec_binary_write_count(h: Long, value: Int): Int;
+external def csec_binary_write_int(h: Long, value: Int): Int;
+external def csec_binary_write_long(h: Long, value: Long): Int;
+external def csec_binary_write_float(h: Long, value: Float): Int;
+external def csec_binary_write_double(h: Long, value: Double): Int;
+external def csec_binary_write_string(h: Long, value: String): Int;
+external def csec_binary_read_byte(h: Long): Int;
+external def csec_binary_read_count(h: Long): Int;
+external def csec_binary_read_int(h: Long): Int;
+external def csec_binary_read_long(h: Long): Long;
+external def csec_binary_read_float(h: Long): Float;
+external def csec_binary_read_double(h: Long): Double;
+external def csec_binary_read_string(h: Long): String;
+
+class BinaryWriter(h: Long) {
+    def ok(): Boolean = csec_binary_ok(h) != 0
+    def fail(): Boolean = csec_binary_fail(h) != 0
+    def close(): Boolean = csec_binary_close(h) != 0
+    def writeBoolean(value: Boolean): Boolean {
+        if (value) { return csec_binary_write_byte(h, 1) != 0; }
+        return csec_binary_write_byte(h, 0) != 0;
+    }
+    def writeByte(value: Int): Boolean = csec_binary_write_byte(h, value) != 0
+    def writeCount(value: Int): Boolean = csec_binary_write_count(h, value) != 0
+    def writeInt(value: Int): Boolean = csec_binary_write_int(h, value) != 0
+    def writeLong(value: Long): Boolean = csec_binary_write_long(h, value) != 0
+    def writeFloat(value: Float): Boolean = csec_binary_write_float(h, value) != 0
+    def writeDouble(value: Double): Boolean = csec_binary_write_double(h, value) != 0
+    def writeString(value: String): Boolean = csec_binary_write_string(h, value) != 0
+}
+
+class BinaryReader(h: Long) {
+    def ok(): Boolean = csec_binary_ok(h) != 0
+    def fail(): Boolean = csec_binary_fail(h) != 0
+    def close(): Boolean = csec_binary_close(h) != 0
+    def readBoolean(): Boolean = csec_binary_read_bool(h) != 0
+    def readByte(): Int = csec_binary_read_byte(h)
+    def readCount(): Int = csec_binary_read_count(h)
+    def readInt(): Int = csec_binary_read_int(h)
+    def readLong(): Long = csec_binary_read_long(h)
+    def readFloat(): Float = csec_binary_read_float(h)
+    def readDouble(): Double = csec_binary_read_double(h)
+    def readString(): String = csec_binary_read_string(h)
+}
+
+def binaryWriter(path: String): BinaryWriter = new BinaryWriter(csec_binary_open(path, 0))
+def binaryReader(path: String): BinaryReader = new BinaryReader(csec_binary_open(path, 1))
+def rawBinaryWriter(path: String): BinaryWriter = new BinaryWriter(csec_binary_open(path, 2))
+def rawBinaryReader(path: String): BinaryReader = new BinaryReader(csec_binary_open(path, 3))

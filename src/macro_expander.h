@@ -67,8 +67,18 @@ public:
     int column;
 };
 
-struct StructField { std::string name, type; };
-using StructFields = std::vector<StructField>;
+struct StructField {
+    std::string name, type;
+    bool isMutable, hasDefault;
+    std::string typeName;
+    std::vector<std::string> typeArgs;
+};
+
+struct StructFields {
+    std::string name, parent;
+    std::vector<StructField> entries;
+    int32_t constructorCount = 0;
+};
 
 using ProcInvoker = std::function<std::vector<Token>(const MacroDef&, const std::vector<Token>& args,
                                                      const std::vector<Token>& item, uint32_t mark, const StructFields*)>;

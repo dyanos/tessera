@@ -65,6 +65,7 @@ CodeGenerator::CodeGenerator()
     runtimeStringFunctions.insert("csec_posix_getcwd");
     runtimeStringFunctions.insert("csec_posix_getenv");
     runtimeStringFunctions.insert("csec_io_read");
+    runtimeStringFunctions.insert("csec_binary_read_string");
     runtimeStringFunctions.insert("csec_io_read_line");
     runtimeStringFunctions.insert("csec_io_read_all");
     runtimeStringFunctions.insert("csec_pipe_read");
@@ -1388,7 +1389,16 @@ llvm::Value* CodeGenerator::takeOwned(llvm::Value* value, const Type* type) {
         if (typeIsCopy(type)) emitStructCount(value, type, true);
         else if (!transferTemporary(value)) {
             auto* load = llvm::dyn_cast<llvm::LoadInst>(value);
-            noteMoved(load ? load->getPointerOperand() : value);
+            auto* storage = load ? load->getPointerOperand() : value;
+            auto* field = llvm::dyn_cast<llvm::GetElementPtrInst>(storage);
+            auto* owner = field ? llvm::dyn_cast<llvm::StructType>(field->getSourceElementType()) : nullptr;
+            if (load && load->getType()->isStructTy() && owner && owner->hasName() &&
+                (owner->getName().starts_with("Result$") || owner->getName().starts_with("Option$"))) {
+                builder.CreateStore(llvm::Constant::getNullValue(load->getType()), storage);
+                builder.CreateStore(builder.getInt32(-1), builder.CreateStructGEP(owner, field->getPointerOperand(), 0));
+            } else {
+                noteMoved(storage);
+            }
         }
         return value;
     }

@@ -201,26 +201,72 @@ void tess_ts_error(const char* message, int64_t h, int32_t i) {
     }
 }
 
-int32_t tess_ts_field_count(int64_t h) {
+const StructFields* structFields(int64_t h) {
     auto* s = stream(h);
-    if (s && s->fields) return static_cast<int32_t>(s->fields->size());
+    if (s && s->fields) return s->fields;
     tess_ts_error("field reflection requires a struct derive item", h, 0);
-    return 0;
+    return nullptr;
+}
+
+const char* tess_ts_struct_name(int64_t h, int32_t parent) {
+    const auto* fields = structFields(h);
+    if (!fields) return "";
+    return keep(parent ? fields->parent : fields->name);
+}
+
+int32_t tess_ts_constructor_count(int64_t h) {
+    const auto* fields = structFields(h);
+    return fields ? fields->constructorCount : 0;
+}
+
+int32_t tess_ts_field_count(int64_t h) {
+    const auto* fields = structFields(h);
+    return fields ? static_cast<int32_t>(fields->entries.size()) : 0;
+}
+
+const StructField* structField(int64_t h, int32_t i) {
+    const auto* fields = structFields(h);
+    if (!fields) return nullptr;
+    if (i < 0 || static_cast<size_t>(i) >= fields->entries.size()) {
+        tess_ts_error("struct field index out of bounds", h, 0);
+        return nullptr;
+    }
+    return &fields->entries[static_cast<size_t>(i)];
+}
+
+int32_t tess_ts_field_property(int64_t h, int32_t i, int32_t kind) {
+    const auto* field = structField(h, i);
+    if (!field) return 0;
+    if (kind == 0) return field->isMutable;
+    if (kind == 1) return field->hasDefault;
+    if (kind == 3) return static_cast<int32_t>(field->typeArgs.size());
+    return !field->type.empty();
+}
+
+const char* tess_ts_field_type_arg(int64_t h, int32_t i, int32_t index) {
+    const auto* field = structField(h, i);
+    if (!field) return "";
+    if (index < 0 || static_cast<size_t>(index) >= field->typeArgs.size()) {
+        tess_ts_error("field type argument index out of bounds", h, 0);
+        return "";
+    }
+    return keep(field->typeArgs[index]);
 }
 
 const char* tess_ts_field(int64_t h, int32_t i, int32_t type) {
-    const int32_t count = tess_ts_field_count(h);
-    if (i < 0 || i >= count) {
-        tess_ts_error("struct field index out of bounds", h, 0);
-        return "";
-    }
-    const auto& field = (*stream(h)->fields)[static_cast<size_t>(i)];
-    if (type && field.type.empty()) tess_ts_error("fieldType requires an explicit field type", h, 0);
-    return keep(type ? field.type : field.name);
+    const auto* field = structField(h, i);
+    if (!field) return "";
+    if (type && field->type.empty()) tess_ts_error("fieldType requires an explicit field type", h, 0);
+    if (type == 2) return keep(field->typeName);
+    return keep(type ? field->type : field->name);
 }
 
 const std::map<std::string, void*>& apiSymbols() {
     static const std::map<std::string, void*> symbols = {
+        {"tess_ts_struct_name", reinterpret_cast<void*>(&tess_ts_struct_name)},
+        {"tess_ts_constructor_count", reinterpret_cast<void*>(&tess_ts_constructor_count)},
+        {"tess_ts_field_property", reinterpret_cast<void*>(&tess_ts_field_property)},
+        {"tess_ts_field_type_arg", reinterpret_cast<void*>(&tess_ts_field_type_arg)},
         {"tess_ts_field_count", reinterpret_cast<void*>(&tess_ts_field_count)},
         {"tess_ts_field", reinterpret_cast<void*>(&tess_ts_field)},
         {"tess_ts_new", reinterpret_cast<void*>(&tess_ts_new)},

@@ -21,6 +21,10 @@
 // (failed parse) answers every query with the fallback; see jsonLastError() for the reason.
 
 external def csec_json_parse(text: String): Long;
+external def csec_json_parse_strict(text: String): Long;
+external def csec_json_matches(doc: Long, path: String, typeName: String): Int;
+external def csec_json_put_double(doc: Long, path: String, value: Double): Int;
+external def csec_json_put_string(doc: Long, path: String, value: String): Int;
 external def csec_json_last_error(): String;
 external def csec_json_new_object(): Long;
 external def csec_json_new_array(): Long;
@@ -66,6 +70,13 @@ struct Json(h: Long) {
     // False when parsing failed (or the value was missing for get/copy).
     def isValid(): Boolean = jsonHandleValid(h)
     def handle(): Long = h
+    def matches(path: String, typeName: String): Boolean = csec_json_matches(h, path, typeName) != 0
+    def putString(path: String, value: String): Boolean = csec_json_put_string(h, path, value) != 0
+    def putInt(path: String, value: Int): Boolean = csec_json_set_long(h, path, value) != 0
+    def putLong(path: String, value: Long): Boolean = csec_json_set_long(h, path, value) != 0
+    def putFloat(path: String, value: Float): Boolean = csec_json_put_double(h, path, value) != 0
+    def putDouble(path: String, value: Double): Boolean = csec_json_put_double(h, path, value) != 0
+    def putBoolean(path: String, value: Boolean): Boolean = csec_json_set_bool(h, path, jsonFlag(value)) != 0
 
     // Queries. kind is "null", "bool", "number", "string", "array", "object", or "missing".
     def has(path: String): Boolean = csec_json_has(h, path) != 0
@@ -177,6 +188,7 @@ struct Json(h: Long) {
 
 // Parse JSON text (check isValid(); jsonLastError() says what was wrong).
 def parseJson(text: String): Json = new Json(csec_json_parse(text))
+def parseJsonStrict(text: String): Json = new Json(csec_json_parse_strict(text))
 def jsonObject(): Json = new Json(csec_json_new_object())
 def jsonArray(): Json = new Json(csec_json_new_array())
 def jsonLastError(): String = csec_json_last_error()
