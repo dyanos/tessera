@@ -13,6 +13,7 @@ struct CsecLambdaScope {
     inline static thread_local CsecLambdaScope* active = nullptr;
     CsecLambdaScope* previous = active;
     bool failed = false;
+    bool emittingLambda = false;
     const char* tokens = nullptr;
     std::vector<int> parent;
     std::unordered_map<int, std::unordered_map<std::string, int>> bindings;
@@ -163,6 +164,13 @@ static CsecLambdaSignature csec_read_signature(const char* tokens, int open, boo
     return sig;
 }
 
+static bool csec_lambda_compatible(const std::string& expected, const std::string& actual) {
+    if (expected.empty() || actual.empty() || actual == "unknown" || expected == actual) return true;
+    if (expected.front() == '(' && actual.front() == '(') return true;
+    return std::strcmp(csec_llvm_type_for_name(expected), "ptr") != 0 &&
+        std::strcmp(csec_llvm_type_for_name(actual), "ptr") != 0;
+}
+
 static CsecLambdaSignature csec_lambda_shape(const char* tokens, int decl, int end) {
     int first=-1,last=-1;
     if (!csec_lambda_declaration(tokens,decl,end,&first,&last)) return {};
@@ -175,12 +183,14 @@ static CsecLambdaSignature csec_lambda_shape(const char* tokens, int decl, int e
         if (sig.parameters != expected.parameters) csec_lambda_error("lambda parameter types do not match declaration");
         sig.result = expected.result;
     }
-    for (int i=first; sig.result.empty() && i<last; ++i) {
+    for (int i=first; i<last; ++i) {
         if (csec_native_token_is(tokens,i,'O',"->") && csec_native_token_is(tokens,i+1,'O',"{")) {
             int skip = csec_find_closing_token(tokens,i+1,last,"{","}");
             if (skip>i) i=skip;
         } else if (csec_native_token_is(tokens,i,'K',"return")) {
-            sig.result = csec_lambda_value_type(tokens,i+1,csec_advance_statement(tokens,i,last));
+            const auto actual = csec_lambda_value_type(tokens,i+1,csec_advance_statement(tokens,i,last));
+            if (sig.result.empty()) sig.result = actual;
+            else if (!csec_lambda_compatible(sig.result, actual)) csec_lambda_error("incompatible lambda return type");
         }
     }
     if (sig.result.empty()) csec_lambda_error("cannot determine lambda return type");
@@ -198,6 +208,8 @@ static CsecLambdaSignature csec_lambda_signature(const char* tokens, int use, co
     if (!csec_native_token_is(tokens,id+1,'O',"=")) return {};
     if (csec_native_token_is(tokens,id+2,'O',"["))
         return cache[id] = csec_lambda_shape(tokens,id-1,csec_advance_statement(tokens,id-1,tokenCountCached(tokens)));
+    if (csec_lambda_identifier(tokens,id+2) && csec_native_token_is(tokens,id+3,'O',";"))
+        return cache[id] = csec_lambda_signature(tokens,id+2,csec_token_text_at(tokens,id+2));
     if (csec_lambda_identifier(tokens,id+2) && csec_native_token_is(tokens,id+3,'O',"(")) {
         int fn = csec_top_level_function_declaration(tokens,csec_token_text_at(tokens,id+2));
         if (csec_returns_closure(tokens,fn)) return cache[id] = csec_read_signature(tokens,csec_function_param_end(tokens,fn)+2,false);

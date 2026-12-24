@@ -233,8 +233,7 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             const std::string storage = name + ".addr." + std::to_string(cursor);
             const int initializer = csec_find_top_level_operator(tokens, cursor, next, 1);
             auto localType = csec_c_local_type(tokens, cursor, next, initializer);
-            if (localType == "Int" && initializer >= cursor && (csec_native_token_is(tokens, initializer + 2, 'O', ".") ||
-                csec_native_token_is(tokens, initializer + 2, 'O', "("))) {
+            if (localType == "Int" && initializer == cursor + 2 && csec_lambda_identifier(tokens, initializer + 1)) {
                 const auto inferred = csec_binding_type(tokens, cursor + 1, name);
                 if (!inferred.empty()) localType = inferred;
             }
@@ -318,11 +317,6 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
                     const std::string initialValue = "%" + name + ".init." + std::to_string(cursor);
                     const auto expression = csec_emit_ptr_expression(tokens, initializer + 1, next, initialValue);
                     output += expression;
-                    if (expression.find(initialValue + " = call ptr @csec_string_concat(") != std::string::npos &&
-                        csec_returns_closure(tokens, csec_enclosing_function_declaration(tokens, cursor))) {
-                        output += "  call void @csec_rc_adopt_with(ptr " + initialValue + ", ptr null)\n";
-                        output += csec_closure_track(cursor, initialValue);
-                    }
                     if (managed) output += "  call void @csec_selfhost_scope_store(ptr %" + storage + ", ptr " + initialValue + ")\n";
                     else output += "  store ptr " + initialValue + ", ptr %" + storage + "\n";
                 } else if (!managed) output += "  store ptr null, ptr %" + storage + "\n";

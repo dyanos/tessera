@@ -137,8 +137,13 @@ static std::string csec_emit_closure_expression(const char* tokens, int start, i
         arguments = "ptr " + result + ".env";
     }
     for (size_t index = 0; index < ranges.size(); ++index) {
-        const auto [first, last] = ranges[index];
+        auto [first, last] = ranges[index];
+        if (csec_native_token_is(tokens, first, 'O', "<-")) ++first;
         const auto& source = signature.parameters[index];
+        if (indirect && !csec_lambda_compatible(source, csec_lambda_value_type(tokens,first,last))) {
+            csec_lambda_error("incompatible argument type for " + name);
+            return "";
+        }
         const std::string type = csec_llvm_type_for_name(source);
         std::string value = result + ".arg" + std::to_string(index);
         int named = -1;
@@ -168,7 +173,7 @@ static std::string csec_emit_closure_expression(const char* tokens, int start, i
         if (named >= 0) {
             CsecLambdaScope::active->namedFunctions[named] = true;
             value = "@csec.named." + std::to_string(named);
-        } else if (source == "(" && first + 1 == last && csec_lambda_identifier(tokens, first)) {
+        } else if (type == "ptr" && first + 1 == last && csec_lambda_identifier(tokens, first)) {
             const std::string slot = csec_lookup_visible_storage_name(tokens, first, csec_token_text_at(tokens, first));
             output += "  " + value + " = load ptr, ptr %" + slot + "\n";
         } else {
@@ -553,6 +558,13 @@ static int csec_class_parameter(const char* tokens, int start, const char* name)
     return -1;
 }
 
+static std::string csec_own_lambda_string(const char* tokens, int operation, const std::string& value) {
+    auto* scope = CsecLambdaScope::active;
+    if (!scope || scope->tokens != tokens || (!scope->emittingLambda &&
+        !csec_returns_closure(tokens, csec_enclosing_function_declaration(tokens, operation)))) return {};
+    return "  call void @csec_rc_adopt_with(ptr " + value + ", ptr null)\n" + csec_closure_track(operation, value);
+}
+
 static std::string csec_emit_ptr_expression(const char* tokens, int start, int end, const std::string& resultName) {
     end = csec_i32_expression_end(tokens, start, end);
     if (auto value = csec_emit_closure_expression(tokens, start, end, resultName, "ptr"); !value.empty()) return value;
@@ -659,7 +671,8 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
         const std::string right = resultName + ".right";
         return csec_emit_ptr_expression(tokens, start, operation, left) +
             csec_emit_ptr_expression(tokens, operation + 1, end, right) +
-            "  " + resultName + " = call ptr @csec_string_concat(ptr " + left + ", ptr " + right + ")\n";
+            "  " + resultName + " = call ptr @csec_string_concat(ptr " + left + ", ptr " + right + ")\n" +
+            csec_own_lambda_string(tokens, operation, resultName);
     }
     // `String + <integer>` (or the reverse): stringify the integer side with csec_to_string_i64,
     // then concatenate. Only fires when exactly one side is a string, so String + String above
@@ -680,7 +693,8 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
         };
         return stringifySide(start, operation, left) +
             stringifySide(operation + 1, end, right) +
-            "  " + resultName + " = call ptr @csec_string_concat(ptr " + left + ", ptr " + right + ")\n";
+            "  " + resultName + " = call ptr @csec_string_concat(ptr " + left + ", ptr " + right + ")\n" +
+            csec_own_lambda_string(tokens, operation, resultName);
     }
     if (end == start + 1 && csec_token_kind_at(tokens, start) == 'S') {
         return "  " + resultName + " = getelementptr inbounds [" +

@@ -870,7 +870,9 @@ static std::string csec_lambda_definition(const char* tokens, int declaration, i
     }
     std::string definition = "define " + std::string(resultType) + " @" +
         csec_lambda_function_name(declaration) + "(" + parameters + ") {\nentry:\n" + allocas;
+    CsecLambdaScope::active->emittingLambda = true;
     definition += csec_generate_llvm_flat_body_typed(tokens, bodyStart, bodyEnd, resultType);
+    CsecLambdaScope::active->emittingLambda = false;
     definition += "}\n\n";
     return csec_closure_destructor(declaration,csec_managed_captures(tokens,declaration,declarationEnd)) +
         csec_closure_scoped(definition, csec_managed_capture(signature.result));
