@@ -536,12 +536,7 @@ long long csec_string_builder_new(void) {
 long long csec_string_builder_new_file(const char* path) {
     if (!path) return 0;
     auto* builder = new StringBuilder();
-    builder->file = std::fopen(path, "wb");
-    if (!builder->file) {
-        delete builder;
-        return 0;
-    }
-    std::setvbuf(builder->file, nullptr, _IOFBF, kStringBuilderGrowQuantum);
+    builder->pendingPath = path;
     return reinterpret_cast<long long>(builder);
 }
 
@@ -551,6 +546,12 @@ int csec_string_builder_append(long long handle, const char* text) {
 
     const char* value = text ? text : "";
     size_t valueLen = std::strlen(value);
+    if (!builder->pendingPath.empty()) {
+        builder->file = std::fopen(builder->pendingPath.c_str(), "wb");
+        if (!builder->file) return -1;
+        builder->pendingPath.clear();
+        std::setvbuf(builder->file, nullptr, _IOFBF, kStringBuilderGrowQuantum);
+    }
     if (builder->file) {
         if (std::fwrite(value, 1, valueLen, builder->file) != valueLen) return -1;
         return 0;

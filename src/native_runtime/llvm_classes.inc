@@ -308,7 +308,7 @@ static std::string csec_class_inherited_field_layout(const char* tokens, int cla
 }
 
 static bool csec_class_uses_pointer_receiver(const char* tokens, int classStart) {
-    if (std::strncmp(csec_top_level_decl_name(tokens, classStart), "__nested_", 9) == 0 &&
+    if ((std::strstr(tokens, "O:->") || std::strncmp(csec_top_level_decl_name(tokens, classStart), "__nested_", 9) == 0) &&
         !csec_class_constructor_params(tokens, classStart).empty()) return true;
     if (csec_native_token_is(tokens, classStart, 'K', "struct")) return true;
     if (csec_native_token_is(tokens, classStart + 2, 'O', "(")) {
@@ -732,6 +732,8 @@ static std::string csec_lambda_function_name(int declaration) {
     return "csec_lambda_" + std::to_string(declaration);
 }
 
+#include "llvm_lambda_types.inc"
+
 extern "C++" {
 static std::vector<std::string> csec_lambda_capture_names(const char* tokens, int declaration, int declarationEnd) {
     std::vector<std::string> captures;
@@ -742,7 +744,7 @@ static std::vector<std::string> csec_lambda_capture_names(const char* tokens, in
     bool captureAll = false;
     for (int cursor = open + 1; cursor < close; ++cursor) {
         if (csec_native_token_is(tokens, cursor, 'O', "=") || csec_native_token_is(tokens, cursor, 'O', "&")) captureAll = true;
-        if (csec_token_kind_at(tokens, cursor) == 'I') captures.emplace_back(csec_token_text_at(tokens, cursor));
+        if (csec_lambda_identifier(tokens,cursor)) captures.emplace_back(csec_token_text_at(tokens, cursor));
     }
     if (!captureAll) return captures;
 
@@ -752,16 +754,13 @@ static std::vector<std::string> csec_lambda_capture_names(const char* tokens, in
     const int bodyOpen = arrow >= 0 ? csec_find_token_text_in_range(tokens, arrow + 1, declarationEnd, "{") : -1;
     const int bodyClose = bodyOpen >= 0 ? csec_find_closing_token(tokens, bodyOpen, declarationEnd, "{", "}") : -1;
     if (paramClose < paramOpen || bodyClose < bodyOpen) return captures;
-    std::vector<std::string> parameters;
-    for (int cursor = paramOpen + 1; cursor < paramClose; ++cursor) {
-        if (csec_token_kind_at(tokens, cursor) == 'I') parameters.emplace_back(csec_token_text_at(tokens, cursor));
-    }
     for (int cursor = bodyOpen + 1; cursor < bodyClose; ++cursor) {
-        if (csec_token_kind_at(tokens, cursor) != 'I') continue;
+        if (!csec_lambda_identifier(tokens,cursor) || csec_native_token_is(tokens,cursor-1,'O',".") ||
+            csec_native_token_is(tokens,cursor+1,'O',":")) continue;
         const std::string name = csec_token_text_at(tokens, cursor);
-        if (std::find(parameters.begin(), parameters.end(), name) != parameters.end() ||
-            std::find(captures.begin(), captures.end(), name) != captures.end()) continue;
-        if (csec_find_visible_local(tokens, declaration, name.c_str()) >= 0) captures.push_back(name);
+        const int symbol = csec_lambda_symbol(tokens, cursor, name);
+        if (symbol >= 0 && symbol < declaration && std::find(captures.begin(), captures.end(), name) == captures.end())
+            captures.push_back(name);
     }
     return captures;
 }
@@ -785,6 +784,24 @@ static std::string csec_lambda_environment_type_name(int declaration) {
     return "%csec.lambda.environment." + std::to_string(declaration);
 }
 
+#include "llvm_closure_lifetime.inc"
+
+static bool csec_managed_capture(const std::string& type) {
+    return type == "String" || (!type.empty() && type.front() == '(');
+}
+
+static std::vector<int> csec_managed_captures(const char* tokens, int declaration, int end) {
+    std::vector<int> managed;
+    if (csec_lambda_captures_by_reference(tokens, declaration, end)) return managed;
+    auto captures = csec_lambda_capture_names(tokens, declaration, end);
+    for (size_t i = 0; i < captures.size(); ++i) {
+        if (csec_managed_capture(csec_binding_type(tokens,declaration,captures[i]))) managed.push_back(static_cast<int>(i));
+    }
+    return managed;
+}
+
+static std::string csec_generate_llvm_flat_body_typed(const char*, int, int, const char*);
+
 static std::string csec_lambda_type_definitions(const char* tokens) {
     std::string output;
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
@@ -799,7 +816,9 @@ static std::string csec_lambda_type_definitions(const char* tokens) {
             output += csec_lambda_environment_type_name(cursor) + " = type { ";
             for (size_t index = 0; index < captures.size(); ++index) {
                 if (index != 0) output += ", ";
-                output += csec_lambda_captures_by_reference(tokens, cursor, end) ? "ptr" : "i32";
+                const auto type = csec_binding_type(tokens, cursor, captures[index]);
+                if (type.empty() || type == "unknown") csec_lambda_error("unknown capture type for " + captures[index]);
+                output += csec_lambda_captures_by_reference(tokens, cursor, end) ? "ptr" : csec_llvm_type_for_name(type);
             }
             output += " }\n";
         }
@@ -815,60 +834,46 @@ static std::string csec_lambda_definition(const char* tokens, int declaration, i
     const int paramOpen = captureClose >= 0 ? captureClose + 1 : -1;
     const int paramClose = paramOpen >= 0 ? csec_find_closing_token(tokens, paramOpen, declarationEnd, "(", ")") : -1;
     if (paramClose < paramOpen) return "";
+    const auto signature = csec_lambda_shape(tokens, declaration, declarationEnd);
+    const char* resultType = csec_llvm_type_for_name(signature.result);
     std::string parameters = "ptr %arg.env";
     std::string allocas;
     const bool byReference = csec_lambda_captures_by_reference(tokens, declaration, declarationEnd);
     int captureIndex = 0;
     for (const std::string& capture : csec_lambda_capture_names(tokens, declaration, declarationEnd)) {
-        const int sourceDeclaration = csec_find_visible_local(tokens, declaration, capture.c_str());
-        const std::string storage = sourceDeclaration >= 0
-            ? capture + ".addr." + std::to_string(sourceDeclaration)
-            : capture;
+        const std::string storage = csec_lookup_visible_storage_name(tokens, declaration, capture.c_str());
+        const std::string width = csec_llvm_type_for_name(csec_binding_type(tokens,declaration,capture));
         const std::string environmentField = "%capture.env." + std::to_string(captureIndex++);
         allocas += "  " + environmentField + " = getelementptr inbounds " + csec_lambda_environment_type_name(declaration) +
             ", ptr %arg.env, i32 0, i32 " + std::to_string(captureIndex - 1) + "\n";
         if (byReference) {
             allocas += "  %" + storage + " = load ptr, ptr " + environmentField + "\n";
         } else {
-            allocas += "  %" + storage + " = alloca i32\n";
-            allocas += "  %capture.value." + std::to_string(captureIndex - 1) + " = load i32, ptr " + environmentField + "\n";
-            allocas += "  store i32 %capture.value." + std::to_string(captureIndex - 1) + ", ptr %" + storage + "\n";
+            const auto value = "%capture.value." + std::to_string(captureIndex - 1);
+            allocas += "  %" + storage + " = alloca " + width + "\n";
+            allocas += "  " + value + " = load " + width + ", ptr " + environmentField + "\n";
+            allocas += "  store " + width + " " + value + ", ptr %" + storage + "\n";
         }
     }
+    size_t index = 0;
     for (int cursor = paramOpen + 1; cursor < paramClose;) {
-        if (csec_token_kind_at(tokens, cursor) != 'I') { ++cursor; continue; }
-        const std::string name = csec_token_text_at(tokens, cursor++);
-        parameters += ", ";
-        parameters += "i32 %arg." + name;
-        allocas += "  %" + name + " = alloca i32\n  store i32 %arg." + name + ", ptr %" + name + "\n";
-        while (cursor < paramClose && !csec_native_token_is(tokens, cursor, 'O', ",")) ++cursor;
-        if (cursor < paramClose) ++cursor;
-    }
-    int returnStart = -1;
-    int returnEnd = -1;
-    for (int cursor = bodyStart; cursor < bodyEnd;) {
-        const int next = csec_advance_statement(tokens, cursor, bodyEnd);
-        if (csec_native_token_is(tokens, cursor, 'K', "return")) {
-            returnStart = cursor + 1;
-            returnEnd = next;
-            break;
+        if (csec_token_kind_at(tokens, cursor) != 'I' || index >= signature.parameters.size()) {
+            csec_lambda_error("invalid lambda parameter list");
+            return {};
         }
-        if (next <= cursor) break;
-        cursor = next;
+        const std::string name = csec_token_text_at(tokens, cursor++);
+        const std::string width = csec_llvm_type_for_name(signature.parameters[index++]);
+        parameters += ", " + width + " %arg." + name;
+        allocas += "  %" + name + " = alloca " + width + "\n  store " + width + " %arg." + name + ", ptr %" + name + "\n";
+        while (cursor < paramClose && !csec_is_argument_separator(tokens, paramClose, cursor)) ++cursor;
+        ++cursor;
     }
-    const bool returnsBoolean = returnStart >= 0 && csec_expression_is_boolean(tokens, returnStart, returnEnd);
-    std::string definition = "define " + std::string(returnsBoolean ? "i1" : "i32") + " @" +
+    std::string definition = "define " + std::string(resultType) + " @" +
         csec_lambda_function_name(declaration) + "(" + parameters + ") {\nentry:\n" + allocas;
-    if (returnsBoolean) {
-        definition += csec_emit_i1_expression(tokens, returnStart, returnEnd, "%ret");
-        definition += "  ret i1 %ret\n";
-    } else {
-        char* body = csec_generate_llvm_flat_body_i32(tokens, bodyStart, bodyEnd);
-        if (body) definition += body;
-        if (definition.find("ret i32") == std::string::npos) definition += "  ret i32 0\n";
-    }
+    definition += csec_generate_llvm_flat_body_typed(tokens, bodyStart, bodyEnd, resultType);
     definition += "}\n\n";
-    return definition;
+    return csec_closure_destructor(declaration,csec_managed_captures(tokens,declaration,declarationEnd)) +
+        csec_closure_scoped(definition, csec_managed_capture(signature.result));
 }
 
 static std::string csec_lambda_definitions(const char* tokens) {
@@ -1057,6 +1062,7 @@ static bool csec_is_boolean_parameter(const char* tokens, int ordinal, const cha
 }
 
 static bool csec_is_boolean_local(const char* tokens, int ordinal, const char* name) {
+    if (csec_lambda_symbol(tokens,ordinal,name) >= 0) return csec_binding_type(tokens,ordinal,name) == "Boolean";
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) return false;
     const int end = csec_advance_statement(tokens, declaration, 1000000000);
@@ -1074,6 +1080,7 @@ static bool csec_is_float_parameter(const char* tokens, int ordinal, const char*
 }
 
 static bool csec_is_float_local(const char* tokens, int ordinal, const char* name) {
+    if (csec_lambda_symbol(tokens,ordinal,name) >= 0) return csec_binding_type(tokens,ordinal,name) == "Float";
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) return false;
     const int end = csec_advance_statement(tokens, declaration, 1000000000);
@@ -1091,6 +1098,7 @@ static bool csec_is_double_parameter(const char* tokens, int ordinal, const char
 }
 
 static bool csec_is_double_local(const char* tokens, int ordinal, const char* name) {
+    if (csec_lambda_symbol(tokens,ordinal,name) >= 0) return csec_binding_type(tokens,ordinal,name) == "Double";
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) return false;
     const int end = csec_advance_statement(tokens, declaration, 1000000000);
@@ -1121,6 +1129,7 @@ static bool csec_is_string_class_constructor_param(const char* tokens, int ordin
 }
 
 static bool csec_is_string_local(const char* tokens, int ordinal, const char* name) {
+    if (csec_lambda_symbol(tokens,ordinal,name) >= 0) return csec_binding_type(tokens,ordinal,name) == "String";
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) return false;
     const int end = csec_advance_statement(tokens, declaration, 1000000000);

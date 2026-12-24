@@ -27,6 +27,7 @@ struct TokenBuilder {
 };
 
 struct StringBuilder {
+    std::string pendingPath;
     char* data = nullptr;
     size_t length = 0;
     size_t capacity = 0;

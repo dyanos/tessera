@@ -173,12 +173,12 @@ char* csec_function_return_type_at(const char* tokens, int declStart) {
     if (!csec_native_token_is(tokens, paramEnd + 1, 'O', ":")) return const_cast<char*>("Unit");
 
     std::string typeName;
+    int depth = 0;
     for (int cursor = paramEnd + 2; cursor < declEnd && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        const char* text = csec_token_text_at(tokens, cursor);
-        if (std::strcmp(text, "{") == 0 || std::strcmp(text, "=") == 0 ||
-            std::strcmp(text, ";") == 0 || std::strcmp(text, ",") == 0) {
-            break;
-        }
+        const std::string text = csec_token_text_at(tokens, cursor);
+        if (depth == 0 && (text == "{" || text == "=" || text == ";" || text == ",")) break;
+        if (text == "(" || text == "[" || text == "<") ++depth;
+        if (text == ")" || text == "]" || text == ">") --depth;
         typeName += text;
     }
     if (typeName.empty()) return const_cast<char*>("Unit");

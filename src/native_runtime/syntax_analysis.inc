@@ -1038,6 +1038,8 @@ extern "C++" {
 static std::string csec_dict_initializer_type(const char* tokens, int start, int end);
 }
 
+extern "C" { static bool csec_is_string_expression(const char* tokens, int start, int end); }
+
 static std::string csec_c_local_type(const char* tokens, int start, int end, int initializer) {
     // `val d = {k: v}` is a Dict; `val x = d[k]` / `d.get(..)` / `d.size()` take the dictionary's
     // types. Checked first because the literal's own ':' would otherwise be read as an annotation.
@@ -1061,6 +1063,8 @@ static std::string csec_c_local_type(const char* tokens, int start, int end, int
         if (kind == 'S') return "String";
         if (kind == 'C') return "Char";
         if (kind == 'B') return "Boolean";
+        if (kind == 'I' && csec_native_token_is(tokens, initializer + 2, 'O', "+") &&
+            csec_is_string_expression(tokens, initializer + 1, end)) return "String";
         if (kind == 'I' && csec_native_token_is(tokens, initializer + 2, 'O', "(")) {
             const char* name = csec_token_text_at(tokens, initializer + 1);
             for (int declaration = 0; csec_token_kind_at(tokens, declaration) != 'E'; ++declaration) {
