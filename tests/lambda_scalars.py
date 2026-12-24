@@ -75,3 +75,27 @@ def main(): Int {
     return 2;
 }
 """, 5
+    yield "object_param", """
+class Factor(n: Int) {} def main(): Int { val a = new Factor(7); val f = [=](x: Factor) -> { return x.n; }; return f(<-a); }
+""", 7
+    yield "struct_param", """
+struct Factor(n: Int) {} def main(): Int { val a = new Factor(7); val f = [=](x: Factor) -> { return x.n; }; return f(a); }
+""", 7
+    yield "wide_infer", """
+def main(): Int { val f = [=](x: Double) -> { return x + 0.25; }; val r = f(2.5); if (r == 2.75) { return 7; } return 1; }
+""", 7
+    yield "wrong_type", """
+def main(): Int { val f = [=](x: Double) -> { return x; }; val y: Double = f("z"); return 1; }
+""", None
+    yield "bad_result", """
+def main(): Int { val f: (Int) => Int = [=](x: Int) -> { return "z"; }; return f(1); }
+""", None
+    yield "double_local", """
+def main(): Int { val f = [=](x: Double) -> { val y = x + 0.25; return y; }; val r: Double = f(2.5); if (r == 2.75) { return 7; } return 1; }
+""", 7
+    yield "string_concat", """
+def main(): Int { val f = [=](x: String) -> { return x + "!"; }; val s = f("abc"); return s.length; }
+""", 4
+    yield "copy_closure", """
+def main(): Int { val f = [=](x: Int) -> { return x + 1; }; val g = f; return g(6); }
+""", 7
