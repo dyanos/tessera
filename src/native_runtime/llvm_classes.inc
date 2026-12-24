@@ -308,6 +308,8 @@ static std::string csec_class_inherited_field_layout(const char* tokens, int cla
 }
 
 static bool csec_class_uses_pointer_receiver(const char* tokens, int classStart) {
+    if (std::strncmp(csec_top_level_decl_name(tokens, classStart), "__nested_", 9) == 0 &&
+        !csec_class_constructor_params(tokens, classStart).empty()) return true;
     if (csec_native_token_is(tokens, classStart, 'K', "struct")) return true;
     if (csec_native_token_is(tokens, classStart + 2, 'O', "(")) {
         const int close = csec_find_closing_token(tokens, classStart + 2, tokenCountCached(tokens), "(", ")");
@@ -399,17 +401,14 @@ static std::string csec_emit_class_field_initializers(const char* tokens, int cl
     const int parentStart = parent.empty() ? -1 : csec_find_class_declaration(tokens, parent.c_str());
     if (parentStart >= 0) output += csec_emit_class_field_initializers(tokens, parentStart, className, object, variableName, fieldIndex);
     StructInitializerSlots slots;
-    const bool isStruct = csec_native_token_is(tokens, classStart, 'K', "struct");
-    if (isStruct) {
-        const auto params = csec_class_constructor_params(tokens, classStart);
-        for (size_t i = 0; i < params.size(); ++i)
-            if (params[i].second == "Int") slots[params[i].first] = "%" + variableName + ".field." + std::to_string(i);
-    }
+    const auto params = csec_class_constructor_params(tokens, classStart);
+    for (size_t i = 0; i < params.size(); ++i)
+        if (params[i].second == "Int") slots[params[i].first] = "%" + variableName + ".field." + std::to_string(i);
     for (const auto& field : csec_class_i32_fields(tokens, classStart)) {
         const std::string value = "%" + variableName + ".init." + std::to_string(fieldIndex);
         const std::string slot = "%" + variableName + ".field." + std::to_string(fieldIndex);
-        output += csec_emit_i32_expression(tokens, field.second.first, field.second.second, value, isStruct ? &slots : nullptr);
-        if (isStruct) slots[field.first.substr(0, field.first.find(".addr."))] = slot;
+        output += csec_emit_i32_expression(tokens, field.second.first, field.second.second, value, &slots);
+        slots[field.first.substr(0, field.first.find(".addr."))] = slot;
         output += "  " + slot + " = getelementptr inbounds %class." + className + ", ptr %" + object + ", i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
         output += "  store i32 " + value + ", ptr " + slot + "\n";
     }
@@ -1273,7 +1272,28 @@ static int csec_operator_result_class(const char* tokens, int function);
 
 static int csec_local_instance_class(const char* tokens, int ordinal, const char* name) {
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
-    if (declaration < 0) return -1;
+    if (declaration < 0) {
+        int function = csec_enclosing_function_declaration(tokens, ordinal);
+        if (function < 0) {
+            for (int pos = ordinal - 1; pos >= 0; --pos) {
+                if (csec_native_token_is(tokens, pos, 'K', "def")) {
+                    function = pos;
+                    break;
+                }
+                if (csec_native_token_is(tokens, pos, 'O', "}")) break;
+            }
+        }
+        if (function >= 0) {
+            for (const auto& param : csec_function_params(tokens, function)) {
+                if (param.first == name) return csec_find_class_declaration(tokens, param.second.c_str());
+            }
+        }
+        return -1;
+    }
+    if (csec_native_token_is(tokens, declaration + 2, 'O', ":")) {
+        const int owner = csec_find_class_declaration(tokens, csec_token_text_at(tokens, declaration + 3));
+        if (owner >= 0) return owner;
+    }
     const int declarationEnd = csec_advance_statement(tokens, declaration, 1000000000);
     const int initializer = csec_find_top_level_operator(tokens, declaration, declarationEnd, 1);
     if (initializer < declaration) return -1;
@@ -1409,10 +1429,15 @@ static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, 
     const int declarationEnd = declaration >= 0 ? csec_advance_statement(tokens, declaration, 1000000000) : -1;
     const int initializer = declaration >= 0 ? csec_find_top_level_operator(tokens, declaration, declarationEnd, 1) : -1;
     const int instanceStart = initializer + 1;
-    if (initializer < declaration || !csec_native_token_is(tokens, instanceStart, 'K', "new") ||
-        csec_token_kind_at(tokens, instanceStart + 1) != 'I' || !csec_native_token_is(tokens, instanceStart + 2, 'O', "(")) return false;
-    const int constructorClose = csec_find_closing_token(tokens, instanceStart + 2, declarationEnd, "(", ")");
-    if (constructorClose < instanceStart + 2) return false;
+    const int classStart = csec_local_instance_class(tokens, start, csec_token_text_at(tokens, start));
+    if (classStart < 0) return false;
+    const char* className = csec_top_level_decl_name(tokens, classStart);
+    int constructorClose = -1;
+    if (!csec_class_uses_pointer_receiver(tokens, classStart)) {
+        if (initializer < 0 || !csec_native_token_is(tokens, instanceStart, 'K', "new")) return false;
+        constructorClose = csec_find_closing_token(tokens, instanceStart + 2, declarationEnd, "(", ")");
+        if (constructorClose < instanceStart + 2) return false;
+    }
 
     std::string arguments;
     int argumentIndex = 0;
@@ -1429,8 +1454,6 @@ static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, 
             }
         }
     };
-    const char* className = csec_token_text_at(tokens, instanceStart + 1);
-    const int classStart = csec_find_class_declaration(tokens, className);
     const int methodStart = classStart >= 0 ?
         csec_resolve_class_method_by_args(tokens, classStart, csec_token_text_at(tokens, start + 2), start + 4, callClose) : -1;
     if (classStart >= 0 && csec_class_uses_pointer_receiver(tokens, classStart)) {
@@ -1481,17 +1504,14 @@ static bool csec_emit_ptr_instance_call(const char* tokens, int start, int end, 
         !csec_native_token_is(tokens, start + 3, 'O', "(")) return false;
     const int callClose = csec_find_closing_token(tokens, start + 3, end, "(", ")");
     if (callClose != end - 1) return false;
-    const int declaration = csec_find_visible_local(tokens, start, csec_token_text_at(tokens, start));
-    const int declarationEnd = declaration >= 0 ? csec_advance_statement(tokens, declaration, 1000000000) : -1;
-    const int initializer = declaration >= 0 ? csec_find_top_level_operator(tokens, declaration, declarationEnd, 1) : -1;
-    const int instanceStart = initializer + 1;
-    if (initializer < declaration || !csec_native_token_is(tokens, instanceStart, 'K', "new") ||
-        csec_token_kind_at(tokens, instanceStart + 1) != 'I') return false;
-    const char* className = csec_token_text_at(tokens, instanceStart + 1);
-    const int classStart = csec_find_class_declaration(tokens, className);
+    const int classStart = csec_local_instance_class(tokens, start, csec_token_text_at(tokens, start));
     const int methodStart = classStart >= 0 ?
         csec_resolve_class_method_by_args(tokens, classStart, csec_token_text_at(tokens, start + 2), start + 4, callClose) : -1;
-    if (methodStart < 0 || std::strcmp(csec_function_return_type_at(tokens, methodStart), "String") != 0) return false;
+    if (methodStart < 0) return false;
+    const char* resultType = csec_function_return_type_at(tokens, methodStart);
+    const int resultClass = csec_find_class_declaration(tokens, resultType);
+    if (std::strcmp(resultType, "String") != 0 &&
+        (resultClass < 0 || !csec_class_uses_pointer_receiver(tokens, resultClass))) return false;
 
     const bool pointerReceiver = csec_class_uses_pointer_receiver(tokens, classStart);
     // A scalar-receiver class that carries constructor state would need those values passed to
@@ -1525,6 +1545,11 @@ static bool csec_emit_ptr_instance_call(const char* tokens, int start, int end, 
             }
             argumentStart = cursor + 1;
         }
+    }
+    if (resultClass >= 0) {
+        body += "  " + resultName + ".slot = alloca %class." + resultType + "\n";
+        if (!arguments.empty()) arguments += ", ";
+        arguments += "ptr " + resultName + ".slot";
     }
     output = body + "  " + resultName + " = call ptr @" + csec_class_method_symbol(tokens, classStart, methodStart) +
         "(" + arguments + ")\n";

@@ -368,6 +368,12 @@ static std::string csec_emit_string_index(const char* tokens, int start, int end
 }
 } // extern "C++"
 
+static int csec_method_result_class(const char* tokens, int method) {
+    if (method < 0 || csec_enclosing_class_declaration(tokens, method) < 0) return -1;
+    const int owner = csec_find_class_declaration(tokens, csec_function_return_type_at(tokens, method));
+    return owner >= 0 && csec_class_uses_pointer_receiver(tokens, owner) ? owner : -1;
+}
+
 static int csec_operator_result_class(const char* tokens, int function) {
     if (function < 0 || std::strncmp(csec_token_text_at(tokens, function + 1), "__tess_op_", 10) != 0) return -1;
     return csec_find_class_declaration(tokens, csec_function_return_type_at(tokens, function));
@@ -390,25 +396,43 @@ static std::string csec_emit_ptr_expression(const char* tokens, int start, int e
         --end;
     }
     if (csec_native_token_is(tokens, start, 'K', "new") && csec_native_token_is(tokens, start + 2, 'O', "(")) {
-        const int function = csec_enclosing_function_declaration(tokens, start);
-        const int owner = csec_operator_result_class(tokens, function);
-        if (owner >= 0 && std::strcmp(csec_top_level_decl_name(tokens, owner), csec_token_text_at(tokens, start+1)) == 0) {
-            const auto fields = csec_class_constructor_params(tokens, owner);
-            const int close = csec_find_closing_token(tokens, start+2, end, "(", ")");
-            std::string code;
-            size_t slot = 0;
-            int arg = start+3;
-            for (int i = arg; i <= close && slot < fields.size(); ++i) {
-                if (i != close && !csec_is_argument_separator(tokens, close, i)) continue;
-                const std::string value = resultName + ".field" + std::to_string(slot);
-                const std::string type = csec_llvm_type_for_name(fields[slot].second);
-                code += csec_emit_value_of_llvm_type(tokens, arg, i, type, value);
-                code += "  " + value + ".slot = getelementptr inbounds %class." + csec_top_level_decl_name(tokens, owner) +
-                    ", ptr %op.result, i32 0, i32 " + std::to_string(slot++) + "\n";
-                code += "  store " + type + " " + value + ", ptr " + value + ".slot\n";
-                arg = i+1;
+        const int owner = csec_find_class_declaration(tokens, csec_token_text_at(tokens, start+1));
+        const int close = csec_find_closing_token(tokens, start+2, end, "(", ")");
+        if (owner >= 0 && close > start+2 && csec_class_uses_pointer_receiver(tokens, owner)) {
+            int function = csec_enclosing_function_declaration(tokens, start);
+            if (function < 0 && csec_native_token_is(tokens, start-1, 'O', "=")) {
+                for (int i = start - 2; i >= 0; --i) {
+                    if (csec_native_token_is(tokens, i, 'K', "def")) { function = i; break; }
+                    if (csec_native_token_is(tokens, i, 'O', "{") || csec_native_token_is(tokens, i, 'O', ";")) break;
+                }
             }
-            return code + "  " + resultName + " = getelementptr i8, ptr %op.result, i32 0\n";
+            const bool returned = resultName.rfind("%ret", 0) == 0 && resultName.find(".arg") == std::string::npos &&
+                (csec_operator_result_class(tokens, function) == owner || csec_method_result_class(tokens, function) == owner);
+            const std::string object = returned ? "op.result" : resultName.substr(1) + ".object";
+            const std::string className = csec_top_level_decl_name(tokens, owner);
+            std::string code;
+            if (!returned) code += "  %" + object + " = alloca %class." + className + "\n";
+            std::vector<CsecConstructorField> fields;
+            const auto params = csec_class_constructor_params(tokens, owner, &fields);
+            auto args = csec_call_argument_ranges(tokens, start + 2, close);
+            int index = 0;
+            for (const auto& param : params) {
+                int first = fields[index].defaultStart, last = fields[index].end;
+                if (index < static_cast<int>(args.size())) {
+                    first = args[index].first;
+                    last = args[index].second;
+                    if (csec_native_token_is(tokens, first + 1, 'O', "=")) first += 2;
+                }
+                const auto type = std::string(csec_llvm_type_for_name(param.second));
+                const std::string value = resultName + ".ctor." + std::to_string(index);
+                const std::string slot = resultName + ".field." + std::to_string(index);
+                code += csec_emit_value_of_llvm_type(tokens, first, last, type, value);
+                code += "  " + slot + " = getelementptr inbounds %class." + className +
+                    ", ptr %" + object + ", i32 0, i32 " + std::to_string(index++) + "\n";
+                code += "  store " + type + " " + value + ", ptr " + slot + "\n";
+            }
+            code += csec_emit_class_field_initializers(tokens, owner, className, object, resultName.substr(1), index);
+            return code + "  " + resultName + " = getelementptr i8, ptr %" + object + ", i32 0\n";
         }
     }
     {

@@ -47,7 +47,38 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
         if (next <= cursor) break;
         const bool declaration = csec_native_token_is(tokens, cursor, 'K', "val") ||
             csec_native_token_is(tokens, cursor, 'K', "var");
-        if (csec_native_token_is(tokens, cursor, 'K', "if")) {
+        const int match = declaration || csec_native_token_is(tokens, cursor, 'K', "return") ?
+            -1 : csec_find_top_level_match(tokens, cursor, next);
+        if (match > cursor && csec_native_token_is(tokens, match + 1, 'O', "{") &&
+            csec_find_top_level_operator(tokens, cursor, match, 1) < 0) {
+            const int end = csec_find_closing_token(tokens, match + 1, next, "{", "}");
+            const auto label = "match." + std::to_string(cursor);
+            output += csec_emit_i32_expression(tokens, cursor, match, "%" + label + ".subject");
+            for (int arm = match + 2; arm < end;) {
+                if (!csec_native_token_is(tokens, arm, 'K', "case")) { ++arm; continue; }
+                const int arrow = csec_find_token_text_in_range(tokens, arm + 1, end, "=>");
+                if (arrow < 0) break;
+                const bool block = csec_native_token_is(tokens, arrow + 1, 'O', "{");
+                const int finish = block ? csec_find_closing_token(tokens, arrow + 1, end, "{", "}") :
+                    csec_advance_statement(tokens, arrow + 1, end);
+                if (finish <= arrow + 1) break;
+                const auto branch = label + "." + std::to_string(arm);
+                const bool fallback = csec_native_token_is(tokens, arm + 1, 'I', "_");
+                if (!fallback) {
+                    output += csec_emit_i32_expression(tokens, arm + 1, arrow, "%" + branch + ".pattern");
+                    output += "  %" + branch + ".test = icmp eq i32 %" + label + ".subject, %" + branch + ".pattern\n";
+                    output += "  br i1 %" + branch + ".test, label %" + branch + ".body, label %" + branch + ".next\n";
+                    output += branch + ".body:\n";
+                }
+                const auto body = csec_generate_llvm_flat_body_typed(tokens, arrow + (block ? 2 : 1), finish, resultType);
+                output += body;
+                if (!csec_body_is_terminated(body)) output += "  br label %" + label + ".end\n";
+                output += branch + ".next:\n";
+                if (fallback) break;
+                arm = finish + (block ? 1 : 0);
+            }
+            output += "  br label %" + label + ".end\n" + label + ".end:\n";
+        } else if (csec_native_token_is(tokens, cursor, 'K', "if")) {
             const int openParen = csec_find_statement_paren_start(tokens, cursor, next);
             const int closeParen = csec_find_statement_paren_end(tokens, cursor, next);
             const int thenOpen = csec_find_statement_block_start(tokens, cursor, next);
@@ -404,6 +435,23 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             const std::string name = csec_token_text_at(tokens, cursor);
             const std::string storage = csec_lookup_visible_storage_name(tokens, cursor, name.c_str());
             const std::string value = "%" + name + ".assign." + std::to_string(cursor);
+            if (csec_native_token_is(tokens, cursor + 2, 'O', "[") ||
+                (csec_native_token_is(tokens, cursor + 2, 'K', "new") && csec_native_token_is(tokens, cursor + 4, 'O', "["))) {
+                std::string array;
+                if (csec_visible_i1_array(tokens, cursor, name.c_str())) array = csec_emit_i1_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_i8_array(tokens, cursor, name.c_str())) array = csec_emit_i8_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_i16_array(tokens, cursor, name.c_str())) array = csec_emit_i16_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_i64_array(tokens, cursor, name.c_str())) array = csec_emit_i64_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_f32_array(tokens, cursor, name.c_str())) array = csec_emit_f32_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_f64_array(tokens, cursor, name.c_str())) array = csec_emit_f64_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_ptr_array(tokens, cursor, name.c_str())) array = csec_emit_ptr_array_local(tokens, cursor, next, storage);
+                else if (csec_visible_i32_array(tokens, cursor, name.c_str())) array = csec_emit_i32_array_local(tokens, cursor, next, storage);
+                if (!array.empty()) {
+                    output += array;
+                    cursor = csec_expression_ast_skip_trivia(tokens, next);
+                    continue;
+                }
+            }
             const bool boolean = csec_is_boolean_local(tokens, cursor, name.c_str()) ||
                 csec_is_boolean_class_constructor_param(tokens, cursor, name.c_str());
             const bool floating = csec_is_float_local(tokens, cursor, name.c_str()) ||
@@ -427,7 +475,15 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
                 if (declaration >= 0) {
                     const int declarationEnd = csec_advance_statement(tokens, declaration, 1000000000);
                     const int initializer = csec_find_top_level_operator(tokens, declaration, declarationEnd, 1);
-                    wideLocal = csec_is_i64_type_name(csec_c_local_type(tokens, declaration, declarationEnd, initializer));
+                    const auto localType = csec_c_local_type(tokens, declaration, declarationEnd, initializer);
+                    const std::string width = csec_llvm_type_for_name(localType);
+                    if (width == "i8" || width == "i16") {
+                        output += csec_emit_value_of_llvm_type(tokens, cursor + 2, next, width, value);
+                        output += "  store " + width + " " + value + ", ptr %" + storage + "\n";
+                        cursor = csec_expression_ast_skip_trivia(tokens, next);
+                        continue;
+                    }
+                    wideLocal = csec_is_i64_type_name(localType);
                 } else {
                     const int function = csec_enclosing_function_declaration(tokens, cursor);
                     if (function >= 0) {
@@ -742,6 +798,17 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E';) {
         const int next = csec_advance_top_level_decl(tokens, cursor);
         if (next <= cursor) break;
+        if (std::strcmp(csec_top_level_decl_kind(tokens, cursor), "class") == 0 &&
+            csec_class_uses_pointer_receiver(tokens, cursor)) {
+            const std::string className = csec_top_level_decl_name(tokens, cursor);
+            const std::string layout = csec_class_i32_layout(tokens, cursor);
+            if (csec_string_builder_append(builder, ("%class." + className + " = type { " + layout + " }\n\n").c_str()) != 0) return -1;
+        }
+        cursor = next;
+    }
+    for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E';) {
+        const int next = csec_advance_top_level_decl(tokens, cursor);
+        if (next <= cursor) break;
         const char* declarationKind = csec_top_level_decl_kind(tokens, cursor);
         if (std::strcmp(declarationKind, "external-function") == 0 && csec_decl_has_intrinsic_attribute(tokens, cursor)) {
             // An intrinsic declaration only enables the built-in lowering; it has no symbol.
@@ -768,11 +835,6 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
                 }
             }
         } else if (std::strcmp(declarationKind, "class") == 0) {
-            const std::string className = csec_top_level_decl_name(tokens, cursor);
-            if (csec_class_uses_pointer_receiver(tokens, cursor)) {
-                const std::string layout = csec_class_i32_layout(tokens, cursor);
-                if (layout.empty() || csec_string_builder_append(builder, ("%class." + className + " = type { " + layout + " }\n\n").c_str()) != 0) return -1;
-            }
             const int classBody = csec_find_decl_body_start(tokens, cursor);
             const int classEnd = csec_find_decl_body_end(tokens, classBody);
             // Expression-bodied methods do not always have a statement boundary before the

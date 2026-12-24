@@ -429,9 +429,9 @@ static std::string csec_emit_ptr_array_index(const char* tokens, int start, int 
         "  " + resultName + " = load ptr, ptr " + element + "\n";
 }
 
-static std::string csec_emit_i32_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_i32_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -439,7 +439,7 @@ static std::string csec_emit_i32_array_local(const char* tokens, int declaration
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -487,9 +487,9 @@ static std::string csec_emit_i32_array_local(const char* tokens, int declaration
     return output;
 }
 
-static std::string csec_emit_i1_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_i1_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -497,7 +497,7 @@ static std::string csec_emit_i1_array_local(const char* tokens, int declaration,
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -543,9 +543,9 @@ static std::string csec_emit_i1_array_local(const char* tokens, int declaration,
     return output;
 }
 
-static std::string csec_emit_i8_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_i8_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -553,7 +553,7 @@ static std::string csec_emit_i8_array_local(const char* tokens, int declaration,
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -599,9 +599,9 @@ static std::string csec_emit_i8_array_local(const char* tokens, int declaration,
     return output;
 }
 
-static std::string csec_emit_i16_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_i16_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -609,7 +609,7 @@ static std::string csec_emit_i16_array_local(const char* tokens, int declaration
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -655,9 +655,9 @@ static std::string csec_emit_i16_array_local(const char* tokens, int declaration
     return output;
 }
 
-static std::string csec_emit_i64_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_i64_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -665,7 +665,7 @@ static std::string csec_emit_i64_array_local(const char* tokens, int declaration
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -711,9 +711,9 @@ static std::string csec_emit_i64_array_local(const char* tokens, int declaration
     return output;
 }
 
-static std::string csec_emit_f32_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_f32_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -721,7 +721,7 @@ static std::string csec_emit_f32_array_local(const char* tokens, int declaration
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -767,9 +767,9 @@ static std::string csec_emit_f32_array_local(const char* tokens, int declaration
     return output;
 }
 
-static std::string csec_emit_f64_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_f64_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
@@ -777,7 +777,7 @@ static std::string csec_emit_f64_array_local(const char* tokens, int declaration
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
 
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";
@@ -823,16 +823,16 @@ static std::string csec_emit_f64_array_local(const char* tokens, int declaration
     return output;
 }
 
-static std::string csec_emit_ptr_array_local(const char* tokens, int declaration, int end) {
-    const std::string name = csec_token_text_at(tokens, declaration + 1);
-    const std::string storage = name + ".addr." + std::to_string(declaration);
+static std::string csec_emit_ptr_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+    const std::string name = csec_token_text_at(tokens, declaration + target.empty());
+    const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
     const int valueStart = initializer + 1;
     const bool allocated = csec_native_token_is(tokens, valueStart, 'K', "new");
     const int open = allocated ? valueStart + 2 : valueStart;
     const int close = csec_find_closing_token(tokens, open, end, "[", "]");
     if (initializer < declaration || close < open) return "";
-    std::string output = "  %" + storage + " = alloca ptr\n";
+    std::string output = target.empty() ? "  %" + storage + " = alloca ptr\n" : "";
     const std::string countBase = "%" + name + ".count." + std::to_string(declaration);
     std::string count = countBase;
     if (allocated) output += "  " + count + " = add i32 0, 1\n";

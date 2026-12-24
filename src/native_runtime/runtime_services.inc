@@ -16,7 +16,8 @@ char* csec_generate_llvm_function_definition(const char* tokens, int declStart) 
     output += symbolName;
     output += "(";
     output += csec_function_llvm_param_list(tokens, declStart);
-    if (csec_operator_result_class(tokens, declStart) >= 0) output += ", ptr %op.result";
+    if (csec_operator_result_class(tokens, declStart) >= 0 || csec_method_result_class(tokens, declStart) >= 0)
+        output += output.back() == '(' ? "ptr %op.result" : ", ptr %op.result";
     output += ") {\nentry:\n";
     output += csec_function_llvm_param_allocas(tokens, declStart);
 
