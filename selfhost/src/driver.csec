@@ -797,7 +797,7 @@ def nativeOnlyFeature(tokens: String): String {
             if ((strEq(text, "val") or strEq(text, "var")) and
                 tokenIs(tokens, next + 1, kindOperator(), "=") and
                 tokenIs(tokens, next + 2, kindOperator(), "[") and
-                tokenIs(tokens, next + 3, kindOperator(), "]")) {
+                tokenIs(tokens, next + 3, kindOperator(), "]") and !tokenIs(tokens, next + 4, kindOperator(), "(")) {
                 return "an empty array literal without an explicit Array element type";
             }
             if (tokenIs(tokens, cursor, kindKeyword(), "match") and tokenIs(tokens, next, kindOperator(), "{")) {

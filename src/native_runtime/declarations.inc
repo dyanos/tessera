@@ -114,6 +114,10 @@ struct SelfhostDeclarations {
                 if (word[end] == "->") --end;
                 while (end > 0 && word[end] != ")" && word[end] != "{" && word[end] != "}" &&
                        word[end] != ";" && word[end] != "=") --end;
+                while (end > 0 && word[end] == ")" && opens.count(end) && opens.at(end) > 0 &&
+                       (word[opens.at(end) - 1] == ":" || word[opens.at(end) - 1] == "=>")) {
+                    end = opens.at(end) - 2;
+                }
                 if (end > 0 && word[end] == ")" && opens.count(end)) {
                     int p = opens.at(end);
                     if (word[i - 1] == "->" || (p >= 2 && word[p - 2] == "def")) {
@@ -292,10 +296,121 @@ struct SelfhostDeclarations {
         return false;
     }
 
+    std::unordered_map<int, int> literalBodies;
+    std::unordered_map<int, int> typedInitializers;
+    struct ReturnedLambda {
+        std::string name;
+        int open, end;
+    };
+    std::unordered_map<int, ReturnedLambda> returnedLambdas;
+    std::unordered_map<int, std::vector<int>> inlineArguments;
+    std::unordered_map<int, std::string> inlineNames;
+    std::unordered_map<int, std::vector<int>> boundLambdas;
+    std::unordered_map<int, int> aliases;
+
+    void indexLambda(int open) {
+        const int params = close[open] + 1;
+        if (word[params] != "(") return;
+        const int arrow = close[params] + 1;
+        if (word[arrow] != "->" || word[arrow + 1] != "{") return;
+        literalBodies[open] = arrow + 1;
+        const int args = parent[open];
+        if (args < 2 || word[args] != "(" || csec_token_kind_at(input, args - 1) != 'I' ||
+            (open != args + 1 && word[open - 1] != ",")) return;
+        const int after = close[arrow + 1] + 1;
+        if (after != close[args] && word[after] != ",") return;
+        const int scope = parent[args];
+        if (scope < 0 || word[scope] != "{") return;
+        int statement = args - 1;
+        if (word[statement - 1] == "return") --statement;
+        else if (typedInitializers.count(statement)) statement = typedInitializers.at(statement) - 1;
+        else if (statement >= 3 && word[statement - 1] == "=") {
+            statement -= 2;
+            if (word[statement - 1] == "val" || word[statement - 1] == "var") --statement;
+        } else if (statement != scope + 1 && word[statement - 1] != ";" && word[statement - 1] != "}") return;
+        inlineNames[open] = fresh("__inline_lambda_" + std::to_string(open));
+        inlineArguments[statement].push_back(open);
+    }
+
+    void checkEscapingLambda(int open, std::unordered_map<int, bool>& visited) {
+        if (visited[open]) return;
+        visited[open] = true;
+        const int body = literalBodies.at(open);
+        for (int i = open + 1; i < close[open]; ++i) {
+            if (word[i] == "&") {
+                error = "a lambda that captures by reference cannot escape";
+                return;
+            }
+        }
+        for (int i = body + 1; i < close[body] && error.empty(); ++i) {
+            if (csec_token_kind_at(input, i) != 'I' || word[i - 1] == "." || label(i)) continue;
+            int ref = lookup(i);
+            while (aliases.count(ref)) ref = aliases.at(ref);
+            if (ref < 0 || ref >= open) continue;
+            auto found = boundLambdas.find(ref);
+            if (found != boundLambdas.end()) {
+                for (int capture : found->second) checkEscapingLambda(capture, visited);
+                continue;
+            }
+            int value = ref + 1;
+            if (word[value] == ":") {
+                if (names.count(word[value + 1]) || word[value + 1] == "Array" || word[value + 1] == "Vector") {
+                    error = "cannot capture a stack object in a returned lambda: " + word[ref];
+                    return;
+                }
+                value += 2;
+            }
+            if (word[value] == "=" && (word[value + 1] == "new" ||
+                (word[value + 1] == "[" && !literalBodies.count(value + 1)))) {
+                error = "cannot capture a stack object in a returned lambda: " + word[ref];
+                return;
+            }
+        }
+    }
+
+    void prepareLambdas() {
+        const int n = static_cast<int>(close.size());
+        std::unordered_map<int, bool> visited;
+        for (int i = 1; i + 1 < n && error.empty(); ++i) {
+            const bool returning = word[i] == "return";
+            if (!returning && word[i] != "=") continue;
+            int value = i + 1;
+            const int end = close[value] + 1;
+            if (word[value] == "(" && (word[end] == ";" || word[end] == "}")) {
+                while (word[value] == "(") ++value;
+            }
+            if (value >= n) continue;
+            const bool literal = literalBodies.count(value) != 0;
+            const int after = literal ? close[literalBodies.at(value)] + 1 : value + 1;
+            if (value > i + 1 && after + (value - i - 1) != end) continue;
+            if (!literal && (csec_token_kind_at(input, value) != 'I' ||
+                (word[end] != ";" && word[end] != "}"))) continue;
+            if (!returning) {
+                const int id = typedInitializers.count(i + 1) ? typedInitializers.at(i + 1) : lookup(i - 1);
+                if (id < 0) continue;
+                if (literal) boundLambdas[id].push_back(value);
+                else if (id == i - 1 || typedInitializers.count(i + 1)) {
+                    const int source = lookup(value);
+                    if (source >= 0 && source < id) aliases[id] = source;
+                }
+            } else if (literal) {
+                checkEscapingLambda(value, visited);
+                returnedLambdas.emplace(i, ReturnedLambda{fresh("__returned_lambda_" + std::to_string(i)),
+                    value, value == i + 1 ? after : end});
+            } else {
+                int ref = lookup(value);
+                while (aliases.count(ref)) ref = aliases.at(ref);
+                if (boundLambdas.count(ref))
+                    for (int open : boundLambdas.at(ref)) checkEscapingLambda(open, visited);
+            }
+        }
+    }
+
     void collect() {
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n && error.empty(); ++i) {
             const int scope = parent[i];
+            if (word[i] == "[") indexLambda(i);
             if (word[i] == "class" || word[i] == "struct") {
                 if (scope != -1 && !owners.count(scope)) continue;
                 int body = i + 2;
@@ -327,6 +442,7 @@ struct SelfhostDeclarations {
             else if (csec_token_kind_at(input, i + 3) != 'I') continue;
             while (j < n && word[j] == ".") j += 2;
             if (j < n && word[j] == "[") j = close[j] + 1;
+            if (j < n && word[j] == "=") typedInitializers[j + 1] = i + 1;
             if (j < n && word[j] != ";" && word[j] != "}" && csec_token_kind_at(input, j) != 'K' &&
                 csec_token_kind_at(input, j) != 'I') continue;
             if (word[i] == "var" || scope < 0) { error = "initializer required for " + word[i + 1]; return; }
@@ -349,8 +465,9 @@ struct SelfhostDeclarations {
         if (!error.empty()) return;
         bool nested = false;
         for (const auto& pair : types) if (parent[pair.first] >= 0) nested = true;
-        if (deferred.empty() && skip.empty() && !nested) return;
+        if (deferred.empty() && skip.empty() && !nested && literalBodies.empty()) return;
         indexBindings();
+        if (!literalBodies.empty()) prepareLambdas();
         if (nested) validateCaptures();
         for (auto [id, start] : deferred) {
             flow(start, close[parent[id]], id, empty);
@@ -448,6 +565,33 @@ struct SelfhostDeclarations {
         while (i < end) {
             if (terminators.count(i)) op(";");
             if (skip.count(i)) { i = skip.at(i); continue; }
+            if (inlineArguments.count(i)) {
+                for (int open : inlineArguments.at(i)) {
+                    csec_token_builder_append(out, 'K', "val");
+                    csec_token_builder_append(out, 'I', inlineNames.at(open).c_str());
+                    op("=");
+                    op("[");
+                    emit(out, open + 1, close[literalBodies.at(open)] + 1, path);
+                    op(";");
+                }
+            }
+            if (inlineNames.count(i)) {
+                csec_token_builder_append(out, 'I', inlineNames.at(i).c_str());
+                i = close[literalBodies.at(i)] + 1;
+                continue;
+            }
+            if (returnedLambdas.count(i)) {
+                const auto& result = returnedLambdas.at(i);
+                csec_token_builder_append(out, 'K', "val");
+                csec_token_builder_append(out, 'I', result.name.c_str());
+                op("=");
+                emit(out, result.open, close[literalBodies.at(result.open)] + 1, path);
+                op(";");
+                csec_token_builder_append(out, 'K', "return");
+                csec_token_builder_append(out, 'I', result.name.c_str());
+                i = result.end;
+                continue;
+            }
             if (types.count(i)) {
                 auto& t = types.at(i);
                 if (!path.empty()) { i = t.end + 1; continue; }
@@ -519,7 +663,8 @@ char* csec_prepare_declarations(char* tokens) {
         tokens[0] = 0;
         return tokens;
     }
-    bool rewrite = !pass.renames.empty() || !pass.skip.empty() || !pass.terminators.empty();
+    bool rewrite = !pass.returnedLambdas.empty() || !pass.inlineNames.empty() ||
+        !pass.renames.empty() || !pass.skip.empty() || !pass.terminators.empty();
     for (const auto& item : pass.types) if (pass.parent[item.first] >= 0) rewrite = true;
     if (!rewrite) return tokens;
     auto out = csec_token_builder_new();
