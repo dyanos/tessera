@@ -2780,13 +2780,7 @@ def generateLLVMScopedBodyI32(tokens: String, bodyStart: Int, bodyEnd: Int, loop
             else if (strEq(localDeclarationType(tokens, cursor, next), "Nat")) {
                 csec_string_builder_append(builder, generateLLVMLocalNat(tokens, cursor, next));
             }
-            if (strEq(irTypeName(localDeclarationType(tokens, cursor, next)), "ptr") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Int") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Boolean") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Double") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Long") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Char") and
-                !strEq(localDeclarationType(tokens, cursor, next), "Nat")) {
+            else if (strEq(irTypeName(localDeclarationType(tokens, cursor, next)), "ptr")) {
                 csec_string_builder_append(builder, generateLLVMLocalPtr(tokens, cursor, next));
             }
         }
@@ -3225,16 +3219,16 @@ def generateLLVMMainBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int):
                 strEq(localDeclarationType(tokens, cursor, next), "unknown")) {
                 csec_string_builder_append(builder, generateLLVMLocalI32(tokens, cursor, next));
             }
-            if (strEq(localDeclarationType(tokens, cursor, next), "Boolean")) {
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Boolean")) {
                 csec_string_builder_append(builder, generateLLVMLocalI1(tokens, cursor, next));
             }
-            if (strEq(localDeclarationType(tokens, cursor, next), "Double")) {
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Double")) {
                 csec_string_builder_append(builder, generateLLVMLocalF64(tokens, cursor, next));
             }
-            if (strEq(localDeclarationType(tokens, cursor, next), "Long")) {
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Long")) {
                 csec_string_builder_append(builder, generateLLVMLocalI64(tokens, cursor, next));
             }
-            if (strEq(localDeclarationType(tokens, cursor, next), "Char")) {
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Char")) {
                 csec_string_builder_append(builder, generateLLVMLocalI8(tokens, cursor, next));
             }
             else if (strEq(localDeclarationType(tokens, cursor, next), "Nat")) {

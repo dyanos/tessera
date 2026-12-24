@@ -2148,6 +2148,7 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
 void TypeChecker::visit(ForStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
+    if (node.tokenStream) node.tokenStream->accept(*this);
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
     }
@@ -4394,11 +4395,12 @@ void TypeChecker::visit(ReduceStatementNode& node) {
             reportError("Type error: preduce(" + node.backend + ") is reserved but parallel reduction lowering is not implemented yet");
         }
     }
+    if (node.initialValue) node.initialValue->accept(*this);
+    std::unique_ptr<Type> accType = node.initialValue ? node.initialValue->getType() : std::make_unique<UnknownType>();
     cg.symbolTable.enterScope();
     enterOwnershipScope();
     bindVariable(node.variable, elementType, false);
     declareOwnership(node.variable, elementType);
-    std::unique_ptr<Type> accType = node.initialValue ? node.initialValue->getType() : std::make_unique<UnknownType>();
     bindVariable(node.accumulatorVariable, accType, true);
     declareOwnership(node.accumulatorVariable, accType);
     forgetMutableShapes();
@@ -4407,9 +4409,6 @@ void TypeChecker::visit(ReduceStatementNode& node) {
         node.body->accept(*this);
     }
     forgetMutableShapes();
-    if (node.initialValue) {
-        node.initialValue->accept(*this);
-    }
     checkTypeResolved(node.getType(), "reduce statement");
     exitOwnershipScope();
     cg.symbolTable.exitScope();

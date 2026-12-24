@@ -130,6 +130,8 @@ llvm::Value* ReduceStatementNode::codegen() {
         return nullptr;
     }
 
+    auto initValType = initialValue->getType();
+
     // Allocate all variables before the loop
     llvm::Value* accPtr = cg.createEntryAlloca(initValue->getType(), "acc");
     cg.builder.CreateStore(initValue, accPtr);
@@ -145,7 +147,6 @@ llvm::Value* ReduceStatementNode::codegen() {
         variable, std::move(varType), varPtr, false, SymbolType::VARIABLE));
 
     // Expose accumulator in scope. Legacy reduce uses "$acc"; preduce names it explicitly.
-    auto initValType = initialValue->getType();
     auto accType = initValType ? initValType->clone() : std::make_unique<UnknownType>();
     cg.symbolTable.addSymbol(accumulatorVariable, std::make_unique<Symbol>(
         accumulatorVariable, std::move(accType), accPtr, true, SymbolType::VARIABLE));

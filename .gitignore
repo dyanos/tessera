@@ -44,6 +44,7 @@
 *.pdb
 .claude/
 .cr/
+.cache/
 
 # CMake build tree (out-of-source)
 build_cmake/
