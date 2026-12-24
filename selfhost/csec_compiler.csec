@@ -4668,8 +4668,9 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
     val split = chainDot(tokens, start, dot);
     if (split > start and strEq(tokenTextAt(tokens, split + 1), "split")) {
         input = "ptr";
-        code = generateLLVMExpressionPtr(tokens, start, split, r + ".text") +
-            generateLLVMExpressionPtr(tokens, split + 3, dot - 1, r + ".separator") +
+        val sourceCode: String = generateLLVMExpressionPtr(tokens, start, split, r + ".text");
+         val separatorCode: String = generateLLVMExpressionPtr(tokens, split + 3, dot - 1, r + ".separator");
+         code = sourceCode + separatorCode +
             "  " + source + " = call ptr @csec_string_split(ptr " + r + ".text, ptr " + r + ".separator)\n";
         release = "  call void @csec_rc_release(ptr " + item + ")\n";
         cleanup = "  call i64 @csec_array_untrack(ptr " + source + ")\n" +
@@ -4683,7 +4684,8 @@ def generateArrayMap(tokens: String, start: Int, dot: Int, end: Int, r: String):
     if (strEq(tokenTextAt(tokens, dot + 1), "filter")) {
         length = "0";
         index = r + ".kept";
-        bodyCode = generateLLVMConditionI1(tokens, body, end - 1, r + ".keep") +
+        val keepCode: String = generateLLVMConditionI1(tokens, body, end - 1, r + ".keep");
+         bodyCode = keepCode +
             "  " + index + " = load i64, ptr " + r + ".header\n" +
             "  " + r + ".inc = zext i1 " + r + ".keep to i64\n" +
             "  " + r + ".count = add i64 " + index + ", " + r + ".inc\n" +

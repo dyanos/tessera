@@ -10,7 +10,7 @@ $compilerPath = Join-Path $repoRoot $Compiler
 $selfhostSource = Join-Path $PSScriptRoot "csec_compiler.csec"
 $inputSource = Join-Path $PSScriptRoot "input.csec"
 $llvmSubsetSource = Join-Path $PSScriptRoot "llvm_subset.csec"
-$binDir = Join-Path $repoRoot "x64\Debug"
+$binDir = Split-Path -Parent $compilerPath
 $selfhostExe = Join-Path $binDir "csec_selfhost_bootstrap.exe"
 $bootInputLl = Join-Path $PSScriptRoot "boot_input.ll"
 $bootSubsetAst = Join-Path $PSScriptRoot "boot_subset.ast"
@@ -30,6 +30,9 @@ if (-not (Test-Path $Clang)) {
     Write-Error "Clang not found: $Clang"
 }
 $runtimeLibPath = $RuntimeLib
+if ($runtimeLibPath.Length -eq 0) {
+    $runtimeLibPath = Join-Path $binDir "System.Native.lib"
+}
 if ($runtimeLibPath.Length -gt 0 -and -not [System.IO.Path]::IsPathRooted($runtimeLibPath)) {
     $runtimeLibPath = Join-Path $repoRoot $runtimeLibPath
 }
@@ -144,12 +147,26 @@ $clangArgs += @("-o", $bootSubsetExe)
 Invoke-Checked $Clang $clangArgs
 Invoke-CheckedWithRetry $bootSubsetExe @() 10
 
-$declarationsIr = Join-Path $binDir "declarations_smoke.ll"
-Invoke-Checked $selfhostExe @((Join-Path $PSScriptRoot "declarations_smoke.csec"), $declarationsIr, "llvm")
-Invoke-Checked $compilerPath @("--run-ir", $declarationsIr) 22
-& $selfhostExe (Join-Path $PSScriptRoot "declarations_error.csec") $declarationsIr llvm
-if ($LASTEXITCODE -ne 1) {
-    Write-Error "Expected an uninitialized local error."
+$stage2Ir = Join-Path $binDir "csec_selfhost_stage2.ll"
+$stage2Exe = Join-Path $binDir "csec_selfhost_stage2.exe"
+Invoke-Checked $selfhostExe @($selfhostSource, $stage2Ir, "llvm")
+Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, "-o", $stage2Exe)
+foreach ($stage in @($selfhostExe, $stage2Exe)) {
+    $declarationsIr = "$stage.declarations.ll"
+    Invoke-Checked $stage @((Join-Path $PSScriptRoot "declarations_smoke.csec"), $declarationsIr, "llvm")
+    Invoke-Checked $compilerPath @("--run-ir", $declarationsIr) 22
+    $savedPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $diagnostic = & $stage (Join-Path $PSScriptRoot "declarations_error.csec") "$stage.invalid.ll" llvm 2>&1 | Out-String
+        $status = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $savedPreference
+    }
+    if ($status -ne 1 -or $diagnostic -notmatch "initializ") {
+        Write-Error "Expected an uninitialized local error from $stage."
+    }
 }
 
 Write-Host "Native selfhost bootstrap verification passed."
