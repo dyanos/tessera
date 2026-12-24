@@ -705,9 +705,12 @@ void TypeChecker::releaseBorrow(ASTNode* expression) {
         [expression](const Borrow& borrow) { return borrow.expression == expression; }), borrows.end());
 }
 
+static bool isAssignableType(const Type* target, const Type* source);
+
 void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNode>>& arguments,
                                          const std::vector<std::unique_ptr<Type>>& parameterTypes,
                                          const std::string& callName) {
+    const bool closureCall = !dynamic_cast<const FunctionSymbol*>(CodeGenerator::getInstance().symbolTable.lookup(callName));
     for (size_t i = 0; i < arguments.size(); ++i) {
         ASTNode* arg = arguments[i].get();
         Type* paramType = i < parameterTypes.size() && parameterTypes[i] ? parameterTypes[i].get() : nullptr;
@@ -721,6 +724,11 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
         // with no other owner, so it moves implicitly and needs no marker (as in Rust).
         const bool argIsNamedValue = arg && !identifierName(arg).empty();
 
+        if (closureCall && !argIsBorrow && !argIsMove && !isAssignableType(paramType, argType.get())) {
+            reportError("Type error: argument " + std::to_string(i + 1) + " to '" + callName +
+                        "' has type '" + argType->getName() + "', expected '" + paramType->getName() + "'",
+                        paramType, argType.get());
+        }
         if (paramType && paramType->getKind() == Type::Kind::FUNCTION &&
             argType && argType->getKind() == Type::Kind::FUNCTION && !paramType->equals(*argType)) {
             const auto overloads = CodeGenerator::getInstance().symbolTable.functionOverloads(callName);
@@ -1018,6 +1026,8 @@ void TypeChecker::foldRequired(std::unique_ptr<ASTNode>& expression, const std::
 static bool isRefcountHandleType(const Type* type);
 
 static bool invalidInitializer(const std::unique_ptr<Type>& declared, const std::unique_ptr<Type>& initType) {
+    if (declared && declared->getKind() == Type::Kind::FUNCTION && initType && initType->getKind() == Type::Kind::FUNCTION)
+        return !declared->equals(*initType);
     return isResolvedType(declared) && isResolvedType(initType) &&
         !declared->equals(initType) &&
         !((declared->getName() == "Bool" && initType->getName() == "Boolean") ||
@@ -2219,8 +2229,6 @@ void TypeChecker::visit(ForStatementNode& node) {
     exitOwnershipScope();
     cg.symbolTable.exitScope();
 }
-
-static bool isAssignableType(const Type* target, const Type* source);
 
 void TypeChecker::visit(ReturnStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);

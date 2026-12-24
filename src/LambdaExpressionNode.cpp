@@ -317,7 +317,7 @@ llvm::Value* LambdaExpressionNode::codegen() {
     paramTypes.push_back(opaquePtr);
     for (auto& arg : arguments) {
         auto paramType = usableLambdaType(arg ? arg->getType() : nullptr);
-        auto* argType = cg.getLLVMType(paramType.get());
+        auto* argType = getABIStorageType(paramType.get());
         if (!argType) {
             std::cerr << "Error: Invalid lambda parameter type" << std::endl;
             return nullptr;
@@ -326,7 +326,7 @@ llvm::Value* LambdaExpressionNode::codegen() {
     }
 
     auto bodyType = usableLambdaType(body ? body->getType() : nullptr);
-    llvm::Type* returnType = bodyType ? cg.getLLVMType(bodyType.get()) : nullptr;
+    llvm::Type* returnType = getABIStorageType(bodyType.get());
     if (!returnType) returnType = llvm::Type::getInt32Ty(cg.context);
 
     llvm::FunctionType* funcType = llvm::FunctionType::get(returnType, paramTypes, false);
@@ -365,20 +365,33 @@ llvm::Value* LambdaExpressionNode::codegen() {
 
     // Bind declared parameters (after the environment argument).
     const unsigned argBase = 1u;
+    cg.enterCleanupScope();
     for (size_t i = 0; i < arguments.size(); ++i) {
         auto* paramNode = static_cast<ParameterNode*>(arguments[i].get());
         auto paramType = usableLambdaType(arguments[i] ? arguments[i]->getType() : nullptr);
+        llvm::Value* value = lambdaFunc->getArg(argBase + static_cast<unsigned>(i));
+        if (isStructClassType(paramType.get())) {
+            auto* slot = cg.createEntryAlloca(value->getType(), (paramNode->name + ".addr").c_str());
+            cg.builder.CreateStore(value, slot);
+            value = slot;
+        }
+        if (isStrictOwnership() && paramType->getKind() == Type::Kind::CLASS && !typeIsCopy(paramType.get())) {
+            cg.registerOwnedValueCleanup(value, paramType.get());
+        }
         cg.symbolTable.addSymbol(paramNode->name, std::make_unique<Symbol>(
-            paramNode->name, std::move(paramType), lambdaFunc->getArg(argBase + static_cast<unsigned>(i)), false, SymbolType::VARIABLE));
+            paramNode->name, std::move(paramType), value, false, SymbolType::VARIABLE));
     }
 
     llvm::Value* bodyValue = body ? body->codegen() : nullptr;
     if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
+        if (bodyValue && !returnType->isVoidTy()) cg.releaseFromCurrentScope(bodyValue);
+        cg.emitCurrentScopeCleanups();
         if (bodyValue && !returnType->isVoidTy()) cg.builder.CreateRet(bodyValue);
         else if (!returnType->isVoidTy()) cg.builder.CreateRet(defaultReturnValue(returnType));
         else cg.builder.CreateRetVoid();
     }
 
+    cg.exitCleanupScope();
     cg.symbolTable.exitScope();
     cg.builder.SetInsertPoint(savedBB, savedPoint);
 
