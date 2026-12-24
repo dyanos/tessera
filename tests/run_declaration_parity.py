@@ -2,6 +2,8 @@ import argparse
 import os
 import subprocess
 import tempfile
+from lambda_scalars import examples as scalar_examples
+from lambda_ownership import examples as ownership_examples
 from pathlib import Path
 
 
@@ -9,6 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def examples(experimental):
+    yield from scalar_examples()
+    yield from ownership_examples()
+    yield "higher_order", "def apply(f: (Double) => Double, x: Double): Double { return f(x); } def main(): Int { val g = [=](y: Double) -> { return y + 1.0; }; if (apply(g, 2.5) == 3.5) { return 7; } return 2; }", 7
+    if experimental:
+        yield "late_double", "def main(): Int { val f: (Double) => Double; val y: Double = 1.5; f = [=](x: Double) -> { return x+y; }; if (f(2.0) == 3.5) { return 7; } return 2; }", 7
     for fixture in ("251_nested_types.csec", "252_deferred_val.csec"):
         path = ROOT / "tests/positive/14_language" / fixture
         yield path.stem, path.read_text(encoding="utf8"), 0
