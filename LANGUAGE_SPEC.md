@@ -1269,7 +1269,7 @@ name in one body are an error.
 
 ### 16.4. Deferred local initialization
 
-A local `val name: Type;` may omit its initializer. Before a read, every
+A local `val name: Type;` may omit its initializer, subject to the exceptions below. Before a read, every
 path reaching that read must have initialized the binding. Before assignment,
 every path reaching the assignment must leave it uninitialized. A returning
 branch does not reach the join. Compound assignments read the old value.
@@ -1287,6 +1287,37 @@ A loop cannot initialize a binding declared outside it. A local declared
 inside a loop gets a fresh binding on each iteration. A closure cannot
 initialize a captured binding. Globals, `constexpr` bindings, borrowed
 references, boxes and shared or weak handles require an initializer.
+
+### 16.5. Function-typed val bindings
+
+Function-typed locals and body fields require an initializer by default.
+Both `val f = [=](x: Int) -> { return x; };` and an explicitly annotated
+`val f: (Int) => Int = [=](x: Int) -> { return x; };` are valid.
+Constructor and method parameters still receive their values from the caller.
+
+The experimental option `--experimental-deferred-lambda` permits a typed
+function binding to follow the single-assignment rules in §16.4. A body
+field with no initializer follows the constructor rule in §16.2. The option
+applies to one compiler invocation. Pass it before the program arguments
+to Tessera, or after the output mode to the self-hosted compiler.
+
+```sh
+tess --experimental-deferred-lambda --run example.csec
+csec_selfhost_bootstrap example.csec example.ll llvm --experimental-deferred-lambda
+```
+
+```ts
+def main(): Int {
+    val f: (Int) => Int;
+    val offset = 3;
+    f = [=](x: Int) -> { return x + offset; };
+    return f(2);
+}
+```
+
+The self-hosted LLVM backend supports a subset of lambda signatures.
+The experimental path is tested with integer arguments, integer captures
+and integer results. Enabling it does not change the existing lambda ABI.
 
 ## 17. Numerics
 

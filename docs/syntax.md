@@ -99,7 +99,12 @@ An annotation is still required when there is nothing to infer from, e.g. an emp
 array `val xs: Array[Int] = [];` or dictionary `val d: Dict<String, Int> = {};`, and it wins over the initializer's type
 (`val wide: Long = 1`).
 
-A typed local `val` can be initialized once after its declaration. All paths
+Function-typed `val` bindings require an initializer by default. For example,
+write `val f: (Int) => Int = [=](x: Int) -> { return x * 2; };`.
+Use [the experimental compiler option](../LANGUAGE_SPEC.md#165-function-typed-val-bindings)
+`--experimental-deferred-lambda` to allow a separate assignment.
+
+Other eligible typed locals can be initialized once after declaration. All paths
 reaching a read must have assigned the value. A `var` still needs an initializer.
 
 ```ts

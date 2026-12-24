@@ -160,7 +160,7 @@ Parameter
 
 VariableDeclaration
   = "val" __ VariantPattern _ "=" _ Expression _ "else" _ Block   // the else block must return, break or continue
-  / "val" __ (Identifier / "$" _ LatexCommand _ "$") _ ":" _ Type (_ "=" _ Expression)?
+  / "val" __ (Identifier / "$" _ LatexCommand _ "$") _ ":" _ (!FunctionType / &{ return options.experimentalDeferredLambda === true; }) Type (_ "=" _ Expression)?
   / ("val" / "var") __ (Identifier / "$" _ LatexCommand _ "$") _ (":" _ Type)? _ "=" _ Expression
 
 VariantPattern
