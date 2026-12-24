@@ -112,7 +112,7 @@ ConstructorField
   = (("val" / "var") __)? Parameter
 
 StructRest
-  = Identifier _ Constructor? _ ("extends" __ Identifier _ ParentArguments? _)? Implements? (ClassBody / ";")?
+  = Identifier _ Constructor? _ ("extends" __ QualifiedTypeName _ ParentArguments? _)? Implements? (ClassBody / ";")?
 
 ParentArguments
   = "(" _ (ParentArgument (_ "," _ ParentArgument)*)? _ ")"
@@ -121,10 +121,10 @@ ParentArgument
   = Identifier _ "=" !"=" _ Expression
 
 ClassRest
-  = Identifier _ Constructor? _ ("extends" __ Identifier _)? Implements? (ClassBody / ";")?
+  = Identifier _ Constructor? _ ("extends" __ QualifiedTypeName _)? Implements? (ClassBody / ";")?
 
 ClassBody
-  = "{" _ (FunctionDeclaration / VariableDeclaration StatementEnd?)* _ "}"
+  = "{" _ ((ClassDeclaration / FunctionDeclaration / VariableDeclaration StatementEnd?) _)* _ "}"
 
 ObjectDeclaration
   = "object" __ Identifier _ ("{" _ Statement* _ "}" / "=" _ ("{" _ Statement* _ "}" / Expression))
@@ -160,6 +160,7 @@ Parameter
 
 VariableDeclaration
   = "val" __ VariantPattern _ "=" _ Expression _ "else" _ Block   // the else block must return, break or continue
+  / "val" __ (Identifier / "$" _ LatexCommand _ "$") _ ":" _ Type (_ "=" _ Expression)?
   / ("val" / "var") __ (Identifier / "$" _ LatexCommand _ "$") _ (":" _ Type)? _ "=" _ Expression
 
 VariantPattern
@@ -328,7 +329,7 @@ LambdaParameter
   = Identifier (_ ":" _ Type)?
 
 NewExpression
-  = "new" __ Identifier TemplateArguments? (_ "[" _ Expression (_ "," _ Expression)* _ "]" / CallArguments)?
+  = "new" __ QualifiedTypeName TemplateArguments? (_ "[" _ Expression (_ "," _ Expression)* _ "]" / CallArguments)?
 
 ArrayLiteral
   = "[" _ (Expression (_ ".." _ Expression / (_ "," _ Expression)*))? _ "]"
@@ -363,7 +364,10 @@ Type
   / "&" _ "mut"? _ Type
   / "unsafe" _ "*" _ Type
   / FunctionType
-  / Identifier TemplateArguments?
+  / QualifiedTypeName TemplateArguments?
+
+QualifiedTypeName
+  = Identifier (_ "." _ Identifier)*
 
 FunctionType
   = "(" _ (Type (_ "," _ Type)*)? _ ")" _ "=>" _ Type

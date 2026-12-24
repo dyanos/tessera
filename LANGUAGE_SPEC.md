@@ -1219,8 +1219,12 @@ value type. Use an interface for calls that accept several concrete types.
 
 Every constructor parameter declares a field. An unmarked parameter such as
 `id: Int` is equivalent to `val id: Int`. Use `var` to permit reassignment.
-Both forms accept default arguments. In the body, a field requires an explicit
-`val` or `var` and an initializer.
+Both forms accept default arguments. A body field requires an explicit
+`val` or `var`. A `var` requires an initializer. A typed `val` without an
+initializer adds a required immutable constructor parameter after the explicit
+parameters, in field declaration order. As with other required parameters,
+it cannot follow a parameter with a default value. The parameter is available
+to field initializers. Methods cannot assign to it.
 
 ```ts
 class Player(val id: Int, var level: Int = 1) {
@@ -1236,6 +1240,53 @@ Assignments to `player.id`, `player.maxHealth` or `position.zone` are errors.
 Code that previously assigned to an unmarked constructor field must declare
 that field with `var`. The modifiers apply only to fields. Function and method
 parameters and enum payloads keep their existing syntax.
+
+### 16.3. Nested types
+
+A class or struct body can declare classes and structs. A nested type is
+public and belongs to its enclosing type. An enclosing instance is never
+implicitly captured. Type references inside the enclosing body may use a
+short name, even before the declaration. Lookup starts in the innermost
+enclosing type. Outside the body, qualify each level with a dot.
+
+```ts
+class Graph {
+    struct Edge(from: Int, to: Int) {}
+    class Node {
+        val id: Int;
+        def link(to: Int): Edge = new Edge(id, to)
+    }
+}
+
+def example(): Graph.Edge {
+    val node = new Graph.Node(1);
+    return node.link(2);
+}
+```
+
+Two enclosing types may each declare an `Edge`. Two types with the same
+name in one body are an error.
+
+### 16.4. Deferred local initialization
+
+A local `val name: Type;` may omit its initializer. Before a read, every
+path reaching that read must have initialized the binding. Before assignment,
+every path reaching the assignment must leave it uninitialized. A returning
+branch does not reach the join. Compound assignments read the old value.
+
+```ts
+def magnitude(n: Int): Int {
+    val result: Int;
+    if (n < 0) { result = -n; }
+    else { result = n; }
+    return result;
+}
+```
+
+A loop cannot initialize a binding declared outside it. A local declared
+inside a loop gets a fresh binding on each iteration. A closure cannot
+initialize a captured binding. Globals, `constexpr` bindings, borrowed
+references, boxes and shared or weak handles require an initializer.
 
 ## 17. Numerics
 

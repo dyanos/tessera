@@ -900,7 +900,7 @@ def compileSource(source: String, mode: String): String {
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
     if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
-    val folded: String = parseFunctionMetadata(collectionPipes(expanded), false);
+    val folded: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);
@@ -913,7 +913,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     if (mode.startsWith("llvm")) {
         val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
         if (expanded.length == 0) { return 1; }
-        val tokens: String = parseFunctionMetadata(collectionPipes(expanded), false);
+        val tokens: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
         if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {

@@ -1,0 +1,6 @@
+class Graph {
+    class Node {}
+    struct Node {}
+}
+
+def main(): Int = 0

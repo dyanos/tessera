@@ -460,7 +460,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 	}
 	else if (match(TokenType::KEYWORD, "new")) {
 		if (match(TokenType::IDENTIFIER)) {
-			auto id = previous().value;
+			auto id = parseTypeName();
 
 			// Check for template arguments: new ClassName<Type, ...>(args)
 			std::vector<std::unique_ptr<Type>> tmplArgs;

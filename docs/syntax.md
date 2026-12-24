@@ -99,8 +99,13 @@ An annotation is still required when there is nothing to infer from, e.g. an emp
 array `val xs: Array[Int] = [];` or dictionary `val d: Dict<String, Int> = {};`, and it wins over the initializer's type
 (`val wide: Long = 1`).
 
-Every `val` and `var`, including a class field, needs an initializer: `var n: Int;` is a parse
-error.
+A typed local `val` can be initialized once after its declaration. All paths
+reaching a read must have assigned the value. A `var` still needs an initializer.
+
+```ts
+val n: Int;
+if (ready) { n = 1; } else { n = 0; }
+```
 
 Functions use `def` with typed parameters and return type:
 
@@ -391,8 +396,14 @@ Use `partial class` or `partial struct` to split methods across imported files. 
 
 Classes and structs store constructor parameters as fields. Use `var` for
 fields you will update. An omitted modifier means `val`. A default value can
-be supplied for either kind of constructor field. Body fields require both a
-modifier and an initializer.
+be supplied for either kind of constructor field. In the body, `val id: Int;`
+adds a required final constructor argument. Required arguments must precede
+defaults. A body `var` always needs an initializer.
+
+A class or struct may contain nested classes and structs. For example,
+`class Graph { struct Edge(weight: Int) {} }` exposes `new Graph.Edge(3)`.
+Inside `Graph`, use `new Edge(3)`. A nested instance does not capture a
+`Graph` instance.
 
 ```ts
 class Player(val id: Int, var level: Int = 1) {

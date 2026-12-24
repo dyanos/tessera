@@ -1,0 +1,7 @@
+class Graph(size: Int) {
+    class Node {
+        def count(): Int = size
+    }
+}
+
+def main(): Int = 0

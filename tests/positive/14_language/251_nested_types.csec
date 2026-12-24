@@ -1,0 +1,31 @@
+class Graph {
+    def connect(x: Int): Edge = new Edge(x)
+
+    struct Edge(weight: Int) {
+        def cost(): Int = weight + 1
+    }
+
+    class Node(id: Int) {
+        struct Label(code: Int) {}
+        def label(): Label = new Label(id)
+        def edge(): Edge = new Edge(id)
+    }
+}
+
+class Tree {
+    struct Edge(distance: Int) {}
+}
+
+def costOf(edge: Graph.Edge): Int = edge.cost()
+
+def main(): Int {
+    val edge: Graph.Edge = new Graph.Edge(5);
+    val other: Tree.Edge = new Tree.Edge(8);
+    val node: Graph.Node = new Graph.Node(7);
+    val label: Graph.Node.Label = node.label();
+    val graph = new Graph();
+    if (costOf(edge) != 6 || other.distance != 8) { return 1; }
+    if (label.code != 7 || costOf(node.edge()) != 8) { return 2; }
+    if (costOf(graph.connect(10)) != 11) { return 3; }
+    return 0;
+}

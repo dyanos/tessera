@@ -1,0 +1,7 @@
+def check(n: Int): Int {
+    val x: Int;
+    x = "oops";
+    return 0;
+}
+
+def main(): Int = check(0)

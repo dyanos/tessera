@@ -46,10 +46,71 @@ std::unique_ptr<ASTNode> Parser::parseImportStatement() {
 	return importNode;
 }
 
+void Parser::collectNestedTypeNames() {
+	size_t i = position;
+	auto at = [&](const char* value) {
+		return i < tokens.size() && tokens[i].value == value;
+	};
+	auto skipArguments = [&]() {
+		if (!at("(")) return;
+		int depth = 0;
+		do {
+			if (tokens[i].type == TokenType::OPERATOR) {
+				if (at("(")) ++depth;
+				if (at(")")) --depth;
+			}
+			++i;
+		} while (depth && i < tokens.size());
+	};
+	skipArguments();
+	if (at("extends")) {
+		i += 2;
+		while (at(".")) i += 2;
+		skipArguments();
+	}
+	if (at("implements")) {
+		i += 2;
+		while (at(",")) i += 2;
+	}
+	if (!at("{")) return;
+	int depth = 1;
+	while (++i + 1 < tokens.size() && depth) {
+		if (tokens[i].type == TokenType::OPERATOR) {
+			if (at("{")) ++depth;
+			if (at("}")) --depth;
+		} else if (depth == 1 && tokens[i].type == TokenType::KEYWORD &&
+			(at("class") || at("struct")) && tokens[i - 1].value != ".") {
+			nestedTypeNames.insert(classScopes.back() + "." + tokens[i + 1].value);
+		}
+	}
+}
+
+std::string Parser::parseTypeName() {
+	std::string name = previous().value;
+	for (auto scope = classScopes.rbegin(); scope != classScopes.rend(); ++scope) {
+		auto candidate = *scope + "." + name;
+		if (nestedTypeNames.count(candidate)) {
+			name = std::move(candidate);
+			break;
+		}
+	}
+	while (match(TokenType::OPERATOR, ".")) {
+		if (!matchIdentifierName()) error("Expected type name after '.'");
+		name += "." + previous().value;
+	}
+	return name;
+}
+
 std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 	const bool structDeclaration = previous().value == "struct";
 	if (matchIdentifierName()) {
 		std::string className = previous().value;
+		if (!classScopes.empty()) {
+			className = classScopes.back() + "." + className;
+			nestedTypeNames.insert(className);
+		}
+		classScopes.push_back(className);
+		if (!isExternal) collectNestedTypeNames();
 
 		std::vector<std::unique_ptr<ParameterNode>> constructorParams;
 		if (match(TokenType::OPERATOR, "(")) {
@@ -60,7 +121,7 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 		std::string superClassName;
 		if (match(TokenType::KEYWORD, "extends")) {
 			if (match(TokenType::IDENTIFIER)) {
-				superClassName = previous().value;
+				superClassName = parseTypeName();
 			}
 			else {
 				error("Expected superclass name after 'extends'");
@@ -91,9 +152,34 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 			}
 		}
 
+		if (classBody) {
+			for (auto it = classBody->fields.begin(); it != classBody->fields.end();) {
+				auto* field = dynamic_cast<VariableDeclarationNode*>(it->get());
+				if (!field || field->initializer || field->isMutable || !field->type) {
+					++it;
+					continue;
+				}
+				for (const auto& param : constructorParams) {
+					if (param->name == field->name) error("Duplicate constructor field '" + field->name + "'");
+				}
+				for (const auto& other : classBody->fields) {
+					auto* sibling = dynamic_cast<VariableDeclarationNode*>(other.get());
+					if (sibling && sibling != field && sibling->name == field->name)
+						error("Duplicate constructor field '" + field->name + "'");
+				}
+				auto param = std::make_unique<ParameterNode>(field->name, std::move(field->type));
+				param->line = field->line;
+				param->column = field->column;
+				constructorParams.push_back(std::move(param));
+				it = classBody->fields.erase(it);
+			}
+		}
+
 		auto classNode = std::make_unique<ClassDeclarationNode>(className, constructorParams, superClassName, std::move(classBody));
 		classNode->parentArguments = std::move(parentArguments);
 		classNode->interfaces = std::move(interfaces);
+		classNode->isStruct = structDeclaration;
+		classScopes.pop_back();
 		return classNode;
 	}
 	else {
@@ -132,7 +218,7 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 		if (match(TokenType::OPERATOR, "=")) {
 			initializer = parseExpression();
 		}
-		else {
+		else if (isMutable || !hasExplicitType) {
 			error("Expected '=' in variable declaration");
 		}
 

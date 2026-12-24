@@ -153,6 +153,10 @@ std::unique_ptr<ASTNode> Parser::parse(bool recover) {
 			continue;
 		}
 		auto stmt = parseNextStatement(true);
+		for (auto& child : nestedDeclarations) {
+			program->statements.push_back(std::move(child));
+		}
+		nestedDeclarations.clear();
 		if (stmt) {
 			program->statements.push_back(std::move(stmt));
 		}
@@ -173,7 +177,11 @@ std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
 		++syntaxErrors;
 		positionStack.resize(savedStack);
 		specificationParseDepth = savedDepth;
-		if (topLevel) templateTypeParams.clear();
+		if (topLevel) {
+			templateTypeParams.clear();
+			classScopes.clear();
+			nestedDeclarations.clear();
+		}
 		int braces = 0;
 		for (size_t i = start; i < position; ++i) {
 			if (tokens[i].type != TokenType::OPERATOR) continue;
@@ -249,7 +257,7 @@ std::unique_ptr<Type> Parser::parseTypePrimary() {
     }
 
 	if (match(TokenType::IDENTIFIER) || match(TokenType::KEYWORD, "mut")) {
-		std::string typeName = previous().value;
+		std::string typeName = parseTypeName();
 		const std::string plainTypeName = macros::baseName(typeName);
 
 		// Check if this identifier is a template type parameter
@@ -725,6 +733,7 @@ std::unique_ptr<ASTNode> Parser::parseAnnotationExpression() {
 
 std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 	auto classBody = std::make_unique<ClassBodyNode>();
+	std::unordered_set<std::string> declaredTypes;
 	while (!check(TokenType::OPERATOR, "}")) {
 		if (isAtEnd()) {
 			error("Unterminated class body");
@@ -741,7 +750,18 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 			continue;
 		}
 
-		if (match(TokenType::KEYWORD, "override")) {
+		if (match(TokenType::KEYWORD, "class") || match(TokenType::KEYWORD, "struct")) {
+			const auto keyword = previous();
+			if (!declaredTypes.insert(peek().value).second) {
+				error("Duplicate nested type '" + peek().value + "'");
+			}
+			auto child = parseClassDeclaration();
+			child->line = keyword.line;
+			child->column = keyword.column;
+			nestedDeclarations.push_back(std::move(child));
+			match(TokenType::OPERATOR, ";");
+		}
+		else if (match(TokenType::KEYWORD, "override")) {
 			expect(TokenType::KEYWORD, "def");
 			auto method = parseFunctionDeclaration();
 			if (method) {

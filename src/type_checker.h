@@ -168,7 +168,13 @@ private:
         const ASTNode* expression;
     };
 
+    enum class Initialization { Pending, Complete, Conditional };
+    size_t initializationBoundary = 0;
+    const ASTNode* initializationTarget = nullptr;
+
     struct OwnershipState {
+        Initialization initialization = Initialization::Complete;
+        size_t declarationScope = 0;
         bool moved = false;
         bool dictView = false;
         bool owned = false;

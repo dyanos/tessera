@@ -69,6 +69,32 @@ void VariableDeclarationNode::accept(ASTVisitor& visitor) {
 llvm::Value* VariableDeclarationNode::codegen() {
     auto& cg = CodeGenerator::getInstance();
 
+    if (!initializer && !isMutable && !isField && hasExplicitType && type) {
+        const bool array = type->getKind() == Type::Kind::ARRAY || (type->getKind() == Type::Kind::GENERIC &&
+            (type->getName() == "Array" || type->getName() == "Vector"));
+        auto* storage = array ? llvm::PointerType::getUnqual(cg.context) : getABIStorageType(type.get());
+        if (!storage || !storage->isSized()) {
+            cg.reportError("Cannot allocate deferred val '" + name + "'");
+            return nullptr;
+        }
+        auto* slot = cg.createEntryAlloca(storage, name);
+        cg.builder.CreateStore(llvm::Constant::getNullValue(storage), slot);
+        if (array) {
+            auto* drop = cg.arrayDropFunction(type.get());
+            cg.registerOwnedSlotCleanup(slot, drop ? drop : cg.arrayFreeFunction());
+        } else if (cg.isRefcountedType(type.get()) && storage->isPointerTy()) {
+            cg.registerStringSlotCleanup(slot);
+        } else if (isStructClassType(type.get())) {
+            if (auto* release = cg.structCountFunction(type.get(), false)) cg.registerStructCleanup(slot, release);
+        } else if (isStrictOwnership() && storage->isPointerTy()) {
+            if (type->getName() == "Tensor") cg.registerTensorSlotCleanup(slot);
+            else if (type->getName() == "Dict" || type->getName() == "Set") cg.registerDictSlotCleanup(slot);
+            else if (type->getKind() == Type::Kind::CLASS && !typeIsCopy(type.get()))
+                cg.registerOwnedSlotCleanup(slot, cg.classDropFunction(type.get()));
+        }
+        cg.symbolTable.addSymbol(name, std::make_unique<Symbol>(name, type->clone(), slot, false, SymbolType::VARIABLE));
+        return slot;
+    }
     llvm::Value* initValue = nullptr;
     if (this->initializer) {
         initValue = this->initializer->codegen();

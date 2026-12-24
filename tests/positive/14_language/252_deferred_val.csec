@@ -1,0 +1,55 @@
+class Ticket(base: Int) {
+    struct Part { val code: Int; }
+    val id: Int;
+    val total: Int = base + id;
+    def value(): Int = total
+}
+
+def pick(n: Int): Int {
+    val result: Int;
+    if (n > 0) {
+        result = n;
+    } else {
+        result = 5;
+    }
+    return result;
+}
+
+def early(n: Int): Int {
+    val x: Int;
+    if (n == 0) { return 1; }
+    else { x = n; }
+    return x;
+}
+
+def main(): Int {
+    val t: Ticket;
+    t = new Ticket(2, 4);
+    val s: String;
+    s = "abc";
+    if (t.value() != 6 || s.length != 3) { return 1; }
+    if (pick(9) != 9 || pick(0) != 5) { return 2; }
+    if (early(0) != 1 || early(9) != 9) { return 3; }
+    val part: Ticket.Part;
+    part = new Ticket.Part(code = 3);
+    if (part.code != 3) { return 4; }
+    var i = 0;
+    while (i < 2) {
+        val step: Int;
+        step = 1;
+        i += step;
+    }
+    val a: Array[Int];
+    a = [1, 2];
+    if (a[1] != i) { return 5; }
+    val doubleIt: (Int) => Int;
+    doubleIt = [=](x: Int) -> { return x * 2; };
+    if (doubleIt(3) != 6) { return 6; }
+    val chosen: Int;
+    i match {
+        case 2 => { chosen = 7; }
+        case _ => { chosen = 0; }
+    }
+    if (chosen != 7) { return 7; }
+    return 0;
+}

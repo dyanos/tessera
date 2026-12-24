@@ -2544,7 +2544,9 @@ llvm::Value* FunctionCallNode::codegen() {
                 auto* closureType = llvm::StructType::get(cg.context, { opaquePtr, opaquePtr });
                 llvm::Value* closure = callableSymbol->value;
                 // A function-typed field is a slot holding the closure pointer.
+                auto* slot = llvm::dyn_cast<llvm::AllocaInst>(closure);
                 if (callableSymbol->symbolType == SymbolType::FIELD ||
+                    (slot && slot->getAllocatedType()->isPointerTy()) ||
                     llvm::isa<llvm::GetElementPtrInst>(closure)) {
                     closure = cg.builder.CreateLoad(opaquePtr, closure, functionName + ".closure");
                 }

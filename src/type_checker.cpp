@@ -364,19 +364,19 @@ static bool containsLoopExit(ASTNode* node) {
     return found;
 }
 
-static bool statementLeavesLoop(const ASTNode* stmt) {
+static bool statementLeavesLoop(const ASTNode* stmt, bool includeContinue = false) {
     if (!stmt) return false;
     if (dynamic_cast<const ReturnStatementNode*>(stmt)) return true;
-    if (auto* control = dynamic_cast<const LoopControlNode*>(stmt)) return control->isBreak;
+    if (auto* control = dynamic_cast<const LoopControlNode*>(stmt)) return control->isBreak || includeContinue;
     if (auto* block = dynamic_cast<const BlockNode*>(stmt)) {
         for (const auto& s : block->statements) {
-            if (statementLeavesLoop(s.get())) return true;
+            if (statementLeavesLoop(s.get(), includeContinue)) return true;
         }
         return false;
     }
     if (auto* ifn = dynamic_cast<const IfStatementNode*>(stmt)) {
         return ifn->thenBlock && ifn->elseBlock &&
-               statementLeavesLoop(ifn->thenBlock.get()) && statementLeavesLoop(ifn->elseBlock.get());
+               statementLeavesLoop(ifn->thenBlock.get(), includeContinue) && statementLeavesLoop(ifn->elseBlock.get(), includeContinue);
     }
     return false;
 }
@@ -588,6 +588,9 @@ TypeChecker::OwnershipState* TypeChecker::findOwnership(const std::string& name)
 
 void TypeChecker::checkIdentifierUse(const std::string& name) {
     auto* state = findOwnership(name);
+    if (state && state->initialization != Initialization::Complete) {
+        reportError("Type error: use of possibly uninitialized val '" + name + "'");
+    }
     if (state && state->owned && state->moved) {
         reportError("Type error: use of moved value '" + name + "'");
     }
@@ -998,6 +1001,31 @@ void TypeChecker::foldRequired(std::unique_ptr<ASTNode>& expression, const std::
     }
 }
 
+static bool isRefcountHandleType(const Type* type);
+
+static bool invalidInitializer(const std::unique_ptr<Type>& declared, const std::unique_ptr<Type>& initType) {
+    return isResolvedType(declared) && isResolvedType(initType) &&
+        !declared->equals(initType) &&
+        !((declared->getName() == "Bool" && initType->getName() == "Boolean") ||
+          (declared->getName() == "Boolean" && initType->getName() == "Bool")) &&
+        !(declared->isIntegerTy() && initType->isIntegerTy()) &&
+        !(isI64IntegerAlias(declared) && isIntegerTypeName(initType)) &&
+        !(declared->isDoubleTy() && initType->isFloatTy()) &&
+        !((declared->isDoubleTy() || declared->getName() == "Real") &&
+          (initType->isIntegerTy() || initType->isFloatTy() || initType->isDoubleTy())) &&
+        !(declared->getName() == "Nat" &&
+          (initType->isIntegerTy() || isIntegerTypeName(initType) || initType->getName() == "Nat")) &&
+        !canInitializeOwnershipType(declared.get(), initType.get()) &&
+        !(declared->getKind() == Type::Kind::GENERIC && initType->getKind() == Type::Kind::GENERIC &&
+          declared->getName() == initType->getName() &&
+          (declared->getName() == "Shared" || declared->getName() == "Weak" ||
+           (declared->getName() == "Future" && sameFirstTypeArgument(declared.get(), initType.get())))) &&
+        !(isTensorLikeType(declared) && isTensorLikeType(initType)) &&
+        !isArrayVectorAlias(declared, initType) &&
+        !initType->isSubtypeOf(declared) &&
+        !declared->isSubtypeOf(initType);
+}
+
 void TypeChecker::visit(VariableDeclarationNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (specificationDepth > 0) ghostVariables.insert(node.name);
@@ -1078,27 +1106,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
             else if (!isResolvedType(node.type) && isResolvedType(initType)) {
                 node.type = initType ? initType->clone() : std::make_unique<UnknownType>();
             }
-            else if (isResolvedType(node.type) && isResolvedType(initType) &&
-                     !node.type->equals(initType) &&
-                     !((node.type->getName() == "Bool" && initType->getName() == "Boolean") ||
-                       (node.type->getName() == "Boolean" && initType->getName() == "Bool")) &&
-                     !(node.type->isIntegerTy() && initType->isIntegerTy()) &&
-                     !(isI64IntegerAlias(node.type) && isIntegerTypeName(initType)) &&
-                     !(node.type->isDoubleTy() && initType->isFloatTy()) &&
-                     !((node.type->isDoubleTy() || node.type->getName() == "Real") &&
-                       (initType->isIntegerTy() || initType->isFloatTy() || initType->isDoubleTy())) &&
-                     // Nat (arbitrary-precision natural number) accepts any integer or another Nat.
-                     !(node.type->getName() == "Nat" &&
-                       (initType->isIntegerTy() || isIntegerTypeName(initType) || initType->getName() == "Nat")) &&
-                     !canInitializeOwnershipType(node.type.get(), initType.get()) &&
-                     !(node.type->getKind() == Type::Kind::GENERIC && initType->getKind() == Type::Kind::GENERIC &&
-                       node.type->getName() == initType->getName() &&
-                       (node.type->getName() == "Shared" || node.type->getName() == "Weak" ||
-                        (node.type->getName() == "Future" && sameFirstTypeArgument(node.type.get(), initType.get())))) &&
-                     !(isTensorLikeType(node.type) && isTensorLikeType(initType)) &&
-                     !isArrayVectorAlias(node.type, initType) &&
-                     !initType->isSubtypeOf(node.type) &&
-                     !node.type->isSubtypeOf(initType)) {
+            else if (invalidInitializer(node.type, initType)) {
                 reportError(
                     "Type error: Variable '" + node.name + "' declared as '" +
                     node.type->getName() + "' but initialized with '" + initType->getName() + "'", node.type.get(), initType.get());
@@ -1157,6 +1165,17 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     declareOwnership(node.name, node.type);
     auto* local = findOwnership(node.name);
     local->dictView = dictView;
+    if (!node.initializer) {
+        constants.erase(node.name);
+        if (node.isField || node.isMutable || !node.hasExplicitType || !shapeScopeStart || node.isConstexpr) {
+            reportError("Type error: only explicitly typed local val bindings may defer initialization: '" + node.name + "'");
+        } else if (!node.type || isBorrowType(node.type.get()) || isRefcountHandleType(node.type.get()) ||
+                   node.type->getKind() == Type::Kind::BOX) {
+            reportError("Type error: '" + node.name + "' requires an initializer at declaration for its ownership type");
+        }
+        local->initialization = Initialization::Pending;
+        local->declarationScope = ownershipScopes.size();
+    }
     local->localTensor = currentReturnType && !node.isField && !node.isMutable &&
         dynamic_cast<ClassInstanceCreationNode*>(node.initializer.get()) && TensorShape::tensor(node.type.get());
     if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node.initializer.get())) {
@@ -1558,7 +1577,10 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
     if (node.left) node.left->accept(*this);
     const bool shortCircuit = node.op == "and" || node.op == "or" || node.op == "&&" || node.op == "||";
     if (shortCircuit) forgetMutableShapes();
-    if (node.right) node.right->accept(*this);
+    if (node.right) {
+        llvm::SaveAndRestore<size_t> boundary(initializationBoundary, shortCircuit ? ownershipScopes.size() : initializationBoundary);
+        node.right->accept(*this);
+    }
     if (shortCircuit) forgetMutableShapes();
     if (resolveOperator(node, node.op, node.customOperator, node.globalOperator, node.left.get(), node.right.get())) return;
     narrowFloatOperands(node);
@@ -2069,10 +2091,16 @@ void TypeChecker::visit(IfStatementNode& node) {
     if (!elseDiverges && !elseBreaks) {
         mergeMovedFrom(afterElse);
     }
+    const bool thenExits = thenDiverges || (loopDepth && statementLeavesLoop(node.thenBlock.get(), true));
+    const bool elseExits = elseDiverges || (loopDepth && statementLeavesLoop(node.elseBlock.get(), true));
     for (size_t i = 0; i < ownershipScopes.size(); ++i) {
         for (auto& [name, state] : ownershipScopes[i]) {
             const auto& thenState = (thenDiverges || thenBreaks ? afterElse : afterThen)[i].at(name);
             const auto& elseState = (elseDiverges || elseBreaks ? afterThen : afterElse)[i].at(name);
+            if (thenExits) state.initialization = afterElse[i].at(name).initialization;
+            else if (elseExits) state.initialization = afterThen[i].at(name).initialization;
+            else state.initialization = thenState.initialization == elseState.initialization
+                ? thenState.initialization : Initialization::Conditional;
             state.addressExposed = thenState.addressExposed || elseState.addressExposed;
             state.integerValue = !state.addressExposed &&
                 TensorShape::sameAxis(thenState.integerValue.get(), elseState.integerValue.get())
@@ -2096,6 +2124,7 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
     const auto beforeBody = ownershipScopes;
     loopExitStates.emplace_back();
     ++loopDepth;
+    llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
     body->accept(*this);
     --loopDepth;
     auto exits = std::move(loopExitStates.back());
@@ -2825,6 +2854,20 @@ void TypeChecker::visit(MatchExpressionNode& node) {
     std::vector<PatternRow> rows;  // the unguarded patterns, for the exhaustiveness check
     auto& cg = CodeGenerator::getInstance();
 
+    struct PendingBinding {
+        size_t scope;
+        std::string name;
+        Initialization joined;
+    };
+    std::vector<PendingBinding> pending;
+    for (size_t scope = 0; scope < ownershipScopes.size(); ++scope) {
+        for (const auto& [name, state] : ownershipScopes[scope]) {
+            if (state.initialization == Initialization::Pending)
+                pending.push_back({scope, name, Initialization::Pending});
+        }
+    }
+    bool fallsThrough = false;
+    bool exhaustive = info != nullptr;
     for (size_t i = 0; i < node.cases.size(); ++i) {
         forgetMutableShapes();
         DiagnosticScope arm(currentLine, currentColumn, node.caseLocations[i]);
@@ -2857,6 +2900,7 @@ void TypeChecker::visit(MatchExpressionNode& node) {
             declareOwnership(b.first, boundType);
         }
         if (node.guards[i]) {
+            llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
             node.guards[i]->accept(*this);
             auto guardType = node.guards[i]->getType();
             if (guardType && guardType->getName() != "Boolean" && guardType->getName() != "Bool" &&
@@ -2890,10 +2934,25 @@ void TypeChecker::visit(MatchExpressionNode& node) {
         exitOwnershipScope();
         cg.symbolTable.exitScope();
 
+        const bool survives = !statementDiverges(casePair.second.get()) &&
+            !(loopDepth && statementLeavesLoop(casePair.second.get(), true));
+        for (auto& binding : pending) {
+            auto& status = ownershipScopes[binding.scope].at(binding.name).initialization;
+            if (survives) {
+                binding.joined = !fallsThrough || status == binding.joined ? status : Initialization::Conditional;
+            }
+            status = Initialization::Pending;
+        }
+        fallsThrough |= survives;
         if (!node.guards[i]) {
+            exhaustive |= first->isIrrefutable();
             rows.push_back({first});
             for (auto& alternative : node.alternatives[i]) rows.push_back({static_cast<PatternNode*>(alternative.get())});
         }
+    }
+    for (const auto& binding : pending) {
+        ownershipScopes[binding.scope].at(binding.name).initialization =
+            exhaustive || binding.joined == Initialization::Pending ? binding.joined : Initialization::Conditional;
     }
     node.patternsResolved = true;
 
@@ -2990,6 +3049,7 @@ void TypeChecker::visit(MethodCallNode& node) {
             bindVariable(array_methods::parameter, binding, false);
             declareOwnership(array_methods::parameter, binding);
             forgetMutableShapes();
+            llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
             body->accept(*this);
             auto result = body->getType();
             if (node.methodName == "filter") {
@@ -3147,8 +3207,8 @@ void TypeChecker::visit(IdentifierNode& node) {
         reportError("Type error: the ghost variable '" + node.value + "' exists only in specifications; compiled code cannot use it");
     }
     rememberTensor(&node, nullptr);
-    if (!visitingMemberName) checkIdentifierUse(node.value);
     const auto base = node.value.substr(0, node.value.find('.'));
+    if (!visitingMemberName && initializationTarget != &node) checkIdentifierUse(base);
     if (auto* state = findOwnership(base)) {
         const bool frozen = std::any_of(state->borrows.begin(), state->borrows.end(),
             [](const Borrow& b) { return dynamic_cast<const ArrayAccessNode*>(b.expression) != nullptr; });
@@ -3378,6 +3438,8 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
 
 void TypeChecker::visit(FunctionCallNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    if (const auto* state = findOwnership(node.functionName); state && state->initialization != Initialization::Complete)
+        checkIdentifierUse(node.functionName);
     if (node.functionName.rfind("$typed_", 0) == 0) {
         checkTypedMacro(node);
         return;
@@ -3880,11 +3942,28 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
                         (target ? target->value : std::string("this target")) + "'");
         }
     }
+    const auto* id = dynamic_cast<IdentifierNode*>(node.left.get());
+    const auto* binding = id ? findOwnership(id->value) : nullptr;
+    const bool deferredWrite = binding && binding->initialization != Initialization::Complete &&
+        (node.op == "=" || node.op == "<-");
+    bool initializing = false;
+    if (deferredWrite) {
+        if (binding->initialization == Initialization::Conditional) {
+            reportError("Type error: cannot reassign immutable binding '" + id->value + "' already initialized on some paths");
+        } else if (binding->declarationScope <= shapeScopeStart) {
+            reportError("Type error: cannot initialize captured val '" + id->value + "' in a nested function");
+        } else if (binding->declarationScope <= initializationBoundary) {
+            reportError("Type error: cannot initialize outer val '" + id->value + "' in a loop or conditionally evaluated expression");
+        } else {
+            initializing = true;
+        }
+    }
     if (node.left) {
+        llvm::SaveAndRestore<const ASTNode*> target(initializationTarget, deferredWrite ? node.left.get() : nullptr);
         node.left->accept(*this);
     }
     writeTarget = previous;
-    checkFieldWrite(node.left.get());
+    if (!deferredWrite) checkFieldWrite(node.left.get());
 
     if (const auto reference = tensorLifetimeUses.find(node.left.get()); reference != tensorLifetimeUses.end()) {
         const auto* original = dynamic_cast<const ClassInstanceCreationNode*>(reference->second);
@@ -3928,6 +4007,18 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
         auto containerType = access->array ? access->array->getType() : nullptr;
         if (isDictType(containerType.get()) && (node.op == "=" || node.op == "<-")) {
             checkDictValue(dictValueType(containerType.get()), node.right.get(), "assigned value");
+        }
+    }
+    if (initializing) {
+        auto* state = findOwnership(id->value);
+        if (!state || state->initialization != Initialization::Pending) {
+            reportError("Type error: cannot reassign immutable binding '" + id->value + "'");
+        } else {
+            state->initialization = Initialization::Complete;
+        }
+        auto declared = node.left->getType();
+        if (invalidInitializer(declared, rightType)) {
+            reportError("Type error: initializer type mismatch for '" + id->value + "'", declared.get(), rightType.get());
         }
     }
     const std::string leftName = identifierName(node.left.get());
@@ -4194,6 +4285,8 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
         if (capture.empty() || capture == "&" || capture == "=") {
             continue;
         }
+        if (const auto* state = findOwnership(capture); state && state->initialization != Initialization::Complete)
+            checkIdentifierUse(capture);
         bindVariable(capture, std::make_unique<BasicType>("Int"), false);
     }
     for (auto& arg : node.arguments) {
@@ -4237,7 +4330,10 @@ void TypeChecker::visit(MapStatementNode& node) {
     bindVariable(node.variable, elementType, false);
     declareOwnership(node.variable, elementType);
     forgetMutableShapes();
-    if (node.body) node.body->accept(*this);
+    if (node.body) {
+        llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
+        node.body->accept(*this);
+    }
     forgetMutableShapes();
     auto resolved = node.getType();
     if (!isResolvedType(resolved)) {
@@ -4267,7 +4363,10 @@ void TypeChecker::visit(PMapStatementNode& node) {
     bindVariable(node.variable, elementType, false);
     declareOwnership(node.variable, elementType);
     forgetMutableShapes();
-    if (node.body) node.body->accept(*this);
+    if (node.body) {
+        llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
+        node.body->accept(*this);
+    }
     forgetMutableShapes();
     auto resolved = node.getType();
     if (!isResolvedType(resolved)) {
@@ -4303,7 +4402,10 @@ void TypeChecker::visit(ReduceStatementNode& node) {
     bindVariable(node.accumulatorVariable, accType, true);
     declareOwnership(node.accumulatorVariable, accType);
     forgetMutableShapes();
-    if (node.body) node.body->accept(*this);
+    if (node.body) {
+        llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
+        node.body->accept(*this);
+    }
     forgetMutableShapes();
     if (node.initialValue) {
         node.initialValue->accept(*this);
@@ -4326,7 +4428,10 @@ void TypeChecker::visit(FilterStatementNode& node) {
     bindVariable(node.variable, elementType, false);
     declareOwnership(node.variable, elementType);
     forgetMutableShapes();
-    if (node.body) node.body->accept(*this);
+    if (node.body) {
+        llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
+        node.body->accept(*this);
+    }
     forgetMutableShapes();
     auto resolved = node.getType();
     if (!isResolvedType(resolved)) {
@@ -4363,6 +4468,7 @@ void TypeChecker::visitLoopContracts(ASTNode& loop) {
 }
 
 void TypeChecker::visit(WhileStatementNode& node) {
+    llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     forgetMutableShapes();
     if (node.condition) {

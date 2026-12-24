@@ -342,6 +342,7 @@ def skipTrivia(tokens: String, ordinal: Int): Int {
 }
 
 // ---- selfhost/src/parser.csec ----
+external def csec_prepare_declarations(tokens: String): String;
 external def csec_lookup_function_return_type(tokens: String, name: String): String;
 external def csec_advance_statement(tokens: String, ordinal: Int, bodyEnd: Int): Int;
 external def csec_advance_top_level_decl(tokens: String, ordinal: Int): Int;
@@ -6364,7 +6365,7 @@ def generateLLVMModuleInto(tokens: String, builder: Long): Int {
     val appendHeader21: Int = csec_string_builder_append(builder, "declare i64 @csec_token_builder_new()\n");
     val appendHeader22: Int = csec_string_builder_append(builder, "declare i32 @csec_token_builder_append(i64, i8, ptr)\n");
     val appendHeader23: Int = csec_string_builder_append(builder, "declare ptr @csec_token_builder_finish(i64)\n");
-    val appendHeader24: Int = csec_string_builder_append(builder, "declare ptr @csec_tokenize_source(ptr)\n");
+    val appendHeader24: Int = csec_string_builder_append(builder, "declare ptr @csec_tokenize_source(ptr)\ndeclare ptr @csec_prepare_declarations(ptr)\n");
     val appendHeader25: Int = csec_string_builder_append(builder, "declare i8 @csec_token_kind_at(ptr, i32)\n");
     val appendHeader26: Int = csec_string_builder_append(builder, "declare ptr @csec_token_text_at(ptr, i32)\n");
     val appendHeader27: Int = csec_string_builder_append(builder, "declare i32 @csec_token_is(ptr, i32, i8, ptr)\n");
@@ -6544,7 +6545,7 @@ def generateLLVMModule(tokens: String): String {
         "declare i64 @csec_token_builder_new()\n" +
         "declare i32 @csec_token_builder_append(i64, i8, ptr)\n" +
         "declare ptr @csec_token_builder_finish(i64)\n" +
-        "declare ptr @csec_tokenize_source(ptr)\n" +
+        "declare ptr @csec_tokenize_source(ptr)\ndeclare ptr @csec_prepare_declarations(ptr)\n" +
         "declare i8 @csec_token_kind_at(ptr, i32)\n" +
         "declare ptr @csec_token_text_at(ptr, i32)\n" +
         "declare i32 @csec_token_is(ptr, i32, i8, ptr)\n" +
@@ -7520,7 +7521,7 @@ def compileSource(source: String, mode: String): String {
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
     if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
-    val folded: String = parseFunctionMetadata(collectionPipes(expanded), false);
+    val folded: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);
@@ -7533,7 +7534,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     if (mode.startsWith("llvm")) {
         val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
         if (expanded.length == 0) { return 1; }
-        val tokens: String = parseFunctionMetadata(collectionPipes(expanded), false);
+        val tokens: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
         if (tokens.length == 0) { return 1; }
         val feature: String = nativeOnlyFeature(tokens);
         if (feature.length > 0) {

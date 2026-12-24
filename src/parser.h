@@ -101,6 +101,11 @@ private:
 	std::unique_ptr<ASTNode> parseImportStatement();
 	std::unique_ptr<ASTNode> parseClassDeclaration(bool isExternal=false);
     std::unique_ptr<ClassBodyNode> parseClassBody();
+    std::vector<std::string> classScopes;
+    std::unordered_set<std::string> nestedTypeNames;
+    std::vector<std::unique_ptr<ASTNode>> nestedDeclarations;
+    void collectNestedTypeNames();
+    std::string parseTypeName();
     std::unique_ptr<ASTNode> parseObjectDeclaration(bool isExternal=false);
 
 

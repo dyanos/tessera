@@ -1,3 +1,4 @@
+external def csec_prepare_declarations(tokens: String): String;
 external def csec_lookup_function_return_type(tokens: String, name: String): String;
 external def csec_advance_statement(tokens: String, ordinal: Int, bodyEnd: Int): Int;
 external def csec_advance_top_level_decl(tokens: String, ordinal: Int): Int;

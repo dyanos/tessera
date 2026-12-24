@@ -4063,7 +4063,7 @@ def generateLLVMModuleInto(tokens: String, builder: Long): Int {
     val appendHeader21: Int = csec_string_builder_append(builder, "declare i64 @csec_token_builder_new()\n");
     val appendHeader22: Int = csec_string_builder_append(builder, "declare i32 @csec_token_builder_append(i64, i8, ptr)\n");
     val appendHeader23: Int = csec_string_builder_append(builder, "declare ptr @csec_token_builder_finish(i64)\n");
-    val appendHeader24: Int = csec_string_builder_append(builder, "declare ptr @csec_tokenize_source(ptr)\n");
+    val appendHeader24: Int = csec_string_builder_append(builder, "declare ptr @csec_tokenize_source(ptr)\ndeclare ptr @csec_prepare_declarations(ptr)\n");
     val appendHeader25: Int = csec_string_builder_append(builder, "declare i8 @csec_token_kind_at(ptr, i32)\n");
     val appendHeader26: Int = csec_string_builder_append(builder, "declare ptr @csec_token_text_at(ptr, i32)\n");
     val appendHeader27: Int = csec_string_builder_append(builder, "declare i32 @csec_token_is(ptr, i32, i8, ptr)\n");
@@ -4243,7 +4243,7 @@ def generateLLVMModule(tokens: String): String {
         "declare i64 @csec_token_builder_new()\n" +
         "declare i32 @csec_token_builder_append(i64, i8, ptr)\n" +
         "declare ptr @csec_token_builder_finish(i64)\n" +
-        "declare ptr @csec_tokenize_source(ptr)\n" +
+        "declare ptr @csec_tokenize_source(ptr)\ndeclare ptr @csec_prepare_declarations(ptr)\n" +
         "declare i8 @csec_token_kind_at(ptr, i32)\n" +
         "declare ptr @csec_token_text_at(ptr, i32)\n" +
         "declare i32 @csec_token_is(ptr, i32, i8, ptr)\n" +

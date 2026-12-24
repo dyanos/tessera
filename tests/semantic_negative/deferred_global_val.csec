@@ -1,0 +1,2 @@
+val x: Int;
+def main(): Int = 0

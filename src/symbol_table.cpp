@@ -465,6 +465,12 @@ Symbol* SymbolTable::lookup(const std::string& name) {
     auto names = split(name, '.');
 
     if (names.size() > 1) {
+        for (auto* scope = currentScope; scope; scope = scope->outer) {
+            auto exact = scope->symbols.find(name);
+            if (exact != scope->symbols.end() && exact->second->symbolType == SymbolType::CLASS) {
+                return exact->second.get();
+            }
+        }
         // Multi-part name: resolve first part via scope chain, then walk members
         Symbol* current = nullptr;
         Scope* curScope = this->currentScope;

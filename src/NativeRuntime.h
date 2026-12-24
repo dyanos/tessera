@@ -99,6 +99,7 @@ CSEC_NATIVE_API char* csec_token_append_owned(const char* tokens, char kind, con
 CSEC_NATIVE_API long long csec_token_builder_new(void);
 CSEC_NATIVE_API int csec_token_builder_append(long long handle, char kind, const char* text);
 CSEC_NATIVE_API char* csec_token_builder_finish(long long handle);
+CSEC_NATIVE_API char* csec_prepare_declarations(char* tokens);
 CSEC_NATIVE_API char* csec_tokenize_source(const char* sourceText);
 CSEC_NATIVE_API void csec_token_buffer_release(char* tokens);
 CSEC_NATIVE_API char csec_token_kind_at(const char* tokens, int ordinal);

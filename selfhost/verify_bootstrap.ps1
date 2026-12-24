@@ -144,4 +144,12 @@ $clangArgs += @("-o", $bootSubsetExe)
 Invoke-Checked $Clang $clangArgs
 Invoke-CheckedWithRetry $bootSubsetExe @() 10
 
+$declarationsIr = Join-Path $binDir "declarations_smoke.ll"
+Invoke-Checked $selfhostExe @((Join-Path $PSScriptRoot "declarations_smoke.csec"), $declarationsIr, "llvm")
+Invoke-Checked $compilerPath @("--run-ir", $declarationsIr) 22
+& $selfhostExe (Join-Path $PSScriptRoot "declarations_error.csec") $declarationsIr llvm
+if ($LASTEXITCODE -ne 1) {
+    Write-Error "Expected an uninitialized local error."
+}
+
 Write-Host "Native selfhost bootstrap verification passed."

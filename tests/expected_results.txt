@@ -368,6 +368,11 @@ tests/positive/14_language/244_partial_types.csec 0 42
 tests/positive/14_language/245_option_shorthand.csec 0 0
 tests/positive/14_language/246_mutable_class_borrow.csec 0 0
 tests/positive/14_language/247_char_int_cast.csec 0 0
+tests/positive/14_language/248_int_range.csec 0 0
+tests/positive/14_language/249_array_chain.csec 0 0
+tests/positive/14_language/250_method_pipeline.csec 0 0
+tests/positive/14_language/251_nested_types.csec 0 0
+tests/positive/14_language/252_deferred_val.csec 0 0
 tests/selfhost_concurrency/01_spawn_named.csec 0 42
 tests/selfhost_concurrency/02_async_go.csec 0 42
 tests/selfhost_concurrency/03_thread_atomic.csec 0 42

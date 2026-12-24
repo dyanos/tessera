@@ -176,7 +176,7 @@ llvm::Value* IdentifierNode::codegen() {
             dynamic_cast<ArrayType*>(symbol->type.get()) != nullptr)) {
             auto& cg = CodeGenerator::getInstance();
             if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(symbol->value);
-                slot && slot->getAllocatedType()->isPointerTy() && symbol->isMutable && cg.hasDropFlag(slot)) {
+                slot && slot->getAllocatedType()->isPointerTy() && cg.hasDropFlag(slot)) {
                 return cg.builder.CreateLoad(slot->getAllocatedType(), slot, value + ".array");
             }
             auto* fieldSlot = llvm::dyn_cast<llvm::GetElementPtrInst>(symbol->value);
@@ -189,6 +189,10 @@ llvm::Value* IdentifierNode::codegen() {
         // A lambda value is a { code, env } closure pointer bound directly; return the pointer
         // itself rather than loading through it, so the whole closure is passed and called.
         if (symbol->type && symbol->type->getKind() == Type::Kind::FUNCTION) {
+            if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(symbol->value);
+                slot && slot->getAllocatedType()->isPointerTy()) {
+                return CodeGenerator::getInstance().builder.CreateLoad(slot->getAllocatedType(), slot, value + ".closure");
+            }
             return symbol->value;
         }
         if (symbol->type && symbol->type->getKind() == Type::Kind::CLASS) {

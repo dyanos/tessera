@@ -1,0 +1,19 @@
+class Outer() {
+    struct Inner(value: Int) {
+        def get(): Int { return value; }
+    }
+    val other: Int;
+    def read(): Int { return other; }
+}
+
+def main(): Int {
+    val a = new Outer.Inner(17);
+    val b = new Outer(5);
+    val x: Int;
+    if (a.get() > 0) {
+        x = a.get();
+    } else {
+        x = 0;
+    }
+    return x + b.read();
+}

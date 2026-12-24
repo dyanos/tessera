@@ -133,6 +133,7 @@ struct EscapeMarker {
     // One function (or lambda) body.
     void visitBody(ASTNode* body) {
         if (!body) return;
+        std::set<std::string> deferred;
         std::set<std::string> returned;
         collectReturnedNames(body, returned);
         if (auto* block = dynamic_cast<BlockNode*>(body)) {
@@ -156,12 +157,14 @@ struct EscapeMarker {
             }
             if (auto* ret = dynamic_cast<ReturnStatementNode*>(node)) mark(ret->expression.get(), line);
             else if (auto* decl = dynamic_cast<VariableDeclarationNode*>(node)) {
+                if (!decl->initializer && !decl->isMutable) deferred.insert(decl->name);
                 if (returned.count(decl->name)) mark(decl->initializer.get(), line);
             }
             else if (auto* assign = dynamic_cast<AssignmentExpressionNode*>(node)) {
                 auto* target = dynamic_cast<IdentifierNode*>(assign->left.get());
-                if (!target || returned.count(target->value) || target->value.find('.') != std::string::npos) {
-                    mark(assign->right.get(), line);  // a field, an element, or a returned variable
+                if (!target || returned.count(target->value) || target->value.find('.') != std::string::npos ||
+                    (!assign->isNamedArgument && deferred.count(target->value))) {
+                    mark(assign->right.get(), line);
                 }
             }
             else if (auto* creation = dynamic_cast<ClassInstanceCreationNode*>(node)) {

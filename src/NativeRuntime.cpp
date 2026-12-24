@@ -50,6 +50,7 @@
 #include "native_runtime/llvm_helper_control.inc"
 #include "native_runtime/lexer_runtime.inc"
 #include "native_runtime/syntax_analysis.inc"
+#include "native_runtime/declarations.inc"
 #include "native_runtime/llvm_classes.inc"
 #include "native_runtime/llvm_arrays.inc"
 #include "native_runtime/llvm_dicts.inc"
