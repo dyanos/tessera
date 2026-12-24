@@ -1,0 +1,13 @@
+name = "frame"
+version = "1.0.0"
+defaultTargets = ["framecheck", "Batch"]
+
+[[lean_lib]]
+name = "Frame"
+
+[[lean_exe]]
+name = "framecheck"
+root = "Main"
+
+[[lean_lib]]
+name = "Batch"

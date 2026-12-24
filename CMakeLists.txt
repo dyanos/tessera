@@ -152,6 +152,7 @@ set(_
     "type_utils.cpp"
     "utils.cpp"
     "verifier.cpp"
+    "frame_analysis.cpp"
     "default_arguments.cpp"
     "enums.cpp"
     "enum_nodes.cpp"
@@ -220,6 +221,10 @@ set(___Parser
 source_group("?뚯뒪 ?뚯씪\\Parser" FILES ${___Parser})
 
 set(_
+    "frame_analysis.h"
+    "frame_fields.h"
+    "frame_ir.h"
+    "frame_exchange.h"
     "all_ast.h"
     "ast.h"
     "codegen.h"

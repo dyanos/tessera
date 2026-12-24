@@ -3630,6 +3630,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
             coerceToInterface(node.arguments[i], expectedArg);
         }
     }
+    if (frameTargets) frameTargets->erase(&node);
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
     if (dynamic_cast<const FunctionSymbol*>(calledSymbol) && !matchesFunction(node.functionName, node.arguments)) {
         reportError("Type error: no matching overload for '" + node.functionName + "' with " +
@@ -3678,6 +3679,10 @@ void TypeChecker::visit(FunctionCallNode& node) {
     });
     if (const auto* target = dynamic_cast<const FunctionSymbol*>(calledSymbol)) {
         if (const auto* signature = dynamic_cast<const FunctionType*>(target->type.get())) checkTensorCall(node, *signature);
+        if (frameTargets && cg.symbolTable.functionOverloads(node.functionName).size() == 1) {
+            auto it = tensorBorrowTargets.find(target);
+            if (it != tensorBorrowTargets.end()) (*frameTargets)[&node] = it->second;
+        }
         if (hasLifetimeArg && cg.symbolTable.functionOverloads(node.functionName).size() == 1) tensorBorrowCalls[&node] = target;
     }
     else if (hasLifetimeArg && !calledSymbol &&

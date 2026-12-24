@@ -36,6 +36,7 @@
 
 #include <iostream>
 #include <streambuf>
+#include <chrono>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/ExecutionEngine/ExecutionEngine.h>
 #include <llvm/ExecutionEngine/GenericValue.h>
@@ -150,6 +151,11 @@ void printUsage(const char* programName) {
         << "Usage: " << programName << " [options] <input.t>\n"
         << "Options:\n"
         << "  --verify            Prove requires/ensures/assert/invariant with Z3 (no code is generated)\n"
+        << "  --frame-ir <file>   Export scalar frame obligations to a new F1 file\n"
+        << "  --frame-checker <path>  Require independent framecheck validation with --verify-frame\n"
+        << "  --frame-extended    With --verify-frame, check loops, flat fields and Int status returns\n"
+        << "  --verify-frame      With --verify, preserve proven unchanged local Int arguments\n"
+        << "  --audit-frame       With --verify, report possible writes to mutable arguments\n"
         << "  --verify-wrap       --verify with wrap-around (bit-vector) integers; overflow is not an error\n"
         << "  --verify-overflow   with --verify-wrap, still report possible integer overflow\n"
         << "  --verify-timeout <ms>  --verify with a per-check solver time limit (default 10000)\n"
@@ -1750,6 +1756,26 @@ int main(int argc, char** argv) {
             outputMode = OutputMode::Verify;
             continue;
         }
+        if (arg == "--frame-ir" || arg == "--frame-checker") {
+            if (++i == argc || !*argv[i]) {
+                std::cerr << "Missing path after " << arg << "\n";
+                return 1;
+            }
+            (arg == "--frame-ir" ? verifierOptions().frameIR : verifierOptions().checker) = argv[i];
+            continue;
+        }
+        if (arg == "--frame-extended") {
+            verifierOptions().extended = true;
+            continue;
+        }
+        if (arg == "--verify-frame") {
+            verifierOptions().verifyFrame = true;
+            continue;
+        }
+        if (arg == "--audit-frame") {
+            verifierOptions().auditFrame = true;
+            continue;
+        }
         if (arg == "--verify-timeout") {
             // Per-check solver time limit in milliseconds (default 10000).
             if (i + 1 >= argc) {
@@ -1882,6 +1908,23 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    if ((!verifierOptions().frameIR.empty() && !verifierOptions().framesEnabled()) ||
+        (!verifierOptions().checker.empty() && !verifierOptions().verifyFrame)) {
+        std::cerr << "--frame-ir requires frame analysis and --frame-checker requires --verify-frame\n";
+        return 1;
+    }
+    if (verifierOptions().extended && !verifierOptions().verifyFrame) {
+        std::cerr << "--frame-extended requires --verify-frame\n";
+        return 1;
+    }
+    if (verifierOptions().auditFrame && verifierOptions().verifyFrame) {
+        std::cerr << "--audit-frame and --verify-frame are mutually exclusive\n";
+        return 1;
+    }
+    if (verifierOptions().framesEnabled() && outputMode != OutputMode::Verify) {
+        std::cerr << "Use --audit-frame or --verify-frame with --verify\n";
+        return 1;
+    }
     const bool scriptRun = outputMode == OutputMode::Run;
     if (!scriptRun) {
         char* cwd =
@@ -1994,9 +2037,13 @@ int main(int argc, char** argv) {
     if (lexFailed) return 1;
 
     std::unique_ptr<ASTNode> ast;
+    const bool timed = outputMode == OutputMode::Verify && std::getenv("TESS_FRAME_TIMING");
+    const auto parseStart = timed ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     try {
         Parser parser(tokens);
         ast = parser.parse(true);
+        if (timed) std::cerr << "parse_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - parseStart).count() << std::endl;
     }
     catch (const std::exception& e) {
         std::cerr << "Parsing failed: " << e.what() << std::endl;
@@ -2028,6 +2075,8 @@ int main(int argc, char** argv) {
     }
 
     TypeChecker typeChecker;
+    frame::Bindings bindings;
+    if (verifierOptions().framesEnabled()) typeChecker.frameTargets = &bindings;
     ast->accept(typeChecker);
     if (typeChecker.hasErrors()) {
         std::cerr << "Type checking found " << typeChecker.getErrorCount()
@@ -2037,7 +2086,7 @@ int main(int argc, char** argv) {
     if (outputMode == OutputMode::Verify) {
         std::error_code canonicalError;
         auto mainFile = std::filesystem::weakly_canonical(std::filesystem::path(inputFile), canonicalError);
-        return verifyProgram(ast.get(), canonicalError ? inputFile : mainFile.string());
+        return verifyProgram(ast.get(), canonicalError ? inputFile : mainFile.string(), bindings);
     }
     stripSpecifications(ast.get());
     if (debugInfo) {

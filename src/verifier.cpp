@@ -14,11 +14,14 @@
 
 #include "verifier.h"
 #include "source_map.h"
+#include "frame_analysis.h"
+#include "frame_fields.h"
 #include "all_ast.h"
 #include "ast_walk.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -107,7 +110,7 @@ void stripSpecifications(ASTNode* program) {
 
 #if !defined(CSEC_HAVE_Z3)
 
-int verifyProgram(ASTNode*, const std::string&) {
+int verifyProgram(ASTNode*, const std::string&, const frame::Bindings&) {
     std::cerr << "error: this tess was built without Z3, so --verify is unavailable. Run "
                  "scripts/fetch_z3.ps1 (Windows) or scripts/fetch_z3.sh, then rebuild." << std::endl;
     return 2;
@@ -116,6 +119,7 @@ int verifyProgram(ASTNode*, const std::string&) {
 #else
 
 #include <z3++.h>
+#include "frame_exchange.h"
 
 namespace {
 
@@ -208,7 +212,16 @@ struct State {
 // Program-wide information
 // ---------------------------------------------------------------------------------------------
 
+using Clock = std::chrono::steady_clock;
+
 struct ProgramInfo {
+    std::set<const FunctionCallNode*> imports;
+    std::set<const FunctionDeclarationNode*> unverifiedContracts;
+    frame::Fields fields;
+    std::set<const ASTNode*> preserved;
+    std::map<const FunctionDeclarationNode*, std::pair<int, std::string>> inconclusive;
+    frame::Summaries frames;
+    frame::Bindings targets;
     std::map<std::string, std::vector<FunctionDeclarationNode*>> functions;
     std::map<const FunctionDeclarationNode*, int> component;
     std::set<const FunctionDeclarationNode*> recursive;
@@ -220,19 +233,10 @@ struct ProgramInfo {
     }
 };
 
-const std::string* mutableArgument(ASTNode* node) {
-    ASTNode* operand = nullptr;
-    if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node)) {
-        if (prefix->op == "&mut") operand = prefix->expression.get();
-    }
-    else if (auto* unary = dynamic_cast<UnaryExpressionNode*>(node)) {
-        if (unary->op == "&mut") operand = unary->expression.get();
-    }
-    auto* id = dynamic_cast<IdentifierNode*>(operand);
-    return id ? &id->value : nullptr;
-}
+using frame::mutableArgument;
 
-void collectAssigned(ASTNode* node, std::set<std::string>& names) {
+void collectAssigned(ASTNode* node, std::set<std::string>& names,
+                     const std::set<const ASTNode*>* preserved = nullptr) {
     ast_walk::walk(node, nullptr, [&](ASTNode* n, std::unique_ptr<ASTNode>*) {
         if (auto* assign = dynamic_cast<AssignmentExpressionNode*>(n)) {
             if (auto* id = dynamic_cast<IdentifierNode*>(assign->left.get())) names.insert(id->value);
@@ -248,7 +252,9 @@ void collectAssigned(ASTNode* node, std::set<std::string>& names) {
         else if (auto* destructuring = dynamic_cast<DestructuringAssignmentNode*>(n)) {
             for (const auto& target : destructuring->targets) names.insert(target.name);
         }
-        if (const std::string* name = mutableArgument(n)) names.insert(*name);
+        if (!preserved || !preserved->count(n)) {
+            if (const std::string* name = mutableArgument(n)) names.insert(*name);
+        }
         return true;
     });
 }
@@ -258,6 +264,9 @@ void collectAssigned(ASTNode* node, std::set<std::string>& names) {
 // ---------------------------------------------------------------------------------------------
 
 struct SpecDefinitions {
+    Clock::duration solverTime{};
+    bool timed = false;
+    std::map<const FunctionDeclarationNode*, std::set<const FunctionDeclarationNode*>> dependencies;
     std::map<const FunctionDeclarationNode*, z3::func_decl> recursive;
 };
 
@@ -369,6 +378,16 @@ public:
         State start = *prepared;
         contractMode = function.isSpecification;
         std::vector<State> ends = execBlock(function.body.get(), {start});
+        if (verifierOptions().extended && function.returnType && function.returnType->getName() == "Int") {
+            for (size_t i = 0; i < function.parameters.size(); ++i) {
+                auto effect = program.frames.find({&function, i});
+                if (effect == program.frames.end()) continue;
+                if (!effect->second.reason.empty())
+                    error(function.line, "frame: inconclusive unsupported status or abort path");
+                if (!ends.empty())
+                    error(function.line, "frame: inconclusive missing status return");
+            }
+        }
         for (auto& s : ends) {
             if (returnSort.supported()) continue;
             checkEnsures(s, std::nullopt, function.line);
@@ -488,7 +507,11 @@ private:
         solver.set(params);
         solver.add(formula);
         for (const auto& fact : background) solver.add(fact);
+        const auto start = definitions.timed ? Clock::now() : Clock::time_point{};
         const z3::check_result result = solver.check();
+        if (definitions.timed) definitions.solverTime += Clock::now() - start;
+        if (verifierOptions().verifyFrame && result == z3::unknown)
+            error(currentLine, "frame: inconclusive solver result");
         if (result == z3::sat && model) *model = solver.get_model();
         return result;
     }
@@ -651,6 +674,10 @@ private:
 
     Val eval(ASTNode* node, State& s) {
         if (!node) return {};
+        if (verifierOptions().extended) {
+            auto field = program.fields.reads.find(node);
+            if (field != program.fields.reads.end() && s.env.count(field->second)) return s.env.at(field->second);
+        }
         if (auto* value = dynamic_cast<ValueNode*>(node)) return evalLiteral(*value);
         if (auto* id = dynamic_cast<IdentifierNode*>(node)) {
             auto it = s.env.find(id->value);
@@ -1002,18 +1029,57 @@ private:
         for (auto& argument : call.arguments) arguments.push_back(eval(argument.get(), s));
         auto callType = call.getType();
         Sort resultSort = sortOf(callType.get());
+        if (verifierOptions().extended) {
+            auto changes = program.fields.changed.find(&call);
+            if (changes != program.fields.changed.end()) havoc(s, changes->second);
+        }
+        bool preserving = false;
+        if (verifierOptions().verifyFrame && !contractMode) {
+            for (size_t i = 0; i < call.arguments.size(); ++i) {
+                auto* arg = call.arguments[i].get();
+                auto* name = mutableArgument(arg);
+                if (!name) continue;
+                auto target = program.targets.find(&call);
+                if (target == program.targets.end() || target->second != callee) {
+                    if (!program.imports.count(&call)) {
+                        auto candidates = program.functions.find(call.functionName);
+                        if (candidates != program.functions.end()) {
+                            for (auto* candidate : candidates->second) {
+                                if (candidate->contracts && candidate->parameters.size() == call.arguments.size()) {
+                                    error(currentLine, "frame: inconclusive contract target '" + call.functionName + "'");
+                                    break;
+                                }
+                            }
+                        }
+                        callee = nullptr;
+                    }
+                    continue;
+                }
+                if (!program.preserved.count(arg)) continue;
+                auto value = s.env.find(*name);
+                if (value == s.env.end() || !value->second.known() || value->second.sort.width != 32) {
+                    error(currentLine, "frame: inconclusive local binding");
+                    continue;
+                }
+                arguments[i] = value->second;
+                preserving = true;
+            }
+        }
         if (!callee) {
             havocMutableArguments(call.arguments, s);
             return unknownOf(&call, "call to '" + call.functionName + "'");
         }
+        if (verifierOptions().verifyFrame) definitions.dependencies[&function].insert(callee);
         if (callee->returnType) resultSort = sortOf(callee->returnType.get());
         if (clauseDepth == 0) checkRecursiveCall(call, *callee, arguments, s);
         Val result = callee->isSpecification && !callee->isLemma ? specificationValue(*callee, arguments, s)
                                                                   : unknown(resultSort, call.functionName);
         if (!callee->contracts || expanding.count(callee)) {
-            havocMutableArguments(call.arguments, s);
+            havocMutableArguments(call.arguments, s, preserving);
             return result;
         }
+        if (verifierOptions().verifyFrame && program.unverifiedContracts.count(callee))
+            note(currentLine, "frame: assuming external contract of '" + callee->name + "'");
         expanding.insert(callee);
         localScopes.push_back(callee->contracts.get());
 
@@ -1045,6 +1111,7 @@ private:
             const std::string* name = mutableArgument(call.arguments[i].get());
             auto* p = dynamic_cast<ParameterNode*>(callee->parameters[i].get());
             if (!name || !p) continue;
+            if (preserving && program.preserved.count(call.arguments[i].get())) continue;
             Val after = unknown(sortOf(p->type.get()), *name);
             calleeState.env[p->name] = after;
             written.push_back({*name, after});
@@ -1054,6 +1121,8 @@ private:
             Val c = evalContract(clause.expression.get(), calleeState);
             if (c.known() && c.sort.isBool) s.pc = s.pc && *c.e;
         }
+        if (preserving && !callee->contracts->ensuresClauses.empty() && solve(s.pc) != z3::sat)
+            error(currentLine, "frame: inconclusive postcondition of '" + callee->name + "'");
         localScopes.pop_back();
         expanding.erase(callee);
         for (const auto& [name, after] : written) {
@@ -1115,9 +1184,10 @@ private:
               "the recursive call '" + text + "' may not decrease 'decreases " + measures + "' (the recursion may not terminate)");
     }
 
-    void havocMutableArguments(const std::vector<std::unique_ptr<ASTNode>>& arguments, State& s) {
+    void havocMutableArguments(const std::vector<std::unique_ptr<ASTNode>>& arguments, State& s, bool preserving = false) {
         std::set<std::string> names;
         for (auto& argument : arguments) {
+            if (preserving && program.preserved.count(argument.get())) continue;
             if (const std::string* name = mutableArgument(argument.get())) names.insert(*name);
         }
         havoc(s, names);
@@ -1175,6 +1245,7 @@ private:
             if (states.empty()) break;
             if (states.size() > 256) {
                 if (!tooManyPaths) {
+                    if (verifierOptions().verifyFrame) error(currentLine, "frame: inconclusive path limit");
                     warning(currentLine, "'" + function.name + "' has too many paths; only the first 256 were verified");
                     tooManyPaths = true;
                 }
@@ -1193,6 +1264,33 @@ private:
         return states;
     }
 
+    void checkStatus(const State& s, const std::optional<Val>& result) {
+        if (!function.returnType || function.returnType->getName() != "Int") return;
+        for (size_t i = 0; i < function.parameters.size(); ++i) {
+            auto effect = program.frames.find({&function, i});
+            if (effect == program.frames.end()) continue;
+            auto* p = dynamic_cast<ParameterNode*>(function.parameters[i].get());
+            if (!effect->second.reason.empty()) continue;
+            if (!p || !result || !result->known() ||
+                result->sort.isBool || !s.env.count(p->name) || !s.env.at(p->name).known()) {
+                error(currentLine, "frame: inconclusive unsupported status or abort path");
+                continue;
+            }
+            auto status = convert(*result, returnSort);
+            if (!status) {
+                error(currentLine, "frame: inconclusive status conversion");
+                continue;
+            }
+            for (const auto& [name, before] : parameterValues) {
+                if (name != p->name) continue;
+                auto ok = *status == num(0, 32);
+                auto unchanged = before == *s.env.at(name).e;
+                check(s, z3::implies(ok, unchanged), currentLine, "frame: normal return may change " + name);
+                check(s, z3::implies(!ok, unchanged), currentLine, "frame: error return may change " + name);
+            }
+        }
+    }
+
     void checkEnsures(State& s, std::optional<Val> result, int line) {
         if (!function.contracts || function.contracts->ensuresClauses.empty()) return;
         State post = s;
@@ -1206,6 +1304,7 @@ private:
         for (auto& clause : function.contracts->ensuresClauses) {
             Val c = evalContract(clause.expression.get(), post, true);
             if (!c.known() || !c.sort.isBool) {
+                if (verifierOptions().verifyFrame) error(clause.line, "frame: inconclusive postcondition");
                 note(clause.line, "ensures '" + clause.text + "' uses values the verifier does not model; it was not checked");
                 continue;
             }
@@ -1224,6 +1323,7 @@ private:
                 value = eval(ret->expression.get(), s);
                 checkNarrowing(s, *value, returnSort, "the returned value");
             }
+            if (verifierOptions().extended) checkStatus(s, value);
             checkEnsures(s, value, currentLine);
             return {};
         }
@@ -1237,6 +1337,12 @@ private:
                 if (auto converted = convert(init, sort)) value.e = *converted;
             }
             if (!value.e && sort.supported()) value.e = fresh(sort, decl->name);
+            auto init = program.fields.initial.find(decl);
+            if (init != program.fields.initial.end()) {
+                auto* fresh = static_cast<ClassInstanceCreationNode*>(decl->initializer.get());
+                for (size_t i = 0; i < init->second.size(); ++i)
+                    declare(s, init->second[i], eval(fresh->arguments[i].get(), s));
+            }
             declare(s, decl->name, value);
             return {s};
         }
@@ -1411,7 +1517,8 @@ private:
 
         // 2. An arbitrary iteration: forget what the loop modifies, assume the invariants.
         std::set<std::string> modified;
-        collectAssigned(body, modified);
+        collectAssigned(body, modified, verifierOptions().extended ? &program.preserved : nullptr);
+        if (verifierOptions().extended) collectAssigned(conditionNode, modified);
         State head = s;
         havoc(head, modified);
         std::vector<Invariant> invariants;
@@ -1562,7 +1669,7 @@ private:
             }
         }
         std::set<std::string> modified;
-        collectAssigned(loop.body.get(), modified);
+        collectAssigned(loop.body.get(), modified, verifierOptions().extended ? &program.preserved : nullptr);
         modified.insert(counter);
         State head = entry;
         havoc(head, modified);
@@ -1714,37 +1821,144 @@ bool definedIn(const FunctionDeclarationNode& function, const std::string& mainF
     return std::filesystem::equivalent(location.file, mainFile, ec);
 }
 
+void analyzeFrames(ProgramNode& root, ProgramInfo& info, const frame::Bindings& bindings,
+                   const std::string& mainFile) {
+    std::multimap<int, FunctionDeclarationNode*> ordered;
+    for (const auto& [name, functions] : info.functions) {
+        for (auto* f : functions) {
+            if (f->contracts && (f->isExternal || !f->body || !definedIn(*f, mainFile)))
+                info.unverifiedContracts.insert(f);
+        }
+    }
+    for (auto& stmt : root.statements) {
+        auto* f = dynamic_cast<FunctionDeclarationNode*>(stmt.get());
+        if (!f || !f->body || !definedIn(*f, mainFile)) continue;
+        ordered.emplace(info.component.at(f), f);
+        ast_walk::walk(f->body.get(), nullptr, [&](ASTNode* node, auto*) {
+            auto* call = dynamic_cast<FunctionCallNode*>(node);
+            if (!call || dynamic_cast<PipelineCallNode*>(node)) return true;
+            auto binding = bindings.find(call);
+            auto it = info.functions.find(call->functionName);
+            if (binding == bindings.end() || it == info.functions.end() || it->second.size() != 1) return true;
+            auto* target = it->second.front();
+            if (target == binding->second && target->parameters.size() == call->arguments.size()) {
+                if (definedIn(*target, mainFile)) info.targets.emplace(call, target);
+                else info.imports.insert(call);
+            }
+            return true;
+        });
+    }
+    for (auto [component, f] : ordered)
+        frame::analyze(*f, info.frames, info.targets, info.recursive.count(f) != 0);
+    for (auto [component, f] : ordered) {
+        std::set<std::string> objects;
+        if (verifierOptions().extended) info.fields.analyze(root, *f, info.targets, objects);
+        frame::Caller caller(*f, objects);
+        if (!caller.reason.empty())
+            info.inconclusive[f] = {caller.unsafeLine ? caller.unsafeLine : f->line, caller.reason};
+        ast_walk::walk(f->body.get(), nullptr, [&](ASTNode* node, auto*) {
+            auto* call = dynamic_cast<FunctionCallNode*>(node);
+            auto* method = dynamic_cast<MethodCallNode*>(node);
+            if (!call && !method) return true;
+            auto fields = info.fields.reports.find(call);
+            if (fields != info.fields.reports.end()) {
+                for (auto& [name, status] : fields->second) {
+                    std::cout << locationText(node->line) << ": frame: " << call->functionName
+                              << " arg=0 field=" << name << " " << status << std::endl;
+                    if (status == "UNKNOWN") info.inconclusive[f] = {node->line, "field alias or unsupported store"};
+                }
+            }
+            const auto& args = call ? call->arguments : method->arguments;
+            const auto& calleeName = call ? call->functionName : method->methodName;
+            auto it = info.targets.find(call);
+            auto* target = it != info.targets.end() ? it->second : nullptr;
+            for (size_t i = 0; i < args.size(); ++i) {
+                auto* arg = args[i].get();
+                if (!frame::isMutableBorrow(arg)) continue;
+                const auto* name = mutableArgument(arg);
+                auto found = info.frames.find({target, i});
+                frame::Summary effect;
+                if (found != info.frames.end()) effect = found->second;
+                if (!name || !caller.tracks(*name)) effect.reject(node->line, "untracked-storage");
+                else if (found == info.frames.end())
+                    effect.reject(node->line, info.imports.count(call) ? "import" : "unresolved");
+                else if (effect.preserves() && caller.locals.count(*name)) info.preserved.insert(arg);
+                std::cout << locationText(node->line) << ": frame: " << calleeName << " arg=" << i
+                          << " " << effect.status() << " reason="
+                          << (!effect.reason.empty() ? effect.reason : effect.write ? "store" : "no-store");
+                if (effect.write) std::cout << " write=" << locationText(effect.write);
+                if (effect.unsupported) std::cout << " at=" << locationText(effect.unsupported);
+                std::cout << std::endl;
+            }
+            return true;
+        });
+    }
+}
+
 } // namespace
 
-int verifyProgram(ASTNode* program, const std::string& mainFile) {
+int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bindings& bindings) {
     ProgramInfo info;
     collectFunctions(program, info);
     buildCallGraph(info);
+    auto* root = dynamic_cast<ProgramNode*>(program);
+    if (!root) return 1;
+    const bool timed = std::getenv("TESS_FRAME_TIMING") != nullptr;
+    auto start = timed ? Clock::now() : Clock::time_point{};
+    if (verifierOptions().framesEnabled()) analyzeFrames(*root, info, bindings, mainFile);
+    if (timed) std::cerr << "summary_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
+        Clock::now() - start).count() << std::endl;
+    const auto& options = verifierOptions();
+    if (!options.frameIR.empty() || !options.checker.empty()) {
+        try {
+            std::string expected;
+            const auto ir = frame::exportIR(*root, info.frames, info.targets, expected);
+            if (ir.empty()) throw std::runtime_error("no scalar frame obligations");
+            if (!options.frameIR.empty()) frame::writeIR(options.frameIR, ir, true);
+            if (!options.checker.empty()) {
+                if (!info.fields.reports.empty()) throw std::runtime_error("fields outside F1");
+                auto begin = Clock::now();
+                frame::validate(options.checker, ir, expected);
+                if (timed) std::cerr << "lean_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
+                    Clock::now() - begin).count() << std::endl;
+                std::cout << "frame: Lean checked F1 scalar summaries" << std::endl;
+            }
+        } catch (const std::exception& e) {
+            std::cerr << "frame: inconclusive " << e.what() << std::endl;
+            return 1;
+        }
+    }
     z3::context ctx;
     std::vector<Diagnostic> diagnostics;
     int functionCount = 0;
     int obligations = 0;
-    std::vector<std::string> verified;
-    auto* root = dynamic_cast<ProgramNode*>(program);
-    if (!root) return 1;
+    std::vector<std::pair<const FunctionDeclarationNode*, std::string>> verified;
+    std::set<const FunctionDeclarationNode*> failed;
     SpecDefinitions specs;
+    specs.timed = timed;
     auto verifyOne = [&](FunctionDeclarationNode& function, FunctionDeclarationNode* enclosing) {
         ++functionCount;
         const size_t before = diagnostics.size();
+        if (verifierOptions().verifyFrame) {
+            auto issue = info.inconclusive.find(&function);
+            if (issue != info.inconclusive.end())
+                diagnostics.push_back({Severity::Error, issue->second.first, "frame: inconclusive " + issue->second.second, ""});
+        }
         FunctionVerifier verifier(ctx, info, specs, function, diagnostics, enclosing);
         try {
             if (function.isSpecification && !function.isLemma) verifier.runSpecification();
             else verifier.run();
         }
         catch (const z3::exception& e) {
-            diagnostics.push_back({Severity::Warning, function.line,
+            diagnostics.push_back({verifierOptions().verifyFrame ? Severity::Error : Severity::Warning, function.line,
                                    "verification of '" + function.name + "' stopped: " + std::string(e.msg()), ""});
         }
         obligations += verifier.obligations;
         bool hasError = false;
         for (size_t i = before; i < diagnostics.size(); ++i) hasError = hasError || diagnostics[i].severity == Severity::Error;
+        if (verifierOptions().verifyFrame && (hasError || verifier.failures)) failed.insert(&function);
         if (!hasError && verifier.obligations > 0) {
-            verified.push_back(function.name + " (" + std::to_string(verifier.obligations) + " check" +
+            verified.emplace_back(&function, function.name + " (" + std::to_string(verifier.obligations) + " check" +
                                (verifier.obligations == 1 ? "" : "s") + ")");
         }
     };
@@ -1771,7 +1985,19 @@ int verifyProgram(ASTNode* program, const std::string& mainFile) {
         std::cout << locationText(d.line) << ": " << label << ": " << d.message << std::endl;
         if (!d.detail.empty()) std::cout << "    " << d.detail << std::endl;
     }
-    for (const auto& name : verified) std::cout << "verified: " << name << std::endl;
+    if (timed) std::cerr << "solver_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
+        specs.solverTime).count() << std::endl;
+    if (verifierOptions().verifyFrame) {
+        size_t before;
+        do {
+            before = failed.size();
+            for (auto& [caller, callees] : specs.dependencies)
+                for (auto* callee : callees)
+                    if (failed.count(callee)) failed.insert(caller);
+        } while (before != failed.size());
+    }
+    for (const auto& [function, name] : verified)
+        if (!failed.count(function)) std::cout << "verified: " << name << std::endl;
     std::cout << "verify: " << functionCount << " function(s), " << obligations << " check(s), " << errors
               << " error(s), " << warnings << " warning(s)" << std::endl;
     return errors > 0 ? 1 : 0;

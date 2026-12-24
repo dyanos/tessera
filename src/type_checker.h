@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ast.h"
+#include "frame_analysis.h"
 
 #include "ASTVisitor.h"
 #include "enum_nodes.h"
@@ -26,6 +27,7 @@ struct FunctionSymbol;
 // TypeChecker 클래스는 AST를 방문하여 타입 검사를 수행합니다.
 class TypeChecker : public ASTVisitor {
 public:
+    frame::Bindings* frameTargets = nullptr;
     bool hasErrors() const { return errorCount > 0; }
     int getErrorCount() const { return errorCount; }
 

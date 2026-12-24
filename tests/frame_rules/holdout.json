@@ -1,0 +1,9 @@
+[
+    ["NO_WRITE", "w:2 s b w:1 ;"],
+    ["NO_WRITE", "w:1 c:7:1:2"],
+    ["NO_WRITE", "s w:2 ; c:4:1:0"],
+    ["MAY_WRITE", "w:3 c:4:3:1 c:7:1:0"],
+    ["MAY_WRITE", "s w:0 w:2 ; b"],
+    ["UNKNOWN", "u w:1 ; s b"],
+    ["UNKNOWN", "w:0 u b c:4:2:1"]
+]
