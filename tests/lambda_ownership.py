@@ -67,3 +67,18 @@ def unsafeAdder(n: Int): (Int) => Int {
 }
 def main(): Int { return unsafeAdder(1)(2); }
 """, None
+
+    for mode, expected in (("=", 10), ("&", None)):
+        name = "transitive_value_escape" if expected else "transitive_reference_escape"
+        yield name, f"""
+def outer(n: Int): (Int) => Int {{
+    val inc = [{mode}](x: Int) -> {{ return x + n; }};
+    return [=](t: Int) -> {{ return inc(t); }};
+}}
+def main(): Int {{
+    val first = outer(7);
+    val second = outer(4);
+    if (second(3) != 7) {{ return 1; }}
+    return first(3);
+}}
+""", expected

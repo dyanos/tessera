@@ -37,6 +37,7 @@
 
 #include <iostream>
 #include <set>
+#include <unordered_map>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Constants.h>
 
@@ -60,6 +61,9 @@ void collectReferencedIdentifiers(ASTNode* node, std::set<std::string>& names) {
         }
         else if (auto* assignment = dynamic_cast<AssignmentNode*>(n)) {
             names.insert(assignment->name);
+        }
+        else if (auto* call = dynamic_cast<FunctionCallNode*>(n)) {
+            names.insert(call->functionName);
         }
         else if (auto* creation = dynamic_cast<ClassInstanceCreationNode*>(n); creation && creation->className == "Tensor") {
             for (const auto& argument : creation->templateArgs) {
@@ -113,6 +117,44 @@ void collectReturnedNames(ASTNode* body, std::set<std::string>& names) {
 
 struct EscapeMarker {
     int errors = 0;
+    using Bindings = std::unordered_map<std::string, LambdaExpressionNode*>;
+    std::vector<Bindings> scopes;
+    std::unordered_map<LambdaExpressionNode*, std::set<LambdaExpressionNode*>> dependencies;
+
+    LambdaExpressionNode* resolve(const std::string& name) const {
+        for (auto scope = scopes.rbegin(); scope != scopes.rend(); ++scope) {
+            auto it = scope->find(name);
+            if (it != scope->end()) return it->second;
+        }
+        return nullptr;
+    }
+
+    void trackBindings(ASTNode* node) {
+        if (!node) return;
+        if (auto* decl = dynamic_cast<VariableDeclarationNode*>(node)) {
+            trackBindings(decl->initializer.get());
+            auto* lambda = dynamic_cast<LambdaExpressionNode*>(decl->initializer.get());
+            if (auto* alias = dynamic_cast<IdentifierNode*>(decl->initializer.get())) lambda = resolve(alias->value);
+            scopes.back()[decl->name] = lambda;
+            return;
+        }
+        auto* lambda = dynamic_cast<LambdaExpressionNode*>(node);
+        bool scoped = lambda || dynamic_cast<BlockNode*>(node) || dynamic_cast<FunctionDeclarationNode*>(node);
+        if (scoped) scopes.emplace_back();
+        if (auto* arg = dynamic_cast<ParameterNode*>(node)) scopes.back()[arg->name] = nullptr;
+        if (lambda) {
+            std::set<std::string> names(lambda->captureVariables.begin(), lambda->captureVariables.end());
+            if (names.empty()) collectReferencedIdentifiers(lambda->body.get(), names);
+            for (auto& arg : lambda->arguments) {
+                if (auto* param = dynamic_cast<ParameterNode*>(arg.get())) names.erase(param->name);
+            }
+            for (const auto& name : names) {
+                if (auto* origin = resolve(name)) dependencies[lambda].insert(origin);
+            }
+        }
+        ast_walk::forEachChild(node, [&](ASTNode* child, std::unique_ptr<ASTNode>*) { trackBindings(child); });
+        if (scoped) scopes.pop_back();
+    }
 
     void mark(ASTNode* candidate, int line) {
         if (auto* named = dynamic_cast<AssignmentExpressionNode*>(candidate)) {
@@ -121,6 +163,9 @@ struct EscapeMarker {
         auto* lambda = dynamic_cast<LambdaExpressionNode*>(candidate);
         if (!lambda || lambda->escapes) return;
         lambda->escapes = true;
+        if (auto it = dependencies.find(lambda); it != dependencies.end()) {
+            for (auto* origin : it->second) mark(origin, origin->line ? origin->line : line);
+        }
         if (lambda->capturesByReference) {
             const SourceLocation location = sourceLocationOf(line);
             std::cerr << "Error" << (location.file.empty() ? std::string() : " (" + location.file + ":" + std::to_string(location.line) + ")")
@@ -197,6 +242,7 @@ bool markEscapingLambdas(ASTNode* program) {
     EscapeMarker marker;
     ast_walk::walk(program, nullptr, [&](ASTNode* node, std::unique_ptr<ASTNode>*) {
         if (auto* fn = dynamic_cast<FunctionDeclarationNode*>(node)) {
+            marker.trackBindings(fn);
             marker.visitBody(fn->body.get());
             return false;
         }

@@ -4292,7 +4292,12 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
         }
         if (const auto* state = findOwnership(capture); state && state->initialization != Initialization::Complete)
             checkIdentifierUse(capture);
-        bindVariable(capture, std::make_unique<BasicType>("Int"), false);
+        auto* symbol = cg.symbolTable.lookup(capture);
+        if (!symbol || !symbol->type) {
+            reportError("Type error: unknown lambda capture '" + capture + "'");
+            continue;
+        }
+        bindVariable(capture, symbol->type, node.capturesByReference && symbol->isMutable);
     }
     for (auto& arg : node.arguments) {
         if (arg) {
