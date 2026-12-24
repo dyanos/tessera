@@ -1,0 +1,12 @@
+import std.dataframe = pl;
+
+def main(): Int {
+    val df = pl.readCsvString("id,score\n1,5\n2,8\n3,9\n");
+    val top = df
+        >>| filter(pl.col("score") > 5)
+        >>| select("score")
+        >>| sort("score", true)
+        >>| head(1);
+    if (top.width() != 1 or top.height() != 1 or top.itemLong() != 9) { return 1; }
+    return 0;
+}

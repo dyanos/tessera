@@ -1131,7 +1131,26 @@ def sum(values: &Array<Int>): Int {
 }
 ```
 
-Use `>>|` to chain collection methods. The current element in `map` and `filter` is `_`.
+In the native compiler, `x >>| f(a, b)` and `f(a, b) <<| x` first try
+`f(x, a, b)`. If no declared function matches, the compiler can call
+`x.f(a, b)`. Use the dot form to select the method explicitly.
+
+A tuple literal supplies multiple positional arguments in order. Extra
+arguments follow the tuple elements. A variable holding a tuple stays a
+single argument.
+
+```ts
+def sum(x: Int, y: Int): Int = x + y
+def main(): Int {
+    (1, 2) >>| sum >>| println;
+    return 0;
+}
+```
+
+For a DataFrame, `df >>| sort("score", true) >>| head(3)` calls
+`df.sort("score", true).head(3)`.
+
+The current element in `map` and `filter` is `_`.
 The filter keeps elements whose predicate is true, in their original order.
 
 ```ts

@@ -1,0 +1,6 @@
+import std.autodiff
+
+def main(): Int {
+    println(derivative(variable(3.0), 3.0));
+    return 0;
+}

@@ -1,0 +1,26 @@
+class Counter(n: Int) {
+    def shift(scale: Int, offset: Int): Counter = new Counter(n * scale + offset)
+    def read(): Int = n
+    def choose(): Int = 0
+}
+
+def sum(x: Int, y: Int): Int = x + y
+def combine(x: Int, y: Int, z: Int): Int = x * 100 + y * 10 + z
+def read(x: String): Int = -1
+def choose(x: Counter): Int = x.n + 1
+
+def main(): Int {
+    (1, 2) >>| sum >>| println;
+    val total = (1, 2) >>| sum;
+    if (total != 3) { return 1; }
+    val counter = new Counter(total);
+    val result = counter >>| shift(4, 5) >>| read;
+    if (result != 17) { return 2; }
+    val reverse = shift(4, 5) <<| counter;
+    if (reverse.read() != result) { return 3; }
+    val selected = new Counter(total) >>| choose;
+    if (selected != 4 or counter.choose() != 0) { return 4; }
+    val digits = (1, 2) >>| combine(3);
+    if (digits != 123) { return 5; }
+    return 0;
+}

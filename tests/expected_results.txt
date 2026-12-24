@@ -373,6 +373,7 @@ tests/positive/14_language/249_array_chain.csec 0 0
 tests/positive/14_language/250_method_pipeline.csec 0 0
 tests/positive/14_language/251_nested_types.csec 0 0
 tests/positive/14_language/252_deferred_val.csec 0 0
+tests/positive/14_language/253_pipeline_dispatch.csec 0 0
 tests/selfhost_concurrency/01_spawn_named.csec 0 42
 tests/selfhost_concurrency/02_async_go.csec 0 42
 tests/selfhost_concurrency/03_thread_atomic.csec 0 42
@@ -450,4 +451,6 @@ tests/stdlib/positive/37_dataframe_npy_malformed.csec 0 0
 tests/stdlib/positive/38_polynomial_lifetime.csec 0 0
 tests/stdlib/positive/39_arithmetic_tensor.csec 0 0
 tests/stdlib/positive/40_arithmetic_derivative.csec 0 0
+tests/stdlib/positive/45_dataframe_pipeline.csec 0 0
+tests/stdlib/positive/46_autodiff_pipeline.csec 0 0
 tests/stdlib/positive/tui.csec 0 0

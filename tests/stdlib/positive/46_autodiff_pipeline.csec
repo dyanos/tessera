@@ -1,0 +1,7 @@
+import std.autodiff
+
+def main(): Int {
+    val slope = 3.0 >>| variable >>| dpow(2.0) >>| derivative;
+    if (slope != 6.0) { return 1; }
+    return 0;
+}

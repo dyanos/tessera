@@ -61,7 +61,17 @@ public:
 
 class PipelineCallNode final : public FunctionCallNode {
 public:
+    std::unique_ptr<ASTNode> method;
+
+    PipelineCallNode() = default;
+    PipelineCallNode(const PipelineCallNode& other) : FunctionCallNode(other) {}
+
+    std::unique_ptr<Type> getType() override {
+        return method ? method->getType() : FunctionCallNode::getType();
+    }
+
     std::unique_ptr<ASTNode> clone() override {
+        if (method) return method->clone();
         return std::make_unique<PipelineCallNode>(*this);
     }
 };
