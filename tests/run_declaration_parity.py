@@ -12,6 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def examples(experimental):
+    for line in (ROOT / "tests/expected_results.txt").read_text(encoding="utf8").splitlines():
+        if line.startswith("tests/positive/09_functional/"):
+            filename, _, expected = line.split()
+            path = ROOT / filename
+            yield path.stem, path.read_text(encoding="utf8"), int(expected)
     yield from scalar_examples()
     yield from ownership_examples()
     yield from higher_order_examples()
