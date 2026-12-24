@@ -721,6 +721,20 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
         // with no other owner, so it moves implicitly and needs no marker (as in Rust).
         const bool argIsNamedValue = arg && !identifierName(arg).empty();
 
+        if (paramType && paramType->getKind() == Type::Kind::FUNCTION &&
+            argType && argType->getKind() == Type::Kind::FUNCTION && !paramType->equals(*argType)) {
+            const auto overloads = CodeGenerator::getInstance().symbolTable.functionOverloads(callName);
+            const bool matchesOverload = std::any_of(overloads.begin(), overloads.end(), [&](const FunctionSymbol* candidate) {
+                auto* signature = dynamic_cast<const FunctionType*>(candidate->type.get());
+                return signature && signature->parameterTypes.size() == arguments.size() &&
+                       signature->parameterTypes[i] && signature->parameterTypes[i]->equals(*argType);
+            });
+            if (!matchesOverload) {
+                reportError("Type error: argument " + std::to_string(i + 1) + " to '" + callName +
+                            "' has an incompatible function signature");
+            }
+        }
+
         if (paramType && isMoveCheckedType(paramType)) {
             if (argIsBorrow) {
                 reportError("Type error: argument " + std::to_string(i + 1) + " to '" + callName +
