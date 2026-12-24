@@ -1315,9 +1315,33 @@ def main(): Int {
 }
 ```
 
-The self-hosted LLVM backend supports a subset of lambda signatures.
-The experimental path is tested with integer arguments, integer captures
-and integer results. Enabling it does not change the existing lambda ABI.
+The self-hosted LLVM backend preserves the types of lambda parameters,
+captured values and results for `Byte`, `Short`, `Int`, `Long`, `Char`,
+`Boolean`, `Float`, `Double` and `String`. A single lambda can mix these
+types. Unannotated lambda parameters default to `Int` in this backend.
+The same calling convention applies to immediate and deferred bindings.
+
+A callback must match the expected parameter count, parameter types and
+result type. A named function can be passed as a callback. A lambda may
+capture another closure, including one returned from a function.
+
+```csec
+def shift(delta: Double): (Double) => Double {
+    return [=](x: Double) -> { return x + delta; };
+}
+
+def main(): Int {
+    val f = shift(0.25);
+    if (f(2.5) == 2.75) { return 0; }
+    return 1;
+}
+```
+
+A returned closure keeps captured strings and value-captured closures alive.
+A reference capture cannot escape through a returned closure, including
+through an intermediate captured closure. The self-hosted backend supports
+class and struct parameters and local captures of their constructor fields.
+It rejects returning a closure that would retain a stack-backed object.
 
 ## 17. Numerics
 
