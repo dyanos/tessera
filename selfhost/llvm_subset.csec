@@ -39,10 +39,10 @@ def touch(): Unit {
 def main(): Int {
     var current: Int = 3;
     var enabled: Boolean = true;
-    val scale: Double = 2.5;
-    val name: String = label();
-    val code: Char = marker();
-    val wideValue: Long = wide();
+    var scale: Double = 2.5;
+    var name: String = label();
+    var code: Char = marker();
+    var wideValue: Long = wide();
     enabled = false;
     enabled = positive(current);
     scale = ratio();

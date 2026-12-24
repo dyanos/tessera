@@ -41,6 +41,9 @@ if ($runtimeLibPath.Length -gt 0 -and -not (Test-Path $runtimeLibPath)) {
 }
 
 powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "verify_selfhost.ps1") -Compiler $Compiler
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Selfhost verification failed."
+}
 
 New-Item -ItemType Directory -Path $binDir -Force | Out-Null
 
@@ -151,6 +154,9 @@ $stage2Ir = Join-Path $binDir "csec_selfhost_stage2.ll"
 $stage2Exe = Join-Path $binDir "csec_selfhost_stage2.exe"
 Invoke-Checked $selfhostExe @($selfhostSource, $stage2Ir, "llvm")
 Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, "-o", $stage2Exe)
+$stage2Subset = Join-Path $binDir "stage2_subset.ll"
+Invoke-Checked $stage2Exe @($llvmSubsetSource, $stage2Subset, "llvm")
+Invoke-Checked $compilerPath @("--run-ir", $stage2Subset) 10
 foreach ($stage in @($selfhostExe, $stage2Exe)) {
     $declarationsIr = "$stage.declarations.ll"
     Invoke-Checked $stage @((Join-Path $PSScriptRoot "declarations_smoke.csec"), $declarationsIr, "llvm")
