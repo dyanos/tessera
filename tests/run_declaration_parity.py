@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def examples():
+def examples(experimental):
     for fixture in ("251_nested_types.csec", "252_deferred_val.csec"):
         path = ROOT / "tests/positive/14_language" / fixture
         yield path.stem, path.read_text(encoding="utf8"), 0
@@ -25,7 +25,16 @@ def examples():
     yield "nested_slot", "class A { struct B(x: Int) {} } def main(): Int { val b: A.B; b = new A.B(7); return b.x; }", 7
     yield "return_type", 'def text(): String = "abc"\ndef main(): Int { val n: Int; n = text(); return n; }', None
     yield "late_array", "def main(): Int { val a: Array[Int]; a = [2, 3]; return a[1]; }", 3
-    yield "late_closure", "def main(): Int { val f: (Int) => Int; val y = 3; f = [=](a: Int) -> { return a + y; }; return f(2); }", 5
+    yield "immediate_closure", "def main(): Int { val f = [=](a: Int) -> { return a + 1; }; return f(2); }", 3
+    yield "late_closure", "def main(): Int { val f: (Int) => Int; val y = 3; f = [=](a: Int) -> { return a + y; }; return f(2); }", 5 if experimental else None
+    for condition, expected in (("true", 5), ("false", 4)):
+        source = "def main(): Int { val f: (Int) => Int; val y = 3; if (" + condition + ") { f = [=](a: Int) -> { return a + y; }; } else { f = [=](a: Int) -> { return a * 2; }; } return f(2); }"
+        yield "branch_lambda_" + condition, source, expected if experimental else None
+    yield "lambda_grouped", "def main(): Int { val f: ((Int) => Int); f = [=](a: Int) -> { return a; }; return f(6); }", 6 if experimental else None
+    yield "lambda_arity", "def main(): Int { val f: (Int) => Int; f = [=]() -> { return 1; }; return f(2); }", None
+    yield "lambda_field", "class Store { val f: (Int) => Int; } def main(): Int { return 0; }", 0 if experimental else None
+    yield "lambda_unset", "def main(): Int { val f: (Int) => Int; if (false) { f = [=](a: Int) -> { return a; }; } return f(2); }", None
+    yield "lambda_twice", "def main(): Int { val f: (Int) => Int; f = [=](a: Int) -> { return a; }; f = [=](a: Int) -> { return a; }; return 0; }", None
     for name, body, expected in [
         ("variable_type", 'val y: String = "s"; x = y; return x;', None),
         ("match_ok", "1 match { case 1 => { x = 2; } case _ => { x = 3; } } return x;", 2),
@@ -53,15 +62,20 @@ def main():
         def run(command):
             return subprocess.run(command, cwd=directory, capture_output=True, timeout=60)
 
-        for count, (name, source, expected) in enumerate(examples(), 1):
+        cases = ((flag, case) for flag in (False, True) for case in examples(flag))
+        for count, (experimental, (name, source, expected)) in enumerate(cases, 1):
+            options = ["--experimental-deferred-lambda"] if experimental else []
+            name = ("experimental_" if experimental else "default_") + name
             path = Path(directory) / (name + ".csec")
             path.write_text(source, encoding="utf8")
             for engine in ("native", "selfhost"):
                 ir = path.with_suffix("." + engine + ".ll")
-                command = [native, "--emit-ir", "-o", ir, path] if engine == "native" else [compiler, path, ir, "llvm"]
+                command = [native, *options, "--emit-ir", "-o", ir, path] if engine == "native" else [compiler, path, ir, "llvm", *options]
                 result = run(command)
                 if expected is None:
-                    if result.returncode == 1 and not ir.exists() and b"error" in (result.stdout + result.stderr).lower():
+                    diagnostic = (result.stdout + result.stderr).lower()
+                    gated = not experimental and ("lambda_" in name or "late_closure" in name)
+                    if result.returncode == 1 and not ir.exists() and b"error" in diagnostic and (not gated or b"--experimental-deferred-lambda" in diagnostic):
                         continue
                 elif result.returncode == 0 and ir.is_file():
                     result = run([native, "--run-ir", ir])

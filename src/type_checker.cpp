@@ -4018,7 +4018,11 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
             state->initialization = Initialization::Complete;
         }
         auto declared = node.left->getType();
-        if (invalidInitializer(declared, rightType)) {
+        auto* expectedFunction = dynamic_cast<FunctionType*>(declared.get());
+        auto* lambda = dynamic_cast<LambdaExpressionNode*>(node.right.get());
+        if (expectedFunction && lambda && expectedFunction->parameterTypes.size() != lambda->arguments.size()) {
+            reportError("Type error: lambda parameter count mismatch for '" + id->value + "'");
+        } else if (invalidInitializer(declared, rightType)) {
             reportError("Type error: initializer type mismatch for '" + id->value + "'", declared.get(), rightType.get());
         }
     }

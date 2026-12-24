@@ -60,7 +60,6 @@ struct SelfhostDeclarations {
     std::unordered_map<std::string, bool> identifiers;
     std::vector<std::pair<int, int>> deferred;
     std::unordered_map<std::string, std::string> returns;
-    std::unordered_map<int, int> relocated;
 
     std::string fresh(std::string key) {
         while (identifiers.count(key)) key += "_";
@@ -160,9 +159,31 @@ struct SelfhostDeclarations {
         return end;
     }
 
+    int parameterCount(int open) const {
+        if (close[open] == open + 1) return 0;
+        int count = 1;
+        for (int i = open + 1; i < close[open]; i = close[i] + 1)
+            if (word[i] == ",") ++count;
+        return count;
+    }
+
+    int functionParameters(int start) const {
+        while (word[start] == "(") {
+            if (word[close[start] + 1] == "=>") return start;
+            if (parameterCount(start) != 1) break;
+            ++start;
+        }
+        return -1;
+    }
+
     bool incompatible(int id, int start, int end) const {
         while (start < end && word[start] == "(" && close[start] + 1 == end) { ++start; --end; }
         if (start >= end || word[id + 1] != ":") return false;
+        const int params = functionParameters(id + 2);
+        if (params >= 0 && word[start] == "[") {
+            int arguments = close[start] + 1;
+            return arguments >= end || word[arguments] != "(" || parameterCount(params) != parameterCount(arguments);
+        }
         const auto& t = word[id + 2];
         char kind = csec_token_kind_at(input, start);
         std::string source;
@@ -263,6 +284,14 @@ struct SelfhostDeclarations {
         return state;
     }
 
+    bool deferredLambdaEnabled() const {
+        for (int i = 4; g_argv && i < g_argc; ++i) {
+            if (std::strcmp(g_argv[i], "--") == 0) break;
+            if (std::strcmp(g_argv[i], "--experimental-deferred-lambda") == 0) return true;
+        }
+        return false;
+    }
+
     void collect() {
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n && error.empty(); ++i) {
@@ -285,14 +314,30 @@ struct SelfhostDeclarations {
             if (word[i + 2] != ":" || (scope >= 0 && word[scope] != "{")) continue;
             int j = i + 4;
             if (j > n) continue;
-            const bool function = word[i + 3] == "(" && word[close[i + 3] + 1] == "=>";
-            if (function) j = close[i + 3] + 3;
+            const int params = functionParameters(i + 3);
+            const bool function = params >= 0;
+            if (params > i + 3) {
+                j = close[i + 3] + 1;
+            } else if (function) {
+                j = close[i + 3] + 2;
+                while (j < n && word[j] == "(" && word[close[j] + 1] == "=>") j = close[j] + 2;
+                if (j >= n) { error = "missing function return type"; return; }
+                j = close[j] + 1;
+            }
             else if (csec_token_kind_at(input, i + 3) != 'I') continue;
             while (j < n && word[j] == ".") j += 2;
             if (j < n && word[j] == "[") j = close[j] + 1;
             if (j < n && word[j] != ";" && word[j] != "}" && csec_token_kind_at(input, j) != 'K' &&
                 csec_token_kind_at(input, j) != 'I') continue;
             if (word[i] == "var" || scope < 0) { error = "initializer required for " + word[i + 1]; return; }
+            if (function && !deferredLambdaEnabled()) {
+                error = "function-typed val " + word[i + 1] + " requires an initializer at declaration (use --experimental-deferred-lambda to opt in)";
+                return;
+            }
+            for (int wrapper = i + 3; wrapper < params; ++wrapper) {
+                skip[wrapper] = wrapper + 1;
+                skip[close[wrapper]] = close[wrapper] + 1;
+            }
             if (owners.count(scope)) {
                 types.at(owners.at(scope)).fields.push_back(i);
                 skip[i] = j + (word[j] == ";");
@@ -310,19 +355,6 @@ struct SelfhostDeclarations {
         for (auto [id, start] : deferred) {
             flow(start, close[parent[id]], id, empty);
             if (!error.empty()) return;
-            if (word[id + 2] == "(") {
-                for (int j = start; j < close[parent[id]]; ++j) {
-                    if (word[j] != word[id] || lookup(j) != id || word[j - 1] == "." || label(j) || word[j + 1] != "=") continue;
-                    if (parent[j] != parent[id] || word[j + 2] != "[") {
-                        error = "unsupported deferred function assignment for " + word[id];
-                        return;
-                    }
-                    skip[id - 1] = start;
-                    relocated[j] = id;
-                    terminators.erase(start);
-                    break;
-                }
-            }
         }
     }
 
@@ -415,7 +447,6 @@ struct SelfhostDeclarations {
         auto op = [out](const char* s) { csec_token_builder_append(out, 'O', s); };
         while (i < end) {
             if (terminators.count(i)) op(";");
-            if (relocated.count(i)) csec_token_builder_append(out, 'K', "val");
             if (skip.count(i)) { i = skip.at(i); continue; }
             if (types.count(i)) {
                 auto& t = types.at(i);

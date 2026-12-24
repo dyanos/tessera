@@ -218,6 +218,9 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 		if (match(TokenType::OPERATOR, "=")) {
 			initializer = parseExpression();
 		}
+		else if (!isMutable && varType && varType->getKind() == Type::Kind::FUNCTION && !experimentalDeferredLambda) {
+			error("Function-typed val '" + varName + "' requires an initializer at declaration (use --experimental-deferred-lambda to opt in)");
+		}
 		else if (isMutable || !hasExplicitType) {
 			error("Expected '=' in variable declaration");
 		}

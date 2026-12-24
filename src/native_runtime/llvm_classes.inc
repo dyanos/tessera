@@ -703,6 +703,31 @@ static bool csec_lambda_declaration(const char* tokens, int declaration, int dec
     return true;
 }
 
+static int csec_deferred_lambda_return(const char* tokens, int declaration, int end) {
+    if (declaration < 0 || !csec_native_token_is(tokens, declaration, 'K', "val") ||
+        !csec_native_token_is(tokens, declaration + 2, 'O', ":") ||
+        !csec_native_token_is(tokens, declaration + 3, 'O', "(")) return -1;
+    const int close = csec_find_closing_token(tokens, declaration + 3, end, "(", ")");
+    if (close < 0 || close + 2 >= end || !csec_native_token_is(tokens, close + 1, 'O', "=>") ||
+        csec_find_top_level_operator(tokens, declaration, end, 1) >= 0) return -1;
+    return close + 2;
+}
+
+static bool csec_lambda_binding(const char* tokens, int declaration, int end) {
+    return csec_deferred_lambda_return(tokens, declaration, end) >= 0 ||
+        csec_lambda_declaration(tokens, declaration, end);
+}
+
+static bool csec_lambda_assignment(const char* tokens, int cursor) {
+    if (csec_token_kind_at(tokens, cursor) != 'I' || !csec_native_token_is(tokens, cursor + 1, 'O', "=") ||
+        !csec_native_token_is(tokens, cursor + 2, 'O', "[") ||
+        (cursor > 0 && (csec_native_token_is(tokens, cursor - 1, 'K', "val") ||
+            csec_native_token_is(tokens, cursor - 1, 'K', "var") || csec_native_token_is(tokens, cursor - 1, 'O', ".")))) return false;
+    const int declaration = csec_find_visible_local(tokens, cursor, csec_token_text_at(tokens, cursor));
+    return declaration >= 0 && csec_deferred_lambda_return(tokens, declaration,
+        csec_advance_statement(tokens, declaration, cursor)) >= 0;
+}
+
 static std::string csec_lambda_function_name(int declaration) {
     return "csec_lambda_" + std::to_string(declaration);
 }
@@ -763,10 +788,12 @@ static std::string csec_lambda_environment_type_name(int declaration) {
 static std::string csec_lambda_type_definitions(const char* tokens) {
     std::string output;
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (!csec_native_token_is(tokens, cursor, 'K', "val") && !csec_native_token_is(tokens, cursor, 'K', "var")) continue;
+        if (!csec_native_token_is(tokens, cursor, 'K', "val") && !csec_native_token_is(tokens, cursor, 'K', "var") &&
+            !csec_lambda_assignment(tokens, cursor)) continue;
         const int end = csec_advance_statement(tokens, cursor, 1000000000);
-        if (!csec_lambda_declaration(tokens, cursor, end)) continue;
+        if (!csec_lambda_binding(tokens, cursor, end)) continue;
         output += csec_lambda_closure_type_name(cursor) + " = type { ptr, ptr }\n";
+        if (csec_deferred_lambda_return(tokens, cursor, end) >= 0) continue;
         const auto captures = csec_lambda_capture_names(tokens, cursor, end);
         if (!captures.empty()) {
             output += csec_lambda_environment_type_name(cursor) + " = type { ";
@@ -847,7 +874,8 @@ static std::string csec_lambda_definition(const char* tokens, int declaration, i
 static std::string csec_lambda_definitions(const char* tokens) {
     std::string output;
     for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (!csec_native_token_is(tokens, cursor, 'K', "val") && !csec_native_token_is(tokens, cursor, 'K', "var")) continue;
+        if (!csec_native_token_is(tokens, cursor, 'K', "val") && !csec_native_token_is(tokens, cursor, 'K', "var") &&
+            !csec_lambda_assignment(tokens, cursor)) continue;
         const int end = csec_advance_statement(tokens, cursor, 1000000000);
         if (end <= cursor) continue;
         output += csec_lambda_definition(tokens, cursor, end);

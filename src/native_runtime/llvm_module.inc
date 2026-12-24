@@ -188,6 +188,43 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
                 output += "  br label %while.cond." + seed + "\n";
                 output += "while.end." + seed + ":\n";
             }
+        } else if (declaration && csec_deferred_lambda_return(tokens, cursor, next) >= 0) {
+            const std::string name = csec_token_text_at(tokens, cursor + 1);
+            output += "  %" + name + ".addr." + std::to_string(cursor) + " = alloca ptr\n";
+        } else if ((declaration || csec_lambda_assignment(tokens, cursor)) && csec_lambda_declaration(tokens, cursor, next)) {
+            const std::string name = csec_token_text_at(tokens, cursor + (declaration ? 1 : 0));
+            const std::string storage = declaration ? name + ".addr." + std::to_string(cursor) :
+                csec_lookup_visible_storage_name(tokens, cursor, name.c_str());
+            const std::string closure = "%" + name + ".closure." + std::to_string(cursor);
+            const std::string closureType = csec_lambda_closure_type_name(cursor);
+            const auto captures = csec_lambda_capture_names(tokens, cursor, next);
+            const bool byReference = csec_lambda_captures_by_reference(tokens, cursor, next);
+            output += "  " + closure + " = alloca " + closureType + "\n";
+            if (declaration) output += "  %" + storage + " = alloca ptr\n";
+            output += "  %" + name + ".closure.code." + std::to_string(cursor) + " = getelementptr inbounds " + closureType + ", ptr " + closure + ", i32 0, i32 0\n";
+            output += "  store ptr @" + csec_lambda_function_name(cursor) + ", ptr %" + name + ".closure.code." + std::to_string(cursor) + "\n";
+            output += "  %" + name + ".closure.env." + std::to_string(cursor) + " = getelementptr inbounds " + closureType + ", ptr " + closure + ", i32 0, i32 1\n";
+            if (captures.empty()) {
+                output += "  store ptr null, ptr %" + name + ".closure.env." + std::to_string(cursor) + "\n";
+            } else {
+                const std::string environment = "%" + name + ".environment." + std::to_string(cursor);
+                const std::string environmentType = csec_lambda_environment_type_name(cursor);
+                output += "  " + environment + " = alloca " + environmentType + "\n";
+                for (size_t index = 0; index < captures.size(); ++index) {
+                    const std::string field = "%" + name + ".capture." + std::to_string(cursor) + "." + std::to_string(index);
+                    const char* source = csec_lookup_visible_storage_name(tokens, cursor, captures[index].c_str());
+                    output += "  " + field + " = getelementptr inbounds " + environmentType + ", ptr " + environment + ", i32 0, i32 " + std::to_string(index) + "\n";
+                    if (byReference) {
+                        output += "  store ptr %" + std::string(source) + ", ptr " + field + "\n";
+                    } else {
+                        const std::string value = "%" + name + ".capture.value." + std::to_string(cursor) + "." + std::to_string(index);
+                        output += "  " + value + " = load i32, ptr %" + std::string(source) + "\n";
+                        output += "  store i32 " + value + ", ptr " + field + "\n";
+                    }
+                }
+                output += "  store ptr " + environment + ", ptr %" + name + ".closure.env." + std::to_string(cursor) + "\n";
+            }
+            output += "  store ptr " + closure + ", ptr %" + storage + "\n";
         } else if (declaration && csec_token_kind_at(tokens, cursor + 1) == 'I') {
             const std::string name = csec_token_text_at(tokens, cursor + 1);
             const std::string storage = name + ".addr." + std::to_string(cursor);
@@ -195,37 +232,6 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             CsecDictTypes dictTypes;
             if (csec_dict_declaration(tokens, cursor, next, initializer, dictTypes)) {
                 output += csec_dict_emit_declaration(tokens, cursor, next, initializer, dictTypes, storage);
-            } else if (csec_lambda_declaration(tokens, cursor, next)) {
-                const std::string closure = "%" + name + ".closure." + std::to_string(cursor);
-                const std::string closureType = csec_lambda_closure_type_name(cursor);
-                const auto captures = csec_lambda_capture_names(tokens, cursor, next);
-                const bool byReference = csec_lambda_captures_by_reference(tokens, cursor, next);
-                output += "  " + closure + " = alloca " + closureType + "\n";
-                output += "  %" + storage + " = alloca ptr\n";
-                output += "  %" + name + ".closure.code." + std::to_string(cursor) + " = getelementptr inbounds " + closureType + ", ptr " + closure + ", i32 0, i32 0\n";
-                output += "  store ptr @" + csec_lambda_function_name(cursor) + ", ptr %" + name + ".closure.code." + std::to_string(cursor) + "\n";
-                output += "  %" + name + ".closure.env." + std::to_string(cursor) + " = getelementptr inbounds " + closureType + ", ptr " + closure + ", i32 0, i32 1\n";
-                if (captures.empty()) {
-                    output += "  store ptr null, ptr %" + name + ".closure.env." + std::to_string(cursor) + "\n";
-                } else {
-                    const std::string environment = "%" + name + ".environment." + std::to_string(cursor);
-                    const std::string environmentType = csec_lambda_environment_type_name(cursor);
-                    output += "  " + environment + " = alloca " + environmentType + "\n";
-                    for (size_t index = 0; index < captures.size(); ++index) {
-                        const std::string field = "%" + name + ".capture." + std::to_string(cursor) + "." + std::to_string(index);
-                        const char* source = csec_lookup_visible_storage_name(tokens, cursor, captures[index].c_str());
-                        output += "  " + field + " = getelementptr inbounds " + environmentType + ", ptr " + environment + ", i32 0, i32 " + std::to_string(index) + "\n";
-                        if (byReference) {
-                            output += "  store ptr %" + std::string(source) + ", ptr " + field + "\n";
-                        } else {
-                            const std::string value = "%" + name + ".capture.value." + std::to_string(cursor) + "." + std::to_string(index);
-                            output += "  " + value + " = load i32, ptr %" + std::string(source) + "\n";
-                            output += "  store i32 " + value + ", ptr " + field + "\n";
-                        }
-                    }
-                    output += "  store ptr " + environment + ", ptr %" + name + ".closure.env." + std::to_string(cursor) + "\n";
-                }
-                output += "  store ptr " + closure + ", ptr %" + storage + "\n";
             } else if (csec_is_i1_array_initializer(tokens, initializer, next)) {
                 output += csec_emit_i1_array_local(tokens, cursor, next);
             } else if (csec_is_i8_array_initializer(tokens, initializer, next)) {

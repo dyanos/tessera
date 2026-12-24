@@ -1060,7 +1060,7 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
     if (kind == 'I' && start + 1 < end && csec_native_token_is(tokens, start + 1, 'O', "(")) {
         const int declaration = csec_find_visible_local(tokens, start, csec_token_text_at(tokens, start));
         const int declarationEnd = declaration >= 0 ? csec_advance_statement(tokens, declaration, 1000000000) : -1;
-        if (declaration >= 0 && csec_lambda_declaration(tokens, declaration, declarationEnd)) {
+        if (declaration >= 0 && csec_lambda_binding(tokens, declaration, declarationEnd)) {
             const int close = csec_find_closing_token(tokens, start + 1, end, "(", ")");
             if (close == end - 1) {
                 std::string output;
@@ -1114,7 +1114,7 @@ static std::string csec_emit_i32_expression(const char* tokens, int start, int e
                         if (functionArgument && csec_token_kind_at(tokens, argumentStart) == 'I' && argumentStart + 1 == cursor) {
                             const int lambdaDeclaration = csec_find_visible_local(tokens, argumentStart, csec_token_text_at(tokens, argumentStart));
                             const int lambdaEnd = lambdaDeclaration >= 0 ? csec_advance_statement(tokens, lambdaDeclaration, 1000000000) : -1;
-                            if (lambdaDeclaration >= 0 && csec_lambda_declaration(tokens, lambdaDeclaration, lambdaEnd)) {
+                            if (lambdaDeclaration >= 0 && csec_lambda_binding(tokens, lambdaDeclaration, lambdaEnd)) {
                                 const std::string closure = resultName + ".closure.arg" + std::to_string(argumentIndex);
                                 const char* storage = csec_lookup_visible_storage_name(tokens, argumentStart, csec_token_text_at(tokens, argumentStart));
                                 output += "  " + closure + " = load ptr, ptr %" + std::string(storage) + "\n";
@@ -1867,7 +1867,7 @@ static std::string csec_emit_i1_expression(const char* tokens, int start, int en
         const int declaration = csec_find_visible_local(tokens, start, csec_token_text_at(tokens, start));
         const int declarationEnd = declaration >= 0 ? csec_advance_statement(tokens, declaration, 1000000000) : -1;
         int lambdaReturn = -1;
-        if (declaration >= 0 && csec_lambda_declaration(tokens, declaration, declarationEnd)) {
+        if (declaration >= 0 && csec_lambda_binding(tokens, declaration, declarationEnd)) {
             int bodyStart = -1, bodyEnd = -1;
             csec_lambda_declaration(tokens, declaration, declarationEnd, &bodyStart, &bodyEnd);
             for (int cursor = bodyStart; cursor < bodyEnd;) {
@@ -1876,7 +1876,9 @@ static std::string csec_emit_i1_expression(const char* tokens, int start, int en
                 if (next <= cursor) break;
                 cursor = next;
             }
-            if (lambdaReturn >= 0 && csec_expression_is_boolean(tokens, lambdaReturn, bodyEnd)) {
+            const int result = csec_deferred_lambda_return(tokens, declaration, declarationEnd);
+            if ((result >= 0 && (csec_native_token_is(tokens, result, 'I', "Boolean") || csec_native_token_is(tokens, result, 'I', "Bool"))) ||
+                (lambdaReturn >= 0 && csec_expression_is_boolean(tokens, lambdaReturn, bodyEnd))) {
                 const int close = csec_find_closing_token(tokens, start + 1, end, "(", ")");
                 if (close == end - 1) {
                     std::string output, arguments;
@@ -1924,7 +1926,7 @@ static std::string csec_emit_i1_expression(const char* tokens, int start, int en
                             if (functionArgument && csec_token_kind_at(tokens, argumentStart) == 'I' && argumentStart + 1 == cursor) {
                                 const int lambdaDeclaration = csec_find_visible_local(tokens, argumentStart, csec_token_text_at(tokens, argumentStart));
                                 const int lambdaEnd = lambdaDeclaration >= 0 ? csec_advance_statement(tokens, lambdaDeclaration, 1000000000) : -1;
-                                if (lambdaDeclaration >= 0 && csec_lambda_declaration(tokens, lambdaDeclaration, lambdaEnd)) {
+                                if (lambdaDeclaration >= 0 && csec_lambda_binding(tokens, lambdaDeclaration, lambdaEnd)) {
                                     const std::string closure = resultName + ".closure.arg" + std::to_string(index);
                                     const char* storage = csec_lookup_visible_storage_name(tokens, argumentStart, csec_token_text_at(tokens, argumentStart));
                                     output += "  " + closure + " = load ptr, ptr %" + std::string(storage) + "\n";

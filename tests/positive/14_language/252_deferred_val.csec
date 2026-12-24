@@ -42,8 +42,7 @@ def main(): Int {
     val a: Array[Int];
     a = [1, 2];
     if (a[1] != i) { return 5; }
-    val doubleIt: (Int) => Int;
-    doubleIt = [=](x: Int) -> { return x * 2; };
+    val doubleIt: (Int) => Int = [=](x: Int) -> { return x * 2; };
     if (doubleIt(3) != 6) { return 6; }
     val chosen: Int;
     i match {

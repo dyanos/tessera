@@ -153,6 +153,7 @@ void printUsage(const char* programName) {
         << "  --verify-wrap       --verify with wrap-around (bit-vector) integers; overflow is not an error\n"
         << "  --verify-overflow   with --verify-wrap, still report possible integer overflow\n"
         << "  --verify-timeout <ms>  --verify with a per-check solver time limit (default 10000)\n"
+        << "  --experimental-deferred-lambda  Allow deferred initialization of function-typed val bindings\n"
         << "  --syntax-only, --parse-only  Parse only, no code generation\n"
         << "  --expand                     Print the program after macro expansion\n"
         << "  --macro-depth=N              Nested macro expansion limit (default 128)\n"
@@ -1723,6 +1724,10 @@ int main(int argc, char** argv) {
             std::string style = argv[++i];
             std::string signature = argv[++i];
             return printMangledName(argv[0], style, signature);
+        }
+        if (arg == "--experimental-deferred-lambda") {
+            Parser::experimentalDeferredLambda = true;
+            continue;
         }
         if (arg == "--syntax-only" || arg == "--parse-only") {
             outputMode = OutputMode::SyntaxOnly;
