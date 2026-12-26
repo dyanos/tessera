@@ -37,7 +37,39 @@ def main(): Int {
 
 The equivalent functions `PlayerToJson(&p)` and `PlayerSaveBinary(path, &p)` remain available. A record with owned fields such as arrays moves out of a Result on extraction. Extract it once. When managing streams directly, check the close result. File saves truncate the target and may leave partial output on failure.
 
-## Field rules
+## Reading packed integer records
+
+`RawDeserialize` generates a function that borrows an open binary file and returns `Result<T, String>`. It reads fields in declaration order without padding, a TESS header or an array length prefix.
+
+```tessera
+import std.io;
+import macro std.serde;
+
+[@Derive(RawDeserialize)]
+struct MapHeader(width: ui32, height: ui32) {}
+
+[@Derive(RawDeserialize)]
+struct SuperchunkBody(chunk_id: Array<ui32>) {}
+
+def readMap(filePath: String, chunkCount: Int): Int {
+    val source = openFile(filePath, "rb");
+    val header = MapHeaderDeserialize(&source, little = true);
+    if (header.isErr()) { source.close(); return 1; }
+    val body = SuperchunkBodyDeserialize(&source, count = chunkCount);
+    source.close();
+    if (body.isErr()) { return 2; }
+    println(header.unwrap().width);
+    val chunks = body.unwrap();
+    if (chunkCount > 0) { println(chunks.chunk_id[0]); }
+    return 0;
+}
+```
+
+The header consumes 8 bytes. The body consumes `4 * chunkCount` bytes. Little-endian is the default. Pass `little = false` for big-endian. Use constructor fields for immutable values. The derive accepts fixed-width signed and unsigned integers from 8 to 1024 bits and at most one array of those integers.
+
+Supply `count: Int` only for records with an array. A negative count, more than 1,048,576 elements or a record exceeding 64 MiB fails before reading. A short read returns `Err` and consumes the available bytes. The caller closes the file.
+
+## Field rules for Serialize and Deserialize
 
 - Use explicitly typed concrete structs without inheritance. Constructor fields precede body fields. Deserialize requires mutable body fields. All JSON fields are required, including those with defaults. Extra keys are ignored.
 - Scalars include Int, Long, Float, Double, Boolean, String and Char. Char uses one byte and a JSON integer from 0 to 255.

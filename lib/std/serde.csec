@@ -146,11 +146,15 @@ def serdeFields(item: TokenStream, binary: Boolean, writing: Boolean): String {
         else { code = code + serdeRead(t, v, p, binary); }
     }
     if (writing) { return code + "return true; }"; }
-    code = code + "var record = new " + item.structName() + "(";
+    return code + serdeConstruct(item, false);
+}
+
+def serdeConstruct(item: TokenStream, raw: Boolean): String {
+    var code = "var record = new " + item.structName() + "(";
     for (i <- 0 until item.constructorCount()) {
         if (i > 0) { code = code + ", "; }
         val container = serdeContainer(item, i);
-        if (container == "Array" || container == "Dict" || (container == "" && !serdeScalar(item.fieldType(i)))) { code = code + "<- "; }
+        if (container == "Array" || container == "Dict" || (!raw && container == "" && !serdeScalar(item.fieldType(i)))) { code = code + "<- "; }
         code = code + "arg" + i;
     }
     code = code + ");";
@@ -285,6 +289,60 @@ def deriveSerialize(item: TokenStream): TokenStream {
     code = code + "def " + n + "WriteBinary(sink: &BinaryWriter, record: &" + n + "): Boolean {" + serdeFields(item, true, true);
     code = code + serdeWriteWrappers(n);
     return serdeTokens(serdeMethods(n) + code);
+}
+
+def serdeIntegerBytes(t: String): Int {
+    var bits = 8;
+    for (i <- 0 until 8) {
+        if (t == "i" + bits || t == "ui" + bits) { return bits / 8; }
+        bits = bits * 2;
+    }
+    return 0;
+}
+
+def serdeRawInteger(t: String, width: Int, name: String): String {
+    if (width == 1) { return "val " + name + " = " + t + "(Int(data[offset])); offset += 1;"; }
+    return "var " + name + ": " + t + " = 0; for (j <- 0 until " + width + ") {" +
+        "val index = if (little) { offset + " + width + " - 1 - j } else { offset + j };" +
+        name + " = (" + name + " << 8) | " + t + "(ui8(Int(data[index]))); } offset += " + width + ";";
+}
+
+[@DeriveMacro("RawDeserialize")]
+def deriveRawDeserialize(item: TokenStream): TokenStream {
+    if (item.text(0) == "enum" || item.fieldCount() == 0) { return item.error("RawDeserialize requires a nonempty struct", 0); }
+    val problem = serdeCheck(item, false);
+    if (problem != "") { return item.error(problem, 0); }
+    val n = item.structName();
+    var fixed = 0;
+    var stride = 0;
+    var fields = "";
+    for (i <- 0 until item.fieldCount()) {
+        val kind = serdeContainer(item, i);
+        val t = serdeElement(item, i);
+        val width = serdeIntegerBytes(t);
+        if (width == 0 || (kind != "" && kind != "Array")) { return item.error("RawDeserialize requires fixed-width integer fields", 0); }
+        if (kind == "Array") {
+            if (stride != 0) { return item.error("RawDeserialize supports only one array", 0); }
+            stride = width;
+            fields = fields + "var arg" + i + " = new " + t + "[count]; for (k <- 0 until count) {" +
+                serdeRawInteger(t, width, "element") + "arg" + i + "[k] = element; }";
+        } else {
+            fixed = fixed + width;
+            fields = fields + serdeRawInteger(t, width, "arg" + i);
+        }
+    }
+    var code = "def " + n + "Deserialize(source: &File, ";
+    if (stride > 0) { code = code + "count: Int, "; }
+    code = code + "little: Boolean = true): Result<" + n + ", String> {";
+    if (stride == 0) { code = code + "val byteCount: Int = " + fixed + ";"; }
+    else {
+        val limit = (67108864 - fixed) / stride;
+        code = code + "if (count < 0 || count > 1048576 || count > " + limit + ") { return Err(\"invalid array count\"); }" +
+            "val byteCount: Int = " + fixed + " + count * " + stride + ";";
+    }
+    code = code + "if (!source.isOpen()) { return Err(\"file is closed\"); } val data = source.readBytes(byteCount);" +
+        "if (source.lastReadCount() != byteCount) { return Err(\"short binary read\"); } var offset: Int = 0;";
+    return serdeTokens(code + fields + serdeConstruct(item, true));
 }
 
 [@DeriveMacro("Deserialize")]
