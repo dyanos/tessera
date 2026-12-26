@@ -1,3 +1,4 @@
+#include "integer_literal.h"
 #include "codegen.h"
 
 #include "ValueNode.h"
@@ -20,12 +21,14 @@ llvm::Value* ValueNode::codegen() {
 	auto& cg = CodeGenerator::getInstance();
 
 	try {
-		if (valueType == TokenType::INTEGER_LITERAL) {
+		if (valueType == TokenType::INTEGER_LITERAL || valueType == TokenType::BINARY_LITERAL ||
+            valueType == TokenType::HEX_LITERAL || valueType == TokenType::OCTAL_LITERAL) {
+            const IntegerLiteral literal(valueType, value);
 			// strtoll never throws (std::stoll does, on a literal beyond 2^63). A literal too large for
 			// i64 is only meaningful when the target is Nat, where coerceToNat() reparses this node's
 			// exact text via from_decimal and ignores this placeholder.
 			errno = 0;
-			const long long parsed = std::strtoll(value.c_str(), nullptr, 0);
+			const long long parsed = std::strtoll(literal.digits, nullptr, literal.base);
 			const bool requiresLong = errno == ERANGE ||
 				parsed < std::numeric_limits<int>::min() ||
 				parsed > std::numeric_limits<int>::max();
@@ -44,15 +47,6 @@ llvm::Value* ValueNode::codegen() {
 				return llvm::ConstantFP::get(llvm::Type::getFloatTy(cg.context), std::strtof(value.c_str(), nullptr));
 			}
 			return llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), std::strtod(value.c_str(), nullptr));
-		}
-		else if (valueType == TokenType::BINARY_LITERAL) {
-			return llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), std::stoi(value.substr(2), nullptr, 2));
-		}
-		else if (valueType == TokenType::HEX_LITERAL) {
-			return llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), std::stoi(value.substr(2), nullptr, 16));
-		}
-		else if (valueType == TokenType::OCTAL_LITERAL) {
-			return llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), std::stoi(value.substr(2), nullptr, 8));
 		}
 		else if (valueType == TokenType::STRING_LITERAL) {
 			return cg.builder.CreateGlobalString(value);
@@ -108,7 +102,8 @@ std::unique_ptr<Type> ValueNode::getType() {
 	case TokenType::BINARY_LITERAL:
 	case TokenType::OCTAL_LITERAL:
 		try {
-			const long long parsed = std::stoll(value, nullptr, 0);
+			const IntegerLiteral literal(valueType, value);
+			const long long parsed = std::stoll(literal.digits, nullptr, literal.base);
 			type = std::make_unique<BasicType>(parsed < std::numeric_limits<int>::min() ||
 				parsed > std::numeric_limits<int>::max() ? "Long" : "Int");
 		}

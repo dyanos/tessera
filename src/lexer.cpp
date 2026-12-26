@@ -264,6 +264,7 @@ bool Lexer::matchComment(std::vector<Token>& tokens) {
     }
     else if (peek() == '/' && peek(1) == '*') {
         size_t start = position;
+        const int startLine = line, startColumn = column;
         advance(2);
         while (!(peek() == '*' && peek(1) == '/')) {
             if (peek() == '\0') {
@@ -271,9 +272,11 @@ bool Lexer::matchComment(std::vector<Token>& tokens) {
             }
             advance();
         }
-        if (peek() == '*' && peek(1) == '/') {
-            advance(2);
+        if (peek() != '*') {
+            tokens.push_back(Token{TokenType::UNKNOWN, "/*", startLine, startColumn});
+            return true;
         }
+        advance(2);
         std::string comment = source.substr(start, position - start);
         tokens.push_back(Token{ TokenType::COMMENT, comment, line, column });
         return true;
@@ -331,7 +334,12 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
         }
         ++i;
     }
-    const size_t literalEnd = std::min(i, source.size());
+    if (i >= source.size()) {
+        advance(static_cast<int>(source.size() - position));
+        tokens.push_back(Token{TokenType::UNKNOWN, std::string(1, '"'), startLine, startColumn});
+        return true;
+    }
+    const size_t literalEnd = i;
     parts.push_back({ false, source.substr(segmentStart, literalEnd - segmentStart) });
     advance(static_cast<int>(literalEnd + 1 - position));
 
@@ -387,6 +395,7 @@ bool Lexer::matchPrefixedStringLiteral(std::vector<Token>& tokens) {
     }
 
     const bool raw = prefix == 'r' || prefix == 'R';
+    const int startLine = line, startColumn = column;
     size_t start = position;
     advance(2);
     while (peek() != '"' && peek() != '\0') {
@@ -398,9 +407,11 @@ bool Lexer::matchPrefixedStringLiteral(std::vector<Token>& tokens) {
         }
     }
 
-    if (peek() == '"') {
-        advance();
+    if (peek() != '"') {
+        tokens.push_back(Token{TokenType::UNKNOWN, source.substr(start, 2), startLine, startColumn});
+        return true;
     }
+    advance();
 
     std::string literal = source.substr(start + 2, position - start - 3);
     if (!raw) {
@@ -437,109 +448,62 @@ bool Lexer::matchCharLiteral(std::vector<Token>& tokens) {
 }
 
 bool Lexer::matchNumberLiteral(std::vector<Token>& tokens) {
-    if (std::isdigit(static_cast<unsigned char>(peek()))) {
-        size_t start = position;
-        while (std::isdigit(static_cast<unsigned char>(peek()))) {
-            advance();
-        }
-        // ?좎룞?쇿뜝?숈삕 ?좎룞??16?좎룞?쇿뜝?숈삕, 2?좎룞?쇿뜝?숈삕, 8?좎룞?쇿뜝?숈삕 ?좎룞?쇿뜝?띕쨪??泥섇뜝?숈삕
-		bool singleZero = (position - start == 1) && (source[start] == '0');
-		if (singleZero && (peek() == 'x' || peek() == 'X')) {
-			advance();
-			while (std::isxdigit(static_cast<unsigned char>(peek()))) {
-				advance();
-			}
+    auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    if (!digit(peek())) return false;
 
-			std::string value = source.substr(start, position - start);
-			tokens.push_back(Token{ TokenType::HEX_LITERAL, value, line, column });
-		}
-		else if (singleZero && (peek() == 'b' || peek() == 'B')) {
-			advance();
-			while (peek() == '0' || peek() == '1') {
-				advance();
-			}
-
-            std::string value = source.substr(start, position - start);
-            tokens.push_back(Token{ TokenType::BINARY_LITERAL, value, line, column });
-		}
-		else if (singleZero && (peek() == 'o' || peek() == 'O')) {
-			advance();
-			while (std::isdigit(static_cast<unsigned char>(peek())) && peek() < '8') {
-				advance();
-			}
-
-            std::string value = source.substr(start, position - start);
-            tokens.push_back(Token{ TokenType::OCTAL_LITERAL, value, line, column });
-		}
-		else if (peek() == 'e' || peek() == 'E') {
-            size_t savedPosition = position;
-            int savedColumn = column;
-			advance();
-			if (peek() == '+' || peek() == '-') {
-				advance();
-			}
-            bool hasExponentDigits = false;
-			while (std::isdigit(static_cast<unsigned char>(peek()))) {
-                hasExponentDigits = true;
-				advance();
-			}
-
-            if (hasExponentDigits) {
-                if (peek() == 'f' || peek() == 'F') {  // `1e3f`: a Float literal
-                    advance();
-                    tokens.push_back(Token{ TokenType::FLOAT_LITERAL, source.substr(start, position - start), line, column });
-                    return true;
-                }
-                std::string value = source.substr(start, position - start);
-			    tokens.push_back(Token{ TokenType::EXPONENTIAL_LITERAL, value, line, column });
-            }
-            else {
-                position = savedPosition;
-                column = savedColumn;
-                std::string intLiteral = source.substr(start, position - start);
-                tokens.push_back(Token{ TokenType::INTEGER_LITERAL, intLiteral, line, column });
-            }
-		}
-        else if (peek() == '.' && source.compare(position, 2, "..") != 0) {
-            advance();
-            while (std::isdigit(static_cast<unsigned char>(peek()))) {
-                advance();
-            }
-            if (peek() == 'e' || peek() == 'E') {
-                advance();
-                if (peek() == '+' || peek() == '-') {
-                    advance();
-                }
-                while (std::isdigit(static_cast<unsigned char>(peek()))) {
-                    advance();
-                }
-                if (peek() == 'f' || peek() == 'F') {  // `1.5e3f`: a Float literal
-                    advance();
-                    tokens.push_back(Token{ TokenType::FLOAT_LITERAL, source.substr(start, position - start), line, column });
-                    return true;
-                }
-                std::string expLiteral = source.substr(start, position - start);
-                tokens.push_back(Token{ TokenType::EXPONENTIAL_LITERAL, expLiteral, line, column });
-            }
-            else {
-                // A plain decimal literal is a Double; the `f` suffix (`1.5f`) makes it a Float.
-                if (peek() == 'f' || peek() == 'F') {
-                    advance();
-                    tokens.push_back(Token{ TokenType::FLOAT_LITERAL, source.substr(start, position - start), line, column });
-                }
-                else {
-                    std::string doubleLiteral = source.substr(start, position - start);
-                    tokens.push_back(Token{ TokenType::EXPONENTIAL_LITERAL, doubleLiteral, line, column });
-                }
-            }
-        }
-        else {
-            std::string intLiteral = source.substr(start, position - start);
-            tokens.push_back(Token{ TokenType::INTEGER_LITERAL, intLiteral, line, column });
-        }
+    const size_t start = position;
+    auto emit = [&](TokenType type) {
+        tokens.push_back(Token{type, source.substr(start, position - start), line, column});
         return true;
+    };
+
+    if (peek() == '0') {
+        const char prefix = peek(1);
+        const bool hex = prefix == 'x' || prefix == 'X';
+        const bool bin = prefix == 'b' || prefix == 'B';
+        const bool oct = prefix == 'o' || prefix == 'O';
+        if (hex || bin || oct) {
+            advance(2);
+            const size_t firstDigit = position;
+            const char lastDigit = bin ? '1' : '7';
+            while (hex ? std::isxdigit(static_cast<unsigned char>(peek())) :
+                   (digit(peek()) && peek() <= lastDigit)) {
+                advance();
+            }
+            if (position == firstDigit || isAsciiIdentifierContinue(peek())) {
+                while (isAsciiIdentifierContinue(peek())) advance();
+                return emit(TokenType::UNKNOWN);
+            }
+            return emit(hex ? TokenType::HEX_LITERAL : bin ? TokenType::BINARY_LITERAL : TokenType::OCTAL_LITERAL);
+        }
     }
-    return false;
+
+    while (digit(peek())) advance();
+    bool decimal = false;
+    if (peek() == '.' && peek(1) != '.') {
+        const auto next = static_cast<unsigned char>(peek(1));
+        const bool floatSuffix = (next == 'f' || next == 'F') && !isAsciiIdentifierContinue(peek(2)) && peek(2) != '(';
+        const bool exponent = (next == 'e' || next == 'E') && (digit(peek(2)) || peek(2) == '+' || peek(2) == '-');
+        if ((isAsciiIdentifierStart(next) || next >= 0x80) && !floatSuffix && !exponent) {
+            return emit(TokenType::INTEGER_LITERAL);
+        }
+        decimal = true;
+        advance();
+        while (digit(peek())) advance();
+    }
+    if (peek() == 'e' || peek() == 'E') {
+        advance();
+        if (peek() == '+' || peek() == '-') advance();
+        if (!digit(peek())) return emit(TokenType::UNKNOWN);
+        while (digit(peek())) advance();
+        decimal = true;
+    }
+    if (!decimal) return emit(TokenType::INTEGER_LITERAL);
+    if (peek() == 'f' || peek() == 'F') {
+        advance();
+        return emit(TokenType::FLOAT_LITERAL);
+    }
+    return emit(TokenType::EXPONENTIAL_LITERAL);
 }
 
 bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {

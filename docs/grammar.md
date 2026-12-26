@@ -2,16 +2,22 @@
 
 This is the normative grammar for Tessera as implemented by the `tess` front end
 (`src/lexer.cpp`, `src/parser.cpp`, `src/Token.cpp`, `src/Expression.cpp`,
-`src/Statement.cpp`, `src/Declaration.cpp`, `src/sugar.cpp`). The self-host lexer
+`src/Statement.cpp`, `src/Declaration.cpp`, `src/sugar.cpp`). Both CMake selfhost stages share this front end. The independent bootstrap lexer
 (`src/native_runtime/lexer_runtime.inc`) aims to mirror the lexical grammar, but
 its Unicode identifier handling is not yet equivalent. `docs/syntax.md` is the tutorial companion; where the
 two differ, *this file* is authoritative.
+
+See the [grammar test index](grammar-coverage.md) for fixtures and parser coverage.
 
 ## Notation
 
 EBNF-ish: `A B` = sequence, `A | B` = alternative, `[A]` = optional, `{A}` =
 zero-or-more, `(A)` = grouping, `'x'` = literal token, `« … »` = prose
 constraint. Terminals are the token kinds produced by the lexer.
+`any` is a source character, `any-but-newline` excludes line breaks, and
+`byte` is one byte. Within a literal, `char` excludes its closing delimiter
+and an escape introducer where escapes are enabled. A macro `separator`
+is a single token between repetitions.
 
 ---
 
@@ -19,7 +25,7 @@ constraint. Terminals are the token kinds produced by the lexer.
 
 ```
 token        = keyword | identifier | literal | operator | comment ;
-whitespace   = ' ' | '\t' | '\r' | '\n' ;                 (* skipped, not significant *)
+whitespace   = ' ' | '\t' | '\r' | '\n' | '\v' | '\f' ;                 (* skipped, not significant *)
 comment      = '//' { any-but-newline }
              | '/*' { any } '*/' ;                          (* skipped *)
 shebang      = '#!' { any-but-newline } ;                   (* first line of a file only; skipped *)
@@ -32,9 +38,15 @@ identifier   = (ascii-letter | '_' | unicode-code-point)
                { ascii-letter | digit | '_' | unicode-code-point } ;   (* not a keyword *)
 ascii-letter = 'A'..'Z' | 'a'..'z' ;
 digit        = '0'..'9' ;
+hex          = digit | 'a'..'f' | 'A'..'F' ;
+bin          = '0' | '1' ;
+oct          = '0'..'7' ;
+unicode-code-point = « non-ASCII UTF-8 scalar outside the two operator ranges below » ;
+keyword      = « a reserved spelling below other than the two Boolean literals » ;
 ```
 
-`unicode-code-point` is any non-ASCII Unicode code point in valid UTF-8 source.
+`unicode-code-point` is any non-ASCII Unicode code point in valid UTF-8 source
+except U+2200–U+22FF and U+2A00–U+2AFF, which are operator characters.
 It may appear at the start or anywhere else in an identifier; the lexer does not
 restrict it to a particular script. Thus names may use Hangul, kana, Han characters,
 and other non-ASCII characters. This rule applies wherever the grammar uses
@@ -54,7 +66,8 @@ external inline constexpr template typename mut box unsafe unatomic
 molecule cfd ode protein
 ```
 
-`inline` is reserved but no production uses it. `_` lexes as an identifier.
+`true` and `false` produce Boolean literals. `inline` and `null` are reserved
+without an expression production. `_` lexes as an identifier.
 
 Everything else is a free identifier. Some identifiers act as words only in
 one position and stay usable as names elsewhere: `interface` and `implements`
@@ -72,20 +85,29 @@ ordinary identifiers everywhere else.
 
 ```
 literal      = int-lit | decimal-lit | exp-lit | float-lit | char-lit | string-lit
-             | regex-lit | bool-lit | 'null' ;
-int-lit      = dec-int | '0x' hex { hex } | '0b' bin { bin } | '0o' oct { oct } ;
+             | regex-lit | bool-lit ;
+int-lit      = dec-int | ('0x'|'0X') hex { hex } | ('0b'|'0B') bin { bin } | ('0o'|'0O') oct { oct } ;
 dec-int      = digit { digit } ;                            (* arbitrary length; Nat targets read it exactly *)
-decimal-lit  = digit { digit } '.' digit { digit } ;          (* a Double *)
+decimal-lit  = digit { digit } '.' { digit } ;          (* a Double *)
 exp-lit      = ( decimal-lit | dec-int ) ('e'|'E') ['+'|'-'] digit { digit } ;   (* a Double *)
 float-lit    = ( decimal-lit | exp-lit ) ( 'f' | 'F' ) ;      (* a Float: 1.5f *)
-char-lit     = "'" ( char | '\' escape ) "'" ;
-string-lit   = ['u'] '"' { char | '\' escape | interpolation } '"' ;   (* u"…" = explicit unicode; plain is unicode too *)
+escape       = 'n' | 'r' | 't' | '0' | '\' | '"' | « other escaped character preserved by the lexer » ;
+char-lit     = "'" ( byte | '\' byte ) "'" ;
+string-lit   = '"' { char | '\' escape | interpolation } '"'
+             | ('u'|'U') '"' { char | '\' escape } '"' ;
 interpolation= '${' expr [ ':' format-spec ] '}' ;          (* plain strings only; '\${' is a literal '${' *)
 format-spec  = [ [ char ] ( '<' | '>' | '^' ) ] [ '+' | ' ' ] { digit } [ '.' digit { digit } ]
                [ 'd' | 'x' | 'X' | 'o' | 'b' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 's' | '%' ] ;
-regex-lit    = 'r' '"' { char } '"' ;                        (* used by `match` patterns *)
+regex-lit    = ('r'|'R') '"' { char } '"' ;                        (* used by `match` patterns *)
 bool-lit     = 'true' | 'false' ;
 ```
+
+Scalar integers with a leading zero and only octal digits use legacy octal
+notation (`052` is 42). The unprefixed forms `08` and `009` are decimal.
+Explicit radix prefixes require at least one valid digit. Exponents require
+digits after the optional sign. A dot before a member name belongs to the
+member access, and `..` starts a range. Plain strings interpolate, `u` and
+`U` decode escapes without interpolation, and `r` and `R` preserve raw text.
 
 ### 1.3 Operators
 
@@ -94,6 +116,9 @@ lexers — see `src/lexer.cpp:initializeOperators` and
 `native_runtime/lexer_runtime.inc`.
 
 ```
+operator     = assignment | arithmetic | comparison | bitwise | pipeline | increment
+             | punct | arrows | attribute-open | spec-block | latex | misc | coalesce
+             | logical | « one Unicode math operator » ;
 assignment   = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '**=' | '<<=' | '>>=' | '&=' | '|=' | '^=' | '<-' ;
 arithmetic   = '+' | '-' | '*' | '/' | '%' | '**' ;          (* '**' = power *)
 comparison   = '==' | '!=' | '<' | '>' | '<=' | '>=' ;
@@ -101,12 +126,12 @@ bitwise      = '&' | '|' | '^' | '~' | '<<' | '>>' ;
 pipeline     = '>>|' | '<<|' ;                              (* x >>| f(a) tries f(x, a), then x.f(a). Tuple literals expand into positional arguments. *)
 increment    = '++' | '--' ;
 borrow/move  = '&' | '<-' ;                                  (* '&mut' = '&' 'mut' *)
-punct        = ':' '..' '.' ',' ';' '(' ')' '{' '}' '[' ']' '_' ;
+punct        = ':' | '..' | '.' | ',' | ';' | '(' | ')' | '{' | '}' | '[' | ']' ;
 arrows       = '->' | '=>' ;                                 (* '->' lambda body / '=>' match-arm & fn-type *)
-attribute    = '[@' ;
+attribute-open = '[@' ;
 spec-block   = '[%' | '%]' ;                                 (* specification only: tess --verify, never compiled *)
 latex        = '$' | '$$' | '\' ;
-misc         = '!' '#' '@' "'" '<:' '<%' '>:' '?' ;          (* '?' = postfix try; "'" = derivative; see 5 *)
+misc         = '!' | '#' | '@' | "'" | '<:' | '<%' | '>:' | '?' ;          (* '?' = postfix try; "'" = derivative; see 5 *)
 coalesce     = '??' ;                                        (* Option/Result fallback, see 5 *)
 logical      = '&&' | '||' ;                                 (* spellings of the keywords and / or *)
 ```
@@ -152,13 +177,13 @@ import       = 'import' ( string-lit | dotted-name ) [ '=' identifier ] [ ';' ] 
                (* import std.io ;  import std.dataframe = df ;  import "util.t" ;  see LANGUAGE_SPEC.md 1.1 *)
                (* expanded line by line before parsing: each import on its own line *)
 dotted-name  = identifier { '.' identifier } ;
-attribute    = '[@' attr-expr ']' ;                         (* [@DllImport("m","cos")], [@Intrinsic] *)
-attr-expr    = member-name [ '(' [ call-arg { ',' call-arg } ] ')' ] | string-lit | int-lit ;
+attribute    = attribute-open attr-expr ']' ;                         (* [@DllImport("m","cos")], [@Intrinsic] *)
+attr-expr    = member-name [ '(' [ call-arg { ',' call-arg } ] ')' ] ;
                                                             (* one attribute per declaration *)
 
 function     = 'def' function-rest ;
 function-rest= fn-name '(' [ params ] ')' [ ':' type ]
-               { contract | extra | '[%' { contract [ ';' ] } '%]' } fn-body ;
+               { contract | extra | fn-spec } fn-body ;
                                                             (* no ': type' -> Unit *)
 contract     = ( 'requires' | 'ensures' | 'decreases' ) [ identifier ':' ] pipeline-expr ;
                                                             (* contextual words; see LANGUAGE_SPEC.md 12 *)
@@ -177,19 +202,19 @@ params       = param { ',' param } ;
 param        = identifier ':' type [ '=' expr ] ;           (* a default: evaluated at each call that omits it;
                                                                parameters after one with a default need one too *)
 
-class        = [ 'partial' ] 'class' identifier [ ctor ] [ 'extends' identifier ] [ implements ] ( class-body | [ ';' ] ) ;
+class        = [ 'partial' ] 'class' identifier [ ctor ] [ 'extends' dotted-name ] [ implements ] ( class-body | [ ';' ] ) ;
 struct       = [ 'partial' ] 'struct' identifier [ ctor ] [ struct-base ] [ implements ] ( class-body | [ ';' ] ) ;
                                                             (* 'external class' / 'external struct' have no body *)
 ctor         = '(' [ ctor-field { ',' ctor-field } ] ')' ;
 ctor-field   = [ 'val' | 'var' ] param ;
-struct-base  = 'extends' identifier [ '(' [ parent-arg { ',' parent-arg } ] ')' ] ;
+struct-base  = 'extends' dotted-name [ '(' [ parent-arg { ',' parent-arg } ] ')' ] ;
 parent-arg   = identifier '=' expr ;
 implements   = 'implements' identifier { ',' identifier } ;   (* contextual word *)
 object       = 'object' identifier ( block | '=' ( block | expr ) ) ;
-                                                            (* the body is a block of statements *)
+                                                            (* external object declarations omit the body *)
 class-body   = '{' { member [ ';' ] } '}' ;
-member       = field | method ;
-field        = ( 'val' | 'var' ) var-decl ;                 (* the initializer is required *)
+member       = field | method | class | struct | macro-call ;
+field        = ( 'val' | 'var' ) var-decl | 'val' identifier ':' type ;
 method       = [ 'override' ] function ;                    (* no other modifier on a method *)
 
 template-decl= 'template' '<' tparam { ',' tparam } '>' ( function | class | struct ) ;
@@ -247,8 +272,8 @@ fragment     = 'ident' | 'expr' | 'ty' | 'pat' | 'stmt' | 'block' | 'item' | 'li
 macro-call   = identifier '!' delimited ;                   (* identifier names a declarative or function-like
                                                                procedural macro, or a built-in: stringify concat
                                                                line column file compile_error ident_concat quote *)
-macro-attribute = '[@' identifier [ '(' { tt } ')' ] ']'    (* an attribute macro from `import macro` *)
-                | '[@' 'Derive' '(' identifier { ',' identifier } ')' ']' ;
+macro-attribute = attribute-open identifier [ '(' { tt } ')' ] ']'    (* an attribute macro from `import macro` *)
+                | attribute-open 'Derive' '(' identifier { ',' identifier } ')' ']' ;
 macro-import = 'import' 'macro' ( string-lit | dotted-name ) [ ';' ] ;
 ```
 
@@ -267,24 +292,29 @@ See [typed expression macros](syntax.md#typed-expression-macros).
 ## 3. Types
 
 ```
-type         = borrow-type | box-type | pointer-type | fn-type | tuple-type | '(' type ')' | applied-type ;
+type         = type-primary [ '?' ] ;
+type-primary = borrow-type | box-type | pointer-type | fn-type | tuple-type | '(' type ')' | applied-type ;
 borrow-type  = '&' [ 'mut' ] type ;
 box-type     = 'box' type ;
 pointer-type = 'unsafe' '*' type ;                          (* raw pointer, for unsafe code *)
 fn-type      = '(' [ type { ',' type } ] ')' '=>' type ;
-tuple-type   = '(' type ',' type { ',' type } ')' ;         (* multiple-return *)
+tuple-type   = '(' [ type ',' type { ',' type } ] ')' ;         (* multiple-return *)
 applied-type = type-name [ generic-args ] ;
 generic-args = '<' type-arg { ',' type-arg } '>'            (* Tensor<Double,3,3> *)
              | '[' type ']' ;                               (* Vector[Int], Matrix[Double]: one argument *)
-type-arg     = type | int-lit | decimal-lit | bool-lit | tensor-dim ;
+type-arg     = type | int-lit | decimal-lit | exp-lit | float-lit | bool-lit | tensor-dim ;
 tensor-dim   = ':' identifier ;                            (* Tensor axes only; identifier begins with '_' and
                                                                has at least two characters *)
 type-name    = 'Int' | 'Long' | 'Short' | 'Byte' | 'Integer' | 'Natural' | 'Double' | 'Float' | 'Real'
              | 'Bool' | 'Boolean' | 'Char' | 'String' | 'Unit' | 'Void'
              | 'Nat' | 'Tensor' | 'Vector' | 'Matrix' | 'Array' | 'Shared' | 'Weak' | 'Dict' | 'Set'
-             | 'Option' | 'Result' | 'Future' | identifier ;
+             | 'Option' | 'Result' | 'Future' | dotted-name ;
 ```
 
+A trailing `?` wraps a type in `Option`. An angle argument starting with
+`&`, `box` or `unsafe` needs grouping, for example `Array<(&Int)>`.
+The single-argument square form accepts `Array[&Int]` directly.
+A typed field without an initializer is supplied by the constructor.
 In nested type arguments the closing `>>` is read as two `>`.
 
 `Nat` is an arbitrary-precision integer (reference type). `struct`/value types are
@@ -312,7 +342,9 @@ terminator   = [ ';' ] ;                                    (* see §7 *)
 unsafe-stmt  = 'unsafe' 'def' function-rest | 'unsafe' block ;
                                                             (* 'unatomic' { ... } is parsed and has no effect *)
 
-decl-stmt    = [ 'constexpr' ] ( 'val' | 'var' ) var-decl terminator ;
+decl-stmt    = [ 'constexpr' ] ( 'val' | 'var' ) var-decl terminator
+             | 'val' identifier ':' type terminator ;
+latex-name   = « LaTeX math that resolves to one identifier » ;
 var-decl     = ( identifier | '$' latex-name '$' ) [ ':' type ] '=' expr ;
                                                             (* the initializer is required; no ':' type ->
                                                                the type of expr; `val $\alpha$ = 0.5;` binds
@@ -326,7 +358,7 @@ destructure  = identifier ',' identifier { ',' identifier } '=' expr terminator 
                                                             (* a, b, c = f(): binds the tuple components;
                                                                `_` ignores one *)
 
-if-stmt      = 'if' [ 'constexpr' ] '(' expr ')' block [ 'else' ( block | if-stmt ) ] ;
+if-stmt      = ( 'if' [ 'constexpr' ] | 'constexpr' 'if' ) '(' expr ')' block [ 'else' ( block | if-stmt ) ] ;
 while-stmt   = 'while' '(' expr ')' loop-specs block ;
 for-stmt     = 'for' '(' [ identifier ',' ] identifier '<-' for-source ')' loop-specs block ;
                                                             (* `k, v <- d`: key and value of a Dict *)
@@ -341,7 +373,7 @@ spec-decls   = '[%' { ( 'def' | 'lemma' ) fn-name '(' [ params ] ')' [ ':' type 
                                                             (* top level: specification functions and lemmas *)
 fn-spec      = '[%' { contract [ ';' ] | 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec } fn-body } '%]' ;
 ghost-block  = '[%' { statement } '%]' ;                     (* a statement: ghost code for tess --verify *)
-return-stmt  = 'return' [ expr { ',' expr } ] terminator ;   (* multiple values → tuple *)
+return-stmt  = 'return' ( ';' | expr { ',' expr } terminator ) ;   (* multiple values → tuple *)
 
 comprehension= ( 'map' | 'filter' ) '(' identifier '<-' expr ')' block
              | 'pmap' '(' [ policy ',' ] identifier '<-' expr ')' block
@@ -413,8 +445,8 @@ index-list   = index { ',' index } ;
 index        = expr | [ expr ] ':' [ expr ] [ ':' [ expr ] ] ;  (* Fortran section t[i:j:k], t[:] *)
 
 primary      = literal | '_' | 'constexpr' '(' expr ')'
-             | macro-call | typed-call
-             | path [ call-args | derivative ]
+             | macro-call | typed-call | token-test
+             | path [ call-args ] | identifier derivative
              | identifier '<' type-arg { ',' type-arg } '>' call-args       (* explicit template call: f<Int>(x) *)
              | identifier '<' type-arg { ',' type-arg } '>' '.' identifier [ call-args ]
                                                             (* Option<Int>.None: a variant of a generic enum *)
@@ -423,6 +455,8 @@ primary      = literal | '_' | 'constexpr' '(' expr ')'
              | 'build' '{' { expr [ ';' ] } '}'
              | lambda | if-expr | block | array-lit | dict-lit | set-lit | latex-math
              | comprehension | dsl-entry ;
+token-test   = 'token' '(' expr ',' expr ')' 'is' token-kind '(' string-lit ')' ;
+token-kind   = 'identifier' | 'keyword' | 'operator' | 'string' | 'integer' | 'comment' ;
 path         = ( identifier | 'this' | 'super' | 'box' ) { '.' member-name } ;
 derivative   = "'" [ "'" ] '(' expr ')' ;                    (* f'(x), f''(x): numeric 1st/2nd derivative *)
 new-expr     = 'new' identifier [ '<' type-arg { ',' type-arg } '>' ]
@@ -449,7 +483,7 @@ dsl-entry    = 'molecule' [ identifier ] '{' { molecule-item [ ';' ] } '}'
 molecule-item= 'atom' [ identifier ] [ 'at' '(' expr ',' expr ',' expr ')' ]
              | 'lattice' int-lit 'x' int-lit [ 'spacing' primary ]
              | 'bond' expr [ ',' ] expr | ( 'steps' | 'dt' | 'temperature' ) expr ;
-cfd-item     = 'grid' expr [ ( 'x' | ',' ) expr ] | ( 'steps' | 'dt' | 'viscosity' | 'velocity' ) expr ;
+cfd-item     = 'grid' expr ( 'x' | ',' ) expr | ( 'steps' | 'dt' | 'viscosity' | 'velocity' ) expr ;
 protein-item = 'chain' string-lit | 'mcmc' 'steps' primary | 'temperature' primary ;
 ```
 
@@ -464,6 +498,8 @@ type when it initializes an annotated declaration.
 
 In `[n .. m]` the separator `..` takes precedence over a decimal point, so `[0..2]`
 produces `[0, 1, 2]`. Both bounds must be `Int` expressions. The array is empty when `n > m`.
+
+`new T[]` allocates a zero-length array just like `new T[0]`.
 
 An empty array literal `[]` requires an expected array type. Both
 `val names: Array[String] = [];` and `def emptyInts(): Array[Int] { return []; }`
@@ -480,6 +516,8 @@ for (text, ordinal <- tokens.between(start, end).withoutTrivia()) { ... }
 if (token(tokens, ordinal) is keyword("if")) { ... }
 ```
 
+The token test accepts `identifier`, `keyword`, `operator`, `string`, `integer`, and
+`comment` followed by a parenthesized string literal.
 The loop lowers to an ordinal range loop and binds `text` to the current token
 text.  The pattern expression lowers to the native token-kind/text predicate.
 
@@ -510,7 +548,7 @@ match-arm    = 'case' pattern { '|' pattern } [ 'if' pipeline-expr ] '=>' arm-bo
 arm-body     = expr terminator | return-stmt | loop-control | decl-stmt | let-else
              | destructure | while-stmt | for-stmt | unsafe-stmt | 'unatomic' block
              | 'def' function-rest | object ;
-pattern      = '_' | [ '-' ] literal | regex-lit | identifier
+pattern      = '_' | literal | '-' ( dec-int | decimal-lit | exp-lit | float-lit ) | identifier
              | [ identifier '.' ] identifier [ '(' pattern { ',' pattern } ')' ] ;   (* enum variants *)
 ```
 
@@ -544,7 +582,7 @@ the program.
 
 ```
 move         = '<-' expr ;      (* consumes the named owned value *)
-borrow       = '&' expr | '&mut' expr ;   (* temporary reference; auto-derefs on '.', '[]', method call *)
+borrow       = '&' [ 'mut' ] expr ;   (* temporary reference; auto-derefs on '.', '[]', method call *)
 ```
 
 Move/borrow are enforced by the type checker (strict by default; see
@@ -559,15 +597,17 @@ the terminator is consumed with `match(';')`, not `expect(';')`, so a program ma
 omit it where the next token unambiguously begins a new statement. New code
 should include `;`; the tolerance exists for the REPL-style and generated inputs
 and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
+A bare `return;`, precedence group fields and operator declarations require
+the semicolon. A deferred `val x: T;` needs exactly one assignment on every
+path before use. Function-typed deferred bindings require
+`--experimental-deferred-lambda`.
 
 ---
 
 ## 8. Known deviations / open items
 
 - Member-access l-values of any depth are first-class `AccessFieldNode` chains
-  (`a.b.c = …`, `a.b.c += …`, and reads of the same nest left-to-right). The one
-  exception is a `this`/`super` **assignment target**, which still lowers via
-  dotted-identifier handling (reads through `this`/`super` use the chain).
+  (`a.b.c = …`, `a.b.c += …`, `this.n = …`, and `super.n = …`).
 - `&&` / `||` are the keywords `and` / `or`. `and` binds looser than the bitwise
   `|`, `^`, `&`, and `xor` sits at the level of `^`.
 - `**` shares the level of `*` and groups to the left (`2 ** 3 ** 2` is 64), and a
@@ -579,6 +619,6 @@ and should not be relied upon. Blocks (`{ … }`) do not require a trailing `;`.
   the struct declares none: each constructor parameter defaults to the receiver's value. The
   receiver must be a named value (`p.copy(x = 1)`, not `make().copy(x = 1)`).
 - A parameter shadows a field of the same name inside a method.
-- The self-hosted compiler implements a subset of this native grammar. See
+- The independent bootstrap implements a subset of this native grammar. See
   [self-hosted compiler support](../LANGUAGE_SPEC.md#5-self-hosted-compiler-support)
   for the supported features and restrictions.

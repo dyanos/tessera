@@ -674,6 +674,15 @@ if(WIN32)
     )
 endif()
 
+if(WIN32 AND ZLIB_LIBRARY_RELEASE)
+    get_filename_component(_zlib_dir "${ZLIB_LIBRARY_RELEASE}" DIRECTORY)
+    if(EXISTS "${_zlib_dir}/../bin/zlib.dll")
+        add_custom_command(TARGET tess POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_zlib_dir}/../bin/zlib.dll" $<TARGET_FILE_DIR:tess>)
+    endif()
+endif()
+
 if(WIN32 AND LLVM_LIBRARY_DIRS)
     target_link_directories(tess_compiler INTERFACE
         ${LLVM_LIBRARY_DIRS}

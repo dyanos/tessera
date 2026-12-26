@@ -51,6 +51,12 @@ struct Session {
                   const std::function<void*(const std::string&)>& resolve) {
         macros::registry().resetUserMacros();
         auto tokens = Lexer(source).tokenize();
+        for (const auto& token : tokens) {
+            if (token.type == TokenType::UNKNOWN) {
+                std::cerr << "Unknown token at line " << token.line << ", column " << token.column << '\n';
+                return false;
+            }
+        }
         Parser parser(tokens);
         auto tree = parser.parse(true);
         auto& program = dynamic_cast<ProgramNode&>(*tree);

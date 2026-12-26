@@ -29,12 +29,12 @@ llvm::Value* IntRangeNode::codegen() {
 
 llvm::Value* ArrayCreationExpressionNode::codegen() {
     // sizes로 배열 크기를 받아서 처리하는데 이들은 4차원이 최대이므로, 이들을 곱한다.
-    llvm::Value* array_size = sizes[0]->codegen();
-    for (int i = 1; i < sizes.size(); i++) {
-        array_size = CodeGenerator::getInstance().builder.CreateMul(array_size, sizes[i]->codegen());
+    auto& cg = CodeGenerator::getInstance();
+    llvm::Value* array_size = sizes.empty() ? cg.builder.getInt32(0) : sizes.front()->codegen();
+    for (size_t i = 1; i < sizes.size(); ++i) {
+        array_size = cg.builder.CreateMul(array_size, sizes[i]->codegen());
     }
 
-    auto& cg = CodeGenerator::getInstance();
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
 
     // Arrays are heap allocated, not stack allocated, so a `new T[n]` value can escape the

@@ -3934,8 +3934,49 @@ void TypeChecker::visit(ArrayCreationNode& node) {
     checkTypeResolved(node.getType(), "array creation");
 }
 
+static const Symbol* lookupClassField(ClassSymbol* owner, const std::string& name) {
+    auto& table = CodeGenerator::getInstance().symbolTable;
+    std::set<std::string> seen;
+    while (owner && seen.insert(owner->name).second) {
+        if (auto* field = owner->getField(name)) return field;
+        auto param = owner->constructorParams.find(name);
+        if (param != owner->constructorParams.end()) return param->second.get();
+        if (owner->superClassName.empty()) break;
+        owner = table.lookupClass(owner->superClassName);
+    }
+    return nullptr;
+}
+
 void TypeChecker::visit(AccessFieldNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    auto* base = dynamic_cast<IdentifierNode*>(node.base.get());
+    auto* member = dynamic_cast<IdentifierNode*>(node.field.get());
+    const Symbol* resolved = nullptr;
+    if (base && member && (base->value == "this" || base->value == "super")) {
+        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto* receiver = table.lookup("this");
+        auto* child = receiver && receiver->type ? table.lookupClass(receiver->type->getName()) : nullptr;
+        resolved = lookupClassField(child, member->value);
+        if (base->value == "super") {
+            auto* parent = child && !child->superClassName.empty() ? table.lookupClass(child->superClassName) : nullptr;
+            auto* inherited = lookupClassField(parent, member->value);
+            if (!inherited || !inherited->type) {
+                reportError("Type error: no inherited field '" + member->value + "' on super");
+                return;
+            }
+            const auto& params = parent->constructorParamOrder;
+            auto param = std::find(params.begin(), params.end(), member->value);
+            size_t position = param - params.begin();
+            if (!resolved || !resolved->type || !resolved->type->equals(*inherited->type) ||
+                resolved->isMutable != inherited->isMutable ||
+                (param != params.end() && (position >= child->constructorParamOrder.size() ||
+                    child->constructorParamOrder[position] != member->value))) {
+                reportError("Type error: incompatible inherited field '" + member->value + "'");
+                return;
+            }
+            base->value = "this";
+        }
+    }
     if (node.base) {
         node.base->accept(*this);
     }
@@ -3944,6 +3985,7 @@ void TypeChecker::visit(AccessFieldNode& node) {
         visitingMemberName = true;
         node.field->accept(*this);
         visitingMemberName = savedMemberName;
+        if (resolved && resolved->type) member->type = resolved->type->clone();
     }
     checkTypeResolved(node.getType(), "field access");
 }
@@ -4023,13 +4065,7 @@ void TypeChecker::checkFieldWrite(ASTNode* target) {
         const Symbol* field = nullptr;
         if (type && type->getKind() == Type::Kind::CLASS) {
             const auto name = identifierName(access->field.get());
-            std::set<std::string> seen;
-            for (auto* owner = table.lookupClass(type->getName()); owner && seen.insert(owner->name).second;) {
-                if (owner->fields.count(name)) field = owner->fields.at(name).get();
-                else if (owner->constructorParams.count(name)) field = owner->constructorParams.at(name).get();
-                if (field || owner->superClassName.empty()) break;
-                owner = table.lookupClass(owner->superClassName);
-            }
+            field = lookupClassField(table.lookupClass(type->getName()), name);
         } else if (auto* id = dynamic_cast<IdentifierNode*>(target)) {
             field = table.lookup(id->value);
             if (field && field->symbolType == SymbolType::VARIABLE && !field->isMutable && target == original)

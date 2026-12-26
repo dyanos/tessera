@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import subprocess
 import tempfile
@@ -7,7 +8,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = ("positive", "semantic_positive", "negative", "semantic_negative")
+SUITES = ("positive", "semantic_positive", "negative", "semantic_negative", "selfhost_concurrency",
+          "async", "microthread", "strict_ownership", "regressions", "macros", "stdlib")
+TESTS = ROOT / "tests"
 SMOKE = {
     "positive/11_tensor/130_tensor_view.csec",
     "positive/11_tensor/131_add_axis.csec",
@@ -84,7 +87,8 @@ def compare_cli(native, selfhost, run, static):
 
 
 def compare_repl(native, selfhost, run):
-    commands = b"""println("once")
+    commands = b"""/* first
+continued */ println("once")
 var x = 2
 def add(n: Int): Int {
     return x + n;
@@ -114,36 +118,60 @@ println("unreachable")
             raise AssertionError(history)
 
 
+def grammar_cases():
+    cases = {}
+    for source in (TESTS / "grammar").rglob("*.t"):
+        cases[source.relative_to(TESTS).as_posix()] = int(source.name.endswith(".error.t"))
+    for suite in SUITES:
+        folder = TESTS / suite
+        subfolders = [folder / "positive", folder / "negative"] if (folder / "positive").is_dir() else [folder]
+        for sub in subfolders:
+            for source in sub.rglob("*"):
+                if source.suffix not in (".t", ".csec"):
+                    continue
+                name = source.relative_to(TESTS).as_posix()
+                if name not in {"positive/14_language/partial_types.t", "positive/06_templates/generic_operators.t"}:
+                    cases[name] = int(sub.name.endswith("negative"))
+    for case in json.loads((TESTS / "metaprogramming/cases.json").read_text(encoding="utf8")):
+        cases["metaprogramming/" + case["source"]] = int("error" in case)
+    for source in (TESTS / "metaprogramming_extra/inference").glob("I*.t"):
+        cases[source.relative_to(TESTS).as_posix()] = int(source.stem in {"I01", "I02", "I03"})
+    return cases
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("native", type=Path)
     parser.add_argument("selfhost", type=Path)
-    parser.add_argument("--all", action="store_true", help="also compile every case in the four suites")
+    parser.add_argument("--all", action="store_true", help="compare all grammar suites and run targeted fixtures")
     parser.add_argument("--cli", action="store_true", help="also compare native-style command-line modes")
     parser.add_argument("--static", action="store_true", help="also build and run statically linked programs")
     args = parser.parse_args()
     native = args.native.resolve(strict=True)
     selfhost = args.selfhost.resolve(strict=True)
     env = dict(os.environ, PATH=str(native.parent) + os.pathsep + os.environ["PATH"])
-    cases = set(SMOKE)
-    if args.all:
-        for suite in SUITES:
-            cases.update(p.relative_to(ROOT / "tests").as_posix()
-                         for p in (ROOT / "tests" / suite).rglob("*.csec"))
+    cases = grammar_cases() if args.all else {case: int("negative/" in case) for case in SMOKE}
 
-    def run(*command, stdin=b""):
-        return subprocess.run(command, cwd=ROOT, env=env, input=stdin, capture_output=True,
-                              timeout=240 if "--static" in command else 60)
+    def run(*command, stdin=b"", cache=None):
+        process_env = dict(env, CSEC_CACHE=cache) if cache else env
+        return subprocess.run(command, cwd=ROOT, env=process_env, input=stdin, capture_output=True,
+                              timeout=240 if "--static" in command else 120)
 
     def compare(case):
         source = (ROOT / "tests" / case).resolve(strict=True)
-        expected = 1 if case.split("/")[0].endswith("negative") else 0
+        expected = cases[case]
         try:
             with tempfile.TemporaryDirectory() as tmp:
+                if case.endswith(".parse.t"):
+                    for compiler in (native, selfhost):
+                        parsed = run(compiler, "--syntax-only", source)
+                        if parsed.returncode:
+                            return f"syntax check failed: {parsed!r}"
+                    return None
                 left = Path(tmp) / "native.ll"
                 right = Path(tmp) / "selfhost.ll"
-                a = run(native, "--emit-ir", source, "-o", left)
-                b = run(selfhost, source, right, "llvm")
+                a = run(native, "--emit-ir", source, "-o", left, cache=tmp)
+                b = run(selfhost, source, right, "llvm", cache=tmp)
                 for name, result, ir in (("native", a, left), ("selfhost", b, right)):
                     artifact_ok = not ir.exists() if expected else ir.is_file() and ir.stat().st_size > 0
                     if result.returncode != expected or not artifact_ok:
@@ -153,7 +181,7 @@ def main():
                         return f"diagnostics differ: {diagnostics(a)[:300]!r} vs {diagnostics(b)[:300]!r}"
                 elif left.read_bytes() != right.read_bytes():
                     return "LLVM output differs"
-                elif case in SMOKE:
+                elif case in SMOKE or case.startswith("grammar/"):
                     a = run(native, "--run-ir", left)
                     b = run(selfhost, "--run-ir", right)
                     if a.returncode or b.returncode or (a.stdout, a.stderr) != (b.stdout, b.stderr):

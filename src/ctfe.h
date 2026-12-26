@@ -1,5 +1,6 @@
 #pragma once
 
+#include "integer_literal.h"
 #include "all_ast.h"
 #include <cstdint>
 #include <optional>
@@ -44,17 +45,13 @@ class Evaluator {
     }
 
     static Value literal(const ValueNode& node) {
-        int base;
-        switch (node.valueType) {
-        case TokenType::BOOLEAN_LITERAL: return node.value == "true";
-        case TokenType::INTEGER_LITERAL: base = 0; break;
-        case TokenType::BINARY_LITERAL: base = 2; break;
-        case TokenType::HEX_LITERAL: base = 16; break;
-        case TokenType::OCTAL_LITERAL: base = 8; break;
-        default: throw std::runtime_error("CE_NONCONST: unsupported literal");
-        }
+        if (node.valueType == TokenType::BOOLEAN_LITERAL) return node.value == "true";
+        if (node.valueType != TokenType::INTEGER_LITERAL && node.valueType != TokenType::BINARY_LITERAL &&
+            node.valueType != TokenType::HEX_LITERAL && node.valueType != TokenType::OCTAL_LITERAL)
+            throw std::runtime_error("CE_NONCONST: unsupported literal");
         try {
-            return checked(std::stoll(node.value.substr(base ? 2 : 0), nullptr, base));
+            const IntegerLiteral literal(node.valueType, node.value);
+            return checked(std::stoll(literal.digits, nullptr, literal.base));
         } catch (const std::out_of_range&) {
             throw std::runtime_error("CE_OVERFLOW");
         } catch (const std::invalid_argument&) {

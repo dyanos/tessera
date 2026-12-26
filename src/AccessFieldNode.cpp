@@ -1,4 +1,5 @@
 ﻿#include "codegen.h"
+#include "class_layout.h"
 #include "AccessFieldNode.h"
 #include "MethodCallNode.h"
 #include "array_methods.h"
@@ -305,17 +306,22 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
 
 int AccessFieldNode::findFieldIndex(ClassSymbol* classSymbol, const std::string& fieldName) {
     int idx = 0;
+    auto index = [&]() -> int {
+        if (!classSymbol->superClassSymbol) return idx;
+        ClassLayout layout(*classSymbol);
+        return layout.valid ? static_cast<int>(layout.indices[idx]) : -1;
+    };
 
     for (const auto& field : classSymbol->constructorParamOrder) {
         if (field == fieldName) {
-            return idx;
+            return index();
         }
         idx++;
     }
 
     for (const auto& field : classSymbol->fieldOrder) {
         if (field == fieldName) {
-            return idx;
+            return index();
         }
         idx++;
     }

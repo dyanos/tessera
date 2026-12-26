@@ -1,9 +1,12 @@
+#include "integer_literal.h"
 #include "parser.h"
 #include "macro_expander.h"
 #include "LatexMathEqParser.h"
 #include "utils.h"
 
 #include <iostream>
+#include <cerrno>
+#include <cstdlib>
 #include <algorithm>
 
 #include "all_ast.h"
@@ -349,6 +352,14 @@ std::unique_ptr<Type> Parser::parseTemplateArgumentAsType() {
         match(TokenType::HEX_LITERAL) ||
         match(TokenType::BINARY_LITERAL) ||
         match(TokenType::OCTAL_LITERAL)) {
+        const auto& token = previous();
+        if (token.value.size() > 1 && token.value.front() == '0') {
+            const IntegerLiteral literal(token.type, token.value);
+            errno = 0;
+            const auto number = std::strtoll(literal.digits, nullptr, literal.base);
+            if (errno == ERANGE) error("Integer template argument exceeds Long range");
+            return std::make_unique<TypeVariableType>(std::to_string(number));
+        }
         return std::make_unique<TypeVariableType>(previous().value);
     }
 

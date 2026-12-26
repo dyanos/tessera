@@ -31,11 +31,12 @@ Cell inspect(const std::string& text) {
     for (const auto& token : Lexer(text).tokenize()) {
         const auto& word = token.value;
         if (token.type == TokenType::END_OF_FILE) break;
+        if (token.type == TokenType::UNKNOWN && word == "/*") {
+            result.incomplete = true;
+            continue;
+        }
         if (token.type == TokenType::COMMENT) {
             result.trailingComment = word.compare(0, 2, "//") == 0;
-            if (!result.trailingComment && (word.size() < 4 || word.compare(word.size() - 2, 2, "*/") != 0)) {
-                result.incomplete = true;
-            }
             continue;
         }
         result.trailingComment = false;

@@ -13,6 +13,7 @@ TopStatement
   = PrecedenceGroup
   / OperatorDeclaration
   / MacroDefinition
+  / TypedMacroDefinition
   / MacroAttribute TopStatement
   / MacroCall StatementEnd?
   / EnumDeclaration
@@ -28,7 +29,7 @@ PrecedenceGroup
   = "precedencegroup" __ Identifier _ "{" _ (PrecedenceField _ ";" _)* "}" _
 
 PrecedenceField
-  = ("higherThan" / "lowerThan") _ ":" _ Identifier
+  = ("higherThan" / "lowerThan") _ ":" _ Identifier (_ "," _ Identifier)*
   / "associativity" _ ":" _ ("left" / "right" / "none")
 
 OperatorDeclaration
@@ -40,6 +41,7 @@ OperatorSymbol
 
 Modifier
   = "constexpr" __
+  / "async" __
   / "external" __
   / "unsafe" __
 
@@ -47,13 +49,27 @@ Attribute
   = "[@" _ AttributeExpression _ "]" _
 
 AttributeExpression
-  = Identifier CallArguments?
-  / StringLiteral
-  / IntegerLiteral
+  = MemberName CallArguments?
 
 ImportDeclaration
   = "import" __ "macro" __ (StringLiteral / QualifiedName) StatementEnd?   // procedural macro module
-  / "import" __ QualifiedName (_ "=" _ Identifier)? StatementEnd?
+  / "import" __ (StringLiteral / QualifiedName) (_ "=" _ Identifier)? StatementEnd?
+
+TypedMacroDefinition
+  = "typed" __ "macro" __ Identifier _ "(" _ (Identifier (_ "," _ Identifier)*)? _ ")" _
+    ((":" _ Identifier _)? "{" _ TypedCheck* TypedYield+ "}" / "{" _ TypedCheck+ "}")
+
+TypedCheck
+  = "require" __ (TypeTest / Dimension _ "==" _ Dimension) _ ";" _
+
+Dimension
+  = "dim" _ "(" _ Identifier _ "," _ IntegerLiteral _ ")"
+
+TypeTest
+  = "type" _ "(" _ Identifier _ ")" _ "==" _ Identifier
+
+TypedYield
+  = ("when" __ (TypeTest / "known" _ "(" _ Identifier _ ")") _)? "yield" __ Expression _ ";" _
 
 MacroDefinition
   = "macro" __ Identifier _ "{" _ (MacroRule _ ";"? _)* "}"   // `macro` is contextual; top level only
@@ -124,7 +140,7 @@ ClassRest
   = Identifier _ Constructor? _ ("extends" __ QualifiedTypeName _)? Implements? (ClassBody / ";")?
 
 ClassBody
-  = "{" _ ((ClassDeclaration / FunctionDeclaration / VariableDeclaration StatementEnd?) _)* _ "}"
+  = "{" _ ((ClassDeclaration / "override" __ FunctionDeclaration / FunctionDeclaration / MacroCall / VariableDeclaration / "val" __ Identifier _ ":" _ Type) StatementEnd? _)* _ "}"
 
 ObjectDeclaration
   = "object" __ Identifier _ ("{" _ Statement* _ "}" / "=" _ ("{" _ Statement* _ "}" / Expression))
@@ -133,8 +149,22 @@ FunctionDeclaration
   = "def" __ FunctionRest
 
 FunctionRest
-  = ("operator" _ OperatorSymbol / MemberName) _ "(" _ Parameters? _ ")" _ (":" _ Type)? _ ((ContractClause / FunctionSpecBlock) _)*
+  = ("operator" _ OperatorSymbol / MemberName) _ "(" _ Parameters? _ ")" _ (":" _ Type)? _ ((ContractClause / FunctionSpecBlock / FunctionExtra) _)*
     ("=" _ Expression / "{" _ Statement* _ "}")?
+
+FunctionExtra
+  = "effects" _ "{" _ (Identifier (_ "," _ Identifier)*)? _ "}"
+  / ("cost" / "memory") _ "O" _ "(" _ CostSum _ ")"
+  / "parallelizable"
+
+CostSum
+  = CostProduct (_ "+" _ CostProduct)*
+
+CostProduct
+  = CostAtom (_ "*" _ CostAtom)*
+
+CostAtom
+  = Identifier / IntegerLiteral / "(" _ CostSum _ ")"
 
 ContractClause
   = ("requires" / "ensures" / "decreases") __ (Identifier _ ":" _)? Expression
@@ -235,7 +265,8 @@ MatchCase
 
 Pattern
   = "_"
-  / "-"? Literal
+  / "-" _ (FloatLiteral / IntegerLiteral)
+  / Literal
   / (Identifier _ "." _)? Identifier (_ "(" _ Pattern (_ "," _ Pattern)* _ ")")?
 
 AssignmentExpression
@@ -360,11 +391,15 @@ TemplateArgument
   / Literal
 
 Type
+  = TypePrimary (_ "?")?
+
+TypePrimary
   = "box" __ Type
   / "&" _ "mut"? _ Type
   / "unsafe" _ "*" _ Type
   / FunctionType
-  / QualifiedTypeName TemplateArguments?
+  / "(" _ Type _ ")"
+  / QualifiedTypeName (TemplateArguments / "[" _ Type _ "]")?
 
 QualifiedTypeName
   = Identifier (_ "." _ Identifier)*
@@ -418,7 +453,8 @@ BooleanLiteral
   = "true" / "false"
 
 StringLiteral
-  = [uU]? "\"" ("\\" . / Interpolation / !"\"" .)* "\""
+  = [uU] "\"" ("\\" . / !"\"" .)* "\""
+  / "\"" ("\\" . / Interpolation / !"\"" .)* "\""
 
 Interpolation
   = "${" _ Expression (":" FormatSpec)? _ "}"   // plain (non-u) strings only
@@ -442,8 +478,8 @@ OctalLiteral
   = "0" [oO] [0-7]+
 
 FloatLiteral
-  = [0-9]+ "." !"." [0-9]* ([eE] [+-]? [0-9]+)?
-  / [0-9]+ [eE] [+-]? [0-9]+
+  = [0-9]+ "." !"." [0-9]* ([eE] [+-]? [0-9]+)? [fF]?
+  / [0-9]+ [eE] [+-]? [0-9]+ [fF]?
 
 IntegerLiteral
   = [0-9]+
@@ -452,10 +488,10 @@ StatementEnd
   = _ ";" _
 
 _
-  = ([ \t\r\n] / Comment)*
+  = ([ \t\r\n\v\f] / Comment)*
 
 __
-  = ([ \t\r\n] / Comment)+
+  = ([ \t\r\n\v\f] / Comment)+
 
 Comment
   = "//" (![\r\n] .)*

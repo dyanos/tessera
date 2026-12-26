@@ -1,5 +1,6 @@
 // codegen.cpp
 #include "codegen.h"
+#include "class_layout.h"
 #include "TensorRuntime.h"
 #include "type_utils.h"
 #include "interfaces.h"
@@ -732,20 +733,10 @@ void CodeGenerator::emitClassDropBody(llvm::Function* fn, const Type* type) {
     (void)ptrTy;
 
     std::vector<std::pair<unsigned, std::unique_ptr<Type>>> slots;
-    unsigned index = 0;
-    for (const auto& paramName : classSymbol->constructorParamOrder) {
-        auto found = classSymbol->constructorParams.find(paramName);
-        if (found != classSymbol->constructorParams.end() && found->second && found->second->type) {
-            slots.emplace_back(index, found->second->type->clone());
-        }
-        ++index;
-    }
-    for (const auto& fieldName : classSymbol->fieldOrder) {
-        auto found = classSymbol->fields.find(fieldName);
-        if (found != classSymbol->fields.end() && found->second && found->second->type) {
-            slots.emplace_back(index, found->second->type->clone());
-        }
-        ++index;
+    ClassLayout fields(*classSymbol);
+    for (unsigned index = 0; index < fields.storage.size(); ++index) {
+        const auto* field = fields.storage[index];
+        if (field && field->type) slots.emplace_back(index, field->type->clone());
     }
     std::string templateName;
     std::vector<std::unique_ptr<Type>> templateArguments;

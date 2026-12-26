@@ -12,6 +12,7 @@
 // unconstrained value, so the verifier can report a spurious failure there but never proves a false
 // property; such places are listed as notes.
 
+#include "integer_literal.h"
 #include "verifier.h"
 #include "source_map.h"
 #include "frame_analysis.h"
@@ -728,13 +729,9 @@ private:
         if (value.valueType == TokenType::INTEGER_LITERAL || value.valueType == TokenType::HEX_LITERAL ||
             value.valueType == TokenType::BINARY_LITERAL || value.valueType == TokenType::OCTAL_LITERAL) {
             if (!sort.supported() || sort.isBool) return {};
-            std::string text = value.value;
-            int base = 10;
-            if (value.valueType == TokenType::HEX_LITERAL) { base = 16; text = text.substr(2); }
-            else if (value.valueType == TokenType::BINARY_LITERAL) { base = 2; text = text.substr(2); }
-            else if (value.valueType == TokenType::OCTAL_LITERAL) { base = 8; text = text.substr(2); }
+            const IntegerLiteral literal(value.valueType, value.value);
             errno = 0;
-            const unsigned long long parsed = std::strtoull(text.c_str(), nullptr, base);
+            const unsigned long long parsed = std::strtoull(literal.digits, nullptr, literal.base);
             if (errno == ERANGE) return unknown(sort, "literal");
             // The literal's bits, read as a signed value of its type.
             long long signedValue = static_cast<long long>(parsed);

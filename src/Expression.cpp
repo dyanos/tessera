@@ -123,10 +123,6 @@ static std::unique_ptr<ASTNode> buildFieldChain(const std::vector<std::string>& 
     return node;
 }
 
-static bool isFieldChainPath(const std::vector<std::string>& comps) {
-    return comps.size() >= 2 && comps[0] != "super";
-}
-
 std::unique_ptr<Type> Parser::parseAllocationTypeArgument(bool tensorAxis) {
     if (tensorAxis && check(TokenType::IDENTIFIER) &&
         std::find(templateTypeParams.begin(), templateTypeParams.end(), peek().value) == templateTypeParams.end()) {
@@ -336,12 +332,7 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
             std::string op = previous().value;
 			auto assignNode = std::make_unique<AssignmentExpressionNode>();
             assignNode->op = op;
-			if (isFieldChainPath(pathComponents)) {
-				assignNode->left = buildFieldChain(pathComponents);
-			}
-			else {
-				assignNode->left = std::make_unique<IdentifierNode>(join(pathComponents, "."));
-			}
+			assignNode->left = buildFieldChain(pathComponents);
 			assignNode->right = parseExpression();
 			return assignNode;
 		}
@@ -358,15 +349,9 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
             match(TokenType::OPERATOR, "^=")) {
             std::string op = previous().value.substr(0, previous().value.size() - 1);
             auto assignNode = std::make_unique<AssignmentExpressionNode>();
-            auto makeTarget = [&]() -> std::unique_ptr<ASTNode> {
-                if (isFieldChainPath(pathComponents)) {
-                    return buildFieldChain(pathComponents);
-                }
-                return std::make_unique<IdentifierNode>(join(pathComponents, "."));
-            };
-            assignNode->left = makeTarget();
+            assignNode->left = buildFieldChain(pathComponents);
             assignNode->right = std::make_unique<BinaryExpressionNode>(
-                makeTarget(),
+                buildFieldChain(pathComponents),
                 op,
                 parseExpression());
             return assignNode;
@@ -1085,6 +1070,12 @@ std::unique_ptr<ASTNode> Parser::parseExpressionBody() {
 // (`Circle(r)`, `Shape.Rect(w, _)`, `Some(Ok(x))`). Parsed as an expression and resolved against
 // the matched value's type by the type checker.
 std::unique_ptr<ASTNode> Parser::parsePattern() {
+	if (check(TokenType::IDENTIFIER) && peek(1).value == "." &&
+		peek(2).type == TokenType::IDENTIFIER && peek(3).value == "=") {
+		const std::string typeName = advance().value;
+		advance();
+		return buildFieldChain({typeName, advance().value});
+	}
 	if (check(TokenType::OPERATOR, "-") &&
 		(peek(1).type == TokenType::INTEGER_LITERAL || peek(1).type == TokenType::EXPONENTIAL_LITERAL ||
 		 peek(1).type == TokenType::FLOAT_LITERAL)) {

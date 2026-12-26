@@ -308,48 +308,6 @@ llvm::Value* MethodCallNode::codegen() {
         }
     }
 
-    // `this.method(args)` and `super.method(args)` call a method of the enclosing class (or its
-    // parent) on the current receiver. Resolve the defining class by walking the parent chain and
-    // call ClassName_method with `this` as the receiver.
-    if (auto* objectId = dynamic_cast<IdentifierNode*>(object.get())) {
-        if (objectId->value == "this" || objectId->value == "super") {
-            // The enclosing class is the type of the bound `this` receiver.
-            auto* thisSymbolForClass = cg.symbolTable.lookup("this");
-            ClassSymbol* enclosingClass = (thisSymbolForClass && thisSymbolForClass->type)
-                ? cg.symbolTable.lookupClass(thisSymbolForClass->type->getName()) : nullptr;
-            ClassSymbol* targetClass = enclosingClass;
-            if (objectId->value == "super" && enclosingClass && !enclosingClass->superClassName.empty()) {
-                targetClass = cg.symbolTable.lookupClass(enclosingClass->superClassName);
-            }
-            ClassSymbol* definingClass = targetClass;
-            while (definingClass && definingClass->methods.find(methodName) == definingClass->methods.end()) {
-                definingClass = definingClass->superClassName.empty()
-                    ? nullptr : cg.symbolTable.lookupClass(definingClass->superClassName);
-            }
-            if (definingClass) {
-                llvm::Function* function = cg.module->getFunction(definingClass->name + "_" + methodName);
-                if (function && function->arg_size() >= 1) {
-                    auto* thisSymbol = cg.symbolTable.lookup("this");
-                    llvm::Value* receiver = thisSymbol ? thisSymbol->value : nullptr;
-                    if (receiver) {
-                        std::vector<llvm::Value*> argValues;
-                        auto* receiverParamType = function->getFunctionType()->getParamType(0);
-                        if (receiver->getType() != receiverParamType) {
-                            receiver = cg.builder.CreateBitCast(receiver, receiverParamType, "recv.cast");
-                        }
-                        argValues.push_back(receiver);
-                        for (auto& argument : arguments) {
-                            llvm::Value* value = argument->codegen();
-                            if (!value) return nullptr;
-                            argValues.push_back(value);
-                        }
-                        return createMethodCallOrDefault(function, std::move(argValues));
-                    }
-                }
-            }
-        }
-    }
-
     if (auto* objectId = dynamic_cast<IdentifierNode*>(object.get())) {
         std::string qualifiedName = objectId->value + "." + methodName;
         std::vector<std::unique_ptr<Type>> argTypes;
@@ -401,12 +359,22 @@ llvm::Value* MethodCallNode::codegen() {
         }
     }
 
-    llvm::Value* objectValue = this->object->codegen();
-    if (!objectValue) {
-        return nullptr;
-    }
-
     auto typeValue = object->getType();
+    llvm::Value* objectValue = nullptr;
+    auto* receiver = dynamic_cast<IdentifierNode*>(object.get());
+    if (receiver && receiver->value == "super") {
+        auto* self = cg.symbolTable.lookup("this");
+        auto* cls = self && self->type ? cg.symbolTable.lookupClass(self->type->getName()) : nullptr;
+        if (!cls || cls->superClassName.empty()) {
+            cg.reportError("super method call requires a parent class");
+            return nullptr;
+        }
+        objectValue = self->value;
+        typeValue = std::make_unique<ClassType>(cls->superClassName);
+    } else {
+        objectValue = object->codegen();
+    }
+    if (!objectValue) return nullptr;
     // Auto-deref through a borrow: a `&T`/`&mut T` receiver dispatches like the borrowed T. The
     // borrow value is already the underlying object pointer, so only the static type needs unwrapping.
     if (typeValue && (typeValue->getKind() == Type::Kind::BORROW ||

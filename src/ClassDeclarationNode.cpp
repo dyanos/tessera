@@ -1,4 +1,5 @@
 #include "codegen.h"
+#include "class_layout.h"
 #include "ArrayLiteralNode.h"
 #include "type_checker.h"
 #include "debug_info.h"
@@ -15,6 +16,14 @@
 #include <llvm/IR/Instructions.h>
 
 namespace {
+bool containsReference(llvm::Type* type) {
+    if (type->isPointerTy()) return true;
+    for (auto* element : type->subtypes()) {
+        if (containsReference(element)) return true;
+    }
+    return false;
+}
+
 std::string methodStorageKey(const std::string& methodName, const std::vector<std::unique_ptr<ASTNode>>& parameters) {
     if (parameters.empty()) {
         return methodName;
@@ -45,7 +54,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
 
     if (!superClassName.empty()) {
         superClassSymbol = cg.symbolTable.lookupClass(superClassName);
-        if (!superClassSymbol) {
+        if (!superClassSymbol || !superClassSymbol->classType || !superClassSymbol->classType->isSized()) {
             std::cerr << "Error: Undefined superclass '" << superClassName << "' for class '" << name << "'" << std::endl;
             return nullptr;
         }
@@ -130,33 +139,30 @@ llvm::Value* ClassDeclarationNode::codegen() {
     }
 
     // 클래스 타입 생성
+    ClassLayout layout(*classSymbol);
+    if (!layout.valid) {
+        std::cerr << "Error: Incompatible inherited field layout for class '" << name << "'" << std::endl;
+        return nullptr;
+    }
     std::vector<llvm::Type*> fieldTypes;
-    // 생성자 파라메터 추가 (use source-ordered constructorParams to ensure deterministic layout)
-    for (auto& field : constructorParams) {
-        auto f = dynamic_cast<ParameterNode*>(field.get());
-        if (!f) continue;
-        llvm::Type* fieldType = getABIStorageType(f->type.get());
+    for (const auto* field : layout.storage) {
+        llvm::Type* fieldType = getABIStorageType(field->type.get());
         if (!fieldType) {
-            std::cerr << "Error: Unsupported field type '" << f->type->getName() << "' in class '" << name << "'" << std::endl;
+            std::cerr << "Error: Unsupported field type '" << field->type->getName() << "' in class '" << name << "'" << std::endl;
             return nullptr;
         }
         fieldTypes.push_back(fieldType);
     }
 
-    // Body fields in declaration order, including fields inherited from a parent class so the
-    // struct layout matches the initialization order (own constructor params, then fieldOrder).
-    for (const auto& fieldName : classSymbol->fieldOrder) {
-        auto found = classSymbol->fields.find(fieldName);
-        if (found == classSymbol->fields.end() || !found->second || !found->second->type) {
-            std::cerr << "Error: Missing type for field '" << fieldName << "' in class '" << name << "'" << std::endl;
-            return nullptr;
+    if (layout.indices.size() < layout.storage.size()) {
+        for (unsigned i = 0; i < fieldTypes.size(); ++i) {
+            if (std::find(layout.indices.begin(), layout.indices.end(), i) == layout.indices.end() &&
+                containsReference(fieldTypes[i])) {
+                std::cerr << "Error: Missing inherited reference field '" << layout.storage[i]->name
+                          << "' in constructor of class '" << name << "'" << std::endl;
+                return nullptr;
+            }
         }
-        llvm::Type* fieldType = getABIStorageType(found->second->type.get());
-        if (!fieldType) {
-            std::cerr << "Error: Unsupported field type '" << found->second->type->getName() << "' in class '" << name << "'" << std::endl;
-            return nullptr;
-        }
-        fieldTypes.push_back(fieldType);
     }
 
     llvm::StructType* classType = llvm::dyn_cast_or_null<llvm::StructType>(classSymbol->classType);
@@ -389,7 +395,8 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
     for (auto& param : method->parameters) {
         if (auto* paramNode = dynamic_cast<ParameterNode*>(param.get())) parameterNames.insert(paramNode->name);
     }
-    int fieldIndex = 0;
+    ClassLayout layout(*classSymbol);
+    unsigned fieldIndex = 0;
     auto bindField = [&](const std::string& fieldName, const std::unique_ptr<Type>& fieldType, bool isMutable) {
         if (!fieldType) {
             return;
@@ -401,7 +408,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         llvm::Value* fieldPtr = cg.builder.CreateStructGEP(
             classType,
             thisValue,
-            static_cast<unsigned>(fieldIndex),
+            layout.indices[fieldIndex],
             fieldName + ".field");
         cg.symbolTable.addSymbol(
             fieldName,
@@ -417,8 +424,6 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         bindField(param->name, param->type, param->isMutable);
     }
 
-    // Body fields in the same order as the struct layout, including inherited fields, so a method
-    // (including an inherited one reached through super) sees every field at the right index.
     for (const auto& fieldName : classSymbol->fieldOrder) {
         auto found = classSymbol->fields.find(fieldName);
         if (found == classSymbol->fields.end() || !found->second) {

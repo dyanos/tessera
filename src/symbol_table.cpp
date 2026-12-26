@@ -356,6 +356,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
             case SymbolType::FIELD:
 				this->currentScope->symbols[name] = std::move(symbol);
                 return true;
+            case SymbolType::NAMESPACE:
             case SymbolType::FUNCTION:
 				this->currentScope->symbols[name] = std::move(symbol);
                 return true;

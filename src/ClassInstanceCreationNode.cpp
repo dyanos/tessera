@@ -1,4 +1,5 @@
 #include "codegen.h"
+#include "class_layout.h"
 
 #include "ClassInstanceCreationNode.h"
 #include "ClassDeclarationNode.h"
@@ -612,6 +613,11 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         instance = cg.builder.CreateBitCast(rawPtr, llvm::PointerType::getUnqual(classType->getContext()), "newobj");
     }
 
+    ClassLayout layout(*classSymbol);
+    if (!layout.valid) return nullptr;
+    if (layout.storage.size() > layout.indices.size()) {
+        cg.builder.CreateStore(llvm::Constant::getNullValue(classType), instance);
+    }
     unsigned fieldIndex = 0;
     auto initializeField = [&](const std::string& fieldName, const std::unique_ptr<Type>& fieldType, llvm::Value* value) -> bool {
         llvm::Type* targetType = getABIStorageType(fieldType.get());
@@ -633,11 +639,12 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
             std::cerr << "Error: Constructor value for field '" << fieldName << "' has incompatible type" << std::endl;
             return false;
         }
-        if (fieldIndex >= classType->getNumElements()) {
+        if (fieldIndex >= layout.indices.size() || layout.indices[fieldIndex] >= classType->getNumElements() ||
+            classType->getElementType(layout.indices[fieldIndex]) != targetType) {
             std::cerr << "Error: Field layout for '" << resolvedClassName << "' does not match initializer '" << fieldName << "'" << std::endl;
             return false;
         }
-        llvm::Value* fieldPtr = cg.builder.CreateStructGEP(classType, instance, fieldIndex, fieldName + ".init");
+        llvm::Value* fieldPtr = cg.builder.CreateStructGEP(classType, instance, layout.indices[fieldIndex], fieldName + ".init");
         cg.builder.CreateStore(value, fieldPtr);
         fieldIndex += 1;
         return true;
@@ -645,7 +652,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
 
     // Prefer the declaration order preserved in the instantiated ClassSymbol's
     // struct body by re-reading the original class declaration when possible.
-    if (!templateArgs.empty()) {
+    if (!templateArgs.empty() && !classSymbol->superClassSymbol) {
         auto* symbol = cg.symbolTable.lookup(className);
         auto* tmplSymbol = symbol && symbol->symbolType == SymbolType::TEMPLATE ? dynamic_cast<TemplateSymbol*>(symbol) : nullptr;
         auto* originalClass = tmplSymbol ? dynamic_cast<ClassDeclarationNode*>(tmplSymbol->declaration.get()) : nullptr;

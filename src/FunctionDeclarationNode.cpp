@@ -247,6 +247,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
     cg.symbolTable.setCurrentSymbol(functionSymbolRaw);
     cg.symbolTable.enterScope();
 
+    llvm::IRBuilderBase::InsertPointGuard insertion(cg.builder);
     llvm::BasicBlock* bb = llvm::BasicBlock::Create(cg.context, "entry", function);
     cg.builder.SetInsertPoint(bb);
     debuginfo::beginFunction(function, this->name, this->line);

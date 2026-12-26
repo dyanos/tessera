@@ -5,7 +5,7 @@ std::unique_ptr<ASTNode> Parser::parseAnnotationStatement() {
 	if (match(TokenType::OPERATOR, "[@")) {
 		if (check(TokenType::IDENTIFIER) || check(TokenType::KEYWORD)) {
 			auto simpleExpr = parseAnnotationExpression();
-			match(TokenType::OPERATOR, "]");
+			expect(TokenType::OPERATOR, "]");
 			auto attributeNode = std::make_unique<AttributeNode>();
 			attributeNode->expr = std::move(simpleExpr);
 			return attributeNode;

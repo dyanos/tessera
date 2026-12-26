@@ -1,8 +1,10 @@
 # Tessera Language Specification — Concurrency and Standard Library
 
-This document records accepted syntax and semantics that both the native compiler
-(`src/`) and the self-hosted compiler (`selfhost/`) implement. The broader surface
-syntax is described in `docs/syntax.md` and `docs/grammar.md`.
+The native driver and the CMake `tess-selfhost` targets use the same language
+implementation. Restrictions on the self-hosted compiler in this document
+refer to the independent bootstrap built from `selfhost/src/compiler.csec`.
+See [grammar](docs/grammar.md), [syntax](docs/syntax.md), and the
+[grammar test index](docs/grammar-coverage.md).
 
 ## 1. Library imports and intrinsics
 
@@ -121,7 +123,8 @@ name that no imported module declared is an ordinary unresolved call (an error).
 
 ### 1.4 Unicode identifiers
 
-Identifiers may contain any non-ASCII Unicode code point in valid UTF-8 source,
+Identifiers may contain non-ASCII code points in valid UTF-8 source except
+the operator ranges U+2200–U+22FF and U+2A00–U+2AFF,
 including Korean, Japanese, and Chinese characters. A Unicode character may start
 an identifier or appear after its first character; ASCII letters, digits, and `_`
 follow the usual identifier rules. The same rule applies to variable and parameter
@@ -129,7 +132,7 @@ names, functions, classes, structs, enums and their variants, object names, fiel
 properties, methods, and import aliases. Reserved ASCII keywords keep their existing
 meaning.
 
-The native compiler supports these identifiers. The self-hosted compiler's UTF-8
+The native and CMake selfhost drivers support these identifiers. The independent bootstrap's UTF-8
 identifier handling and LLVM emission are not yet equivalent; in particular, it can
 emit invalid LLVM for non-ASCII function names.
 
@@ -1019,6 +1022,13 @@ operators bind more tightly than these infix groups.
 
 ### 14.4 Decimal literals
 
+Scalar integer literals accept binary, octal and hexadecimal prefixes in
+either case. Prefixes require digits of their base. A leading zero alone
+selects legacy octal when all digits are octal (`052 == 42`). Unprefixed
+digits including 8 or 9 are read in decimal (`08 == 8`). Non-type integer
+template arguments and constant evaluation follow these rules. Exponents
+must have at least one digit after the optional sign.
+
 A decimal literal is a `Double`; `1.5f` (also `1e3f`) is a `Float`. Where a `Float` is expected —
 an annotated `Float` declaration, a `Float` parameter, return value or assignment target, or the
 other operand of an arithmetic or comparison operator whose operand is a `Float` — a literal
@@ -1045,6 +1055,8 @@ Any other use (a lambda capture, an array element, ...) leaves the local to expl
 objects its fields own are released when the owner is dropped.
 
 ### 14.7 Array literals and length
+
+`new T[]` and `new T[0]` both create an array of length zero with element type `T`.
 
 `[n .. m]` creates an `Array[Int]` containing every integer from `n` through `m` in
 ascending order. Both bounds are `Int` expressions, evaluated once each from left to right.
@@ -1225,6 +1237,14 @@ initializer adds a required immutable constructor parameter after the explicit
 parameters, in field declaration order. As with other required parameters,
 it cannot follow a parameter with a default value. The parameter is available
 to field initializers. Methods cannot assign to it.
+
+For class inheritance, the first constructor parameters of a subclass
+provide the parent constructor fields by position. Their types must match.
+An omitted integer slot starts at zero. A required reference cannot be
+omitted. Access to a constructor field through `super` requires the same
+name at the same position. Parent methods use the parent field positions
+even when a subclass adds parameters or fields. An overridden method can
+call its parent implementation through `super` on the same instance.
 
 ```ts
 class Player(val id: Int, var level: Int = 1) {
