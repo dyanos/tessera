@@ -39,11 +39,13 @@ llvm::Value* CastingExpressionNode::codegen() {
     // Int -> Float/Double
     if (srcIsInt && (dstIsFloat || dstIsDouble)) {
         if (!exprValue->getType()->isIntegerTy()) return nullptr;
+        if (isUnsignedInteger(srcType->getName())) return cg.builder.CreateUIToFP(exprValue, targetLLVMType);
         return cg.builder.CreateSIToFP(exprValue, targetLLVMType, "sitofp");
     }
     // Float/Double -> Int
     if ((srcIsFloat || srcIsDouble) && dstIsInt) {
         if (!exprValue->getType()->isFloatingPointTy()) return nullptr;
+        if (isUnsignedInteger(dstType->getName())) return cg.builder.CreateFPToUI(exprValue, targetLLVMType);
         return cg.builder.CreateFPToSI(exprValue, targetLLVMType, "fptosi");
     }
     // Float -> Double
@@ -59,7 +61,7 @@ llvm::Value* CastingExpressionNode::codegen() {
         unsigned srcBits = exprValue->getType()->getIntegerBitWidth();
         unsigned dstBits = targetLLVMType->getIntegerBitWidth();
         if (srcBits < dstBits) {
-            return cg.builder.CreateSExt(exprValue, targetLLVMType, "sext");
+            return cg.builder.CreateIntCast(exprValue, targetLLVMType, !isUnsignedInteger(srcType->getName()));
         }
         else {
             return cg.builder.CreateTrunc(exprValue, targetLLVMType, "trunc");

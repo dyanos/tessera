@@ -151,6 +151,7 @@ public:
 	// Visits `node` with `expected` as the type its context wants (lets `None`, `Ok(1)` and other
 	// generic enum values take their type arguments from a declaration, parameter or return type).
 	void visitExpecting(ASTNode* node, const Type* expected);
+	void contextualizeInteger(ASTNode* node, const Type* expected);
 	std::unique_ptr<PatternNode> resolvePattern(ASTNode* raw, const Type* valueType);
 	// A class value used where an interface it implements is expected becomes an interface value.
 	void coerceToInterface(std::unique_ptr<ASTNode>& slot, const Type* target);

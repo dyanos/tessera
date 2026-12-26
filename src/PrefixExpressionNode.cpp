@@ -279,21 +279,8 @@ llvm::Value* PrefixExpressionNode::codegen() {
     else if (op == "++") {
         // increment
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
-        if (value->getType()->isIntegerTy(1)) { // byte
-
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(1, 1)), "inc");
-        }
-        else if (value->getType()->isIntegerTy(8)) { // char
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(8, 1)), "inc");
-        }
-        else if (value->getType()->isIntegerTy(16)) { // word, short
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(16, 1)), "inc");
-        }
-        else if (value->getType()->isIntegerTy(32)) { // int
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(32, 1)), "inc");
-        }
-        else if (value->getType()->isIntegerTy(64)) { // long, long long
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(64, 1)), "inc");
+        if (value->getType()->isIntegerTy()) {
+            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
             return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
@@ -332,20 +319,8 @@ llvm::Value* PrefixExpressionNode::codegen() {
     else if (op == "--") {
         // decrement
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
-        if (value->getType()->isIntegerTy(1)) { // byte
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(1, 1)), "dec");
-        }
-        else if (value->getType()->isIntegerTy(8)) { // char
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(8, 1)), "dec");
-        }
-        else if (value->getType()->isIntegerTy(16)) { // word, short
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(16, 1)), "dec");
-        }
-        else if (value->getType()->isIntegerTy(32)) { // int
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(32, 1)), "dec");
-        }
-        else if (value->getType()->isIntegerTy(64)) { // long, long long
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(64, 1)), "dec");
+        if (value->getType()->isIntegerTy()) {
+            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
             return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");

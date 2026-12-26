@@ -6,6 +6,7 @@
 #include <sstream>
 #include <iterator>
 #include "utils.h"
+#include "type.h"
 
 
 inline static bool exist_file(const std::string& name) {
@@ -65,6 +66,7 @@ std::string join(std::vector<std::string> vec, const std::string& separator)
 
 bool isPrimitiveType(const std::string& type)
 {
+	if (fixedIntegerWidth(type) || type == "bool") return true;
 	std::vector<std::string> primitiveTypes = {
         "byte", "char", "word", "short", "int", "float", "double", "string",
         "Byte", "Char", "Word", "Short", "Int", "Float", "Double", "String",

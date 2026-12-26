@@ -47,7 +47,9 @@ pub enum Class {
 /// Built-in type names (`docs/grammar.md` §3 plus runtime types).
 pub const BUILTIN_TYPES: &[&str] = &[
     "Int", "Long", "Short", "Byte", "Float", "Double", "Real", "Bool", "Boolean", "Char", "String",
-    "Nat", "Integer", "Natural", "Unit", "Void", "Tensor", "Vector", "Matrix", "Array", "Dict", "Set",
+    "i8", "i16", "i32", "i64", "i128", "i256", "i512", "i1024",
+    "ui8", "ui16", "ui32", "ui64", "ui128", "ui256", "ui512", "ui1024",
+    "bool", "Nat", "Integer", "Natural", "Unit", "Void", "Tensor", "Vector", "Matrix", "Array", "Dict", "Set",
     "Shared", "Weak", "Regex",
 ];
 

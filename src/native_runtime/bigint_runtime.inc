@@ -140,9 +140,65 @@ void csecMagDivMod(const std::vector<std::uint32_t>& a, const std::vector<std::u
     csecBigIntTrim(remainder);
 }
 
+int csecFixedIndex(int index, int bytes) {
+    const std::uint16_t one = 1;
+    return *reinterpret_cast<const unsigned char*>(&one) ? index : bytes - 1 - index;
+}
+
+CsecBigInt csecReadFixed(const unsigned char* value, int bytes, bool isUnsigned) {
+    CsecBigInt result;
+    const bool negative = !isUnsigned && (value[csecFixedIndex(bytes - 1, bytes)] & 128);
+    for (int i = bytes - 1; i >= 0; --i) {
+        const unsigned byte = value[csecFixedIndex(i, bytes)];
+        std::uint64_t carry = negative ? 255 - byte : byte;
+        if (negative && i == 0) ++carry;
+        for (auto& limb : result.mag) {
+            carry += static_cast<std::uint64_t>(limb) * 256;
+            limb = static_cast<std::uint32_t>(carry % CSEC_BIGINT_BASE);
+            carry /= CSEC_BIGINT_BASE;
+        }
+        if (carry) result.mag.push_back(static_cast<std::uint32_t>(carry));
+    }
+    result.sign = result.mag.empty() ? 0 : negative ? -1 : 1;
+    return result;
+}
+
+void csecWriteFixed(unsigned char* out, int bytes, std::vector<std::uint32_t>& mag, bool negative) {
+    unsigned carry = negative;
+    for (int i = 0; i < bytes; ++i) {
+        std::uint64_t byte = 0;
+        for (std::size_t j = mag.size(); j-- > 0;) {
+            byte = byte * CSEC_BIGINT_BASE + mag[j];
+            mag[j] = static_cast<std::uint32_t>(byte / 256);
+            byte %= 256;
+        }
+        if (negative) {
+            byte = 255 - byte + carry;
+            carry = static_cast<unsigned>(byte >> 8);
+        }
+        out[csecFixedIndex(i, bytes)] = static_cast<unsigned char>(byte);
+    }
+}
+
 }  // namespace
 
 extern "C" {
+
+char* csec_to_string_fixed(const unsigned char* value, int bits, int isUnsigned) {
+    auto number = csecReadFixed(value, bits / 8, isUnsigned != 0);
+    return csec_bigint_to_string(&number);
+}
+
+void csec_divrem_fixed(unsigned char* out, const unsigned char* lhs, const unsigned char* rhs,
+                       int bits, int isUnsigned, int isRemainder) {
+    auto a = csecReadFixed(lhs, bits / 8, isUnsigned != 0);
+    auto b = csecReadFixed(rhs, bits / 8, isUnsigned != 0);
+    if (!b.sign) std::abort();
+    std::vector<std::uint32_t> quotient, remainder;
+    csecMagDivMod(a.mag, b.mag, quotient, remainder);
+    csecWriteFixed(out, bits / 8, isRemainder ? remainder : quotient,
+                   isRemainder ? a.sign < 0 : a.sign * b.sign < 0);
+}
 
 void* csec_bigint_from_i64(long long value) {
     int sign = value > 0 ? 1 : (value < 0 ? -1 : 0);

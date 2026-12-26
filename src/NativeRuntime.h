@@ -150,6 +150,9 @@ CSEC_NATIVE_API char** csec_string_split(const char* value, const char* separato
 CSEC_NATIVE_API char* csec_string_replace(const char* value, const char* from, const char* to);
 CSEC_NATIVE_API int csec_string_is_blank(const char* value);
 CSEC_NATIVE_API char* csec_to_string_i64(long long value);
+CSEC_NATIVE_API char* csec_to_string_fixed(const unsigned char* value, int bits, int isUnsigned);
+CSEC_NATIVE_API void csec_divrem_fixed(unsigned char* out, const unsigned char* lhs, const unsigned char* rhs,
+                                      int bits, int isUnsigned, int isRemainder);
 CSEC_NATIVE_API char* csec_to_string_double(double value);
 CSEC_NATIVE_API char* csec_format_i64(long long value, const char* spec);
 CSEC_NATIVE_API char* csec_format_double(double value, const char* spec);

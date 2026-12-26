@@ -213,6 +213,27 @@ and `Quaternion { w, x, y, z: Double }` are built-in **value** types (copied lik
 - fields are read with `.re`, `.im`, etc. on any expression (`conj(z).im`);
 - `+ - * /` between two values of the same type (no `/` for `Quaternion`).
 
+## 5. Fixed-width integers and booleans
+
+For each width N in 8, 16, 32, 64, 128, 256, 512 and 1024, Tessera provides
+two integer types. The signed type `iN` ranges from -2^(N-1) through 2^(N-1) - 1.
+The unsigned type `uiN` ranges from 0 through 2^N - 1. The lowercase name
+`bool` is an alias for `Bool` and accepts `true` and `false`.
+
+An integer literal must fit its expected type. For example, `val a: i8 = -128`
+and `val b: ui8 = 255` are valid. The compiler rejects `val c: ui8 = 256`.
+For operands of the same type, addition, subtraction and multiplication wrap
+modulo 2^N. Comparisons, division, remainder and right shift use the signedness
+of the type. To mix integer types, convert explicitly with a target type such
+as `ui128(x)`, `Int(x)` or `Long(x)`. Widening extends the source sign bit for
+signed integers and uses zeros for unsigned integers. Narrowing retains the
+low bits. A literal passed directly to a fixed-width constructor must fit.
+
+```tessera
+def increment(x: ui8): ui8 = x + 1;
+def negative(x: i128): bool = x < 0;
+```
+
 ## 6. Communication between threads, microthreads, and processes
 
 | Mechanism | Module | Threads | Microthreads | OS processes |

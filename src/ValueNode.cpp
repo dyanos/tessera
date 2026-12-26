@@ -10,8 +10,29 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 
 #include <llvm/IR/Constants.h>
+
+static llvm::APInt integerMagnitude(const IntegerLiteral& literal) {
+    llvm::APInt magnitude;
+    unsigned radix = literal.base ? literal.base : (literal.digits[0] == '0' ? 8 : 10);
+    if (llvm::StringRef(literal.digits).getAsInteger(radix, magnitude))
+        throw std::invalid_argument("invalid integer literal");
+    return magnitude;
+}
+
+bool ValueNode::setIntegerType(const Type& target, bool negative) {
+    unsigned bits = fixedIntegerWidth(target.getName());
+    if (!bits || (valueType != TokenType::INTEGER_LITERAL && valueType != TokenType::HEX_LITERAL &&
+                  valueType != TokenType::OCTAL_LITERAL && valueType != TokenType::BINARY_LITERAL)) return true;
+    if (type && fixedIntegerWidth(type->getName())) return true;
+    auto magnitude = integerMagnitude(IntegerLiteral(valueType, value));
+    type = std::make_unique<BasicType>(target.getName());
+    if (isUnsignedInteger(target.getName())) return (!negative || magnitude.isZero()) && magnitude.isIntN(bits);
+    return magnitude.isIntN(bits - 1) ||
+           (negative && magnitude.isPowerOf2() && magnitude.getActiveBits() == bits);
+}
 
 void ValueNode::accept(ASTVisitor& visitor) {
 	visitor.visit(*this);
@@ -24,6 +45,8 @@ llvm::Value* ValueNode::codegen() {
 		if (valueType == TokenType::INTEGER_LITERAL || valueType == TokenType::BINARY_LITERAL ||
             valueType == TokenType::HEX_LITERAL || valueType == TokenType::OCTAL_LITERAL) {
             const IntegerLiteral literal(valueType, value);
+            if (unsigned bits = type ? fixedIntegerWidth(type->getName()) : 0)
+                return llvm::ConstantInt::get(cg.context, integerMagnitude(literal).zextOrTrunc(bits));
 			// strtoll never throws (std::stoll does, on a literal beyond 2^63). A literal too large for
 			// i64 is only meaningful when the target is Nat, where coerceToNat() reparses this node's
 			// exact text via from_decimal and ignores this placeholder.

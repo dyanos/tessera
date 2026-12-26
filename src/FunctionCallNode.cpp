@@ -1,5 +1,6 @@
 #include "ValueNode.h"
 #include "codegen.h"
+#include "fixed_integer_ir.h"
 #include "type_checker.h"
 #include "source_map.h"
 #include "verifier.h"
@@ -432,6 +433,10 @@ llvm::Value* codegenNativeIOCall(
                 cg.builder.CreateCall(
                     getOrCreateRuntimeFunction(cg, "csec_print_string", voidTy, {i8PtrTy}),
                     {asCStringPointer(cg, argValues[i])});
+            }
+            else if (argType && fixedIntegerWidth(argType->getName())) {
+                auto* text = fixedIntegerString(cg, argValues[i], argType->getName());
+                cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, "csec_print_string", voidTy, {i8PtrTy}), {text});
             }
             else if (argType && argType->isCharTy()) {
                 llvm::Value* value = argValues[i]->getType()->isIntegerTy(8)
@@ -2119,6 +2124,11 @@ llvm::Value* FunctionCallNode::codegen() {
         argTypes.push_back(argType ? argType->clone() : std::make_unique<UnknownType>());
     }
 
+    if (argValues.size() == 1 && (fixedIntegerWidth(functionName) ||
+        ((functionName == "Int" || functionName == "Long") && fixedIntegerWidth(argTypes[0]->getName())))) {
+        BasicType target(functionName);
+        return cg.builder.CreateIntCast(argValues[0], cg.getLLVMType(&target), !isUnsignedInteger(argTypes[0]->getName()));
+    }
     if ((functionName == "Int" || functionName == "Char") && cg.symbolTable.lookupClass(functionName)) {
         if (argValues.size() != 1) return nullptr;
         auto* source = argValues.front();
@@ -2660,6 +2670,7 @@ llvm::Value* FunctionCallNode::codegen() {
 }
 
 std::unique_ptr<Type> FunctionCallNode::getType() {
+    if (fixedIntegerWidth(functionName)) return std::make_unique<BasicType>(functionName);
     if (functionName == "$constexpr") return arguments.at(0)->getType();
     if (type) return type->clone();
     if ((functionName == "Int" || functionName == "Char") && CodeGenerator::getInstance().symbolTable.lookupClass(functionName))

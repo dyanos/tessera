@@ -271,7 +271,7 @@ std::unique_ptr<Type> Parser::parseTypePrimary() {
 		}
 
 		std::unique_ptr<Type> baseType;
-		if (plainTypeName == "Int" ||
+		if (fixedIntegerWidth(plainTypeName) || plainTypeName == "bool" || plainTypeName == "Int" ||
 			plainTypeName == "Float" ||
 			plainTypeName == "Double" ||
 			plainTypeName == "Real" ||
@@ -491,7 +491,8 @@ std::vector<std::string> Parser::parseTemplateParameters() {
 			// Non-type template parameter: e.g. "Int N"
 			std::string typeName = peek().value;
 			// Check if it's a known type name (for non-type param)
-			if (typeName == "Int" || typeName == "Long" || typeName == "Short" ||
+			if (typeName == "bool") typeName = "Bool";
+			if (fixedIntegerWidth(typeName) || typeName == "Int" || typeName == "Long" || typeName == "Short" ||
 				typeName == "Byte" || typeName == "Boolean" || typeName == "Bool") {
 				advance(); // consume type name
 				expect(TokenType::IDENTIFIER);

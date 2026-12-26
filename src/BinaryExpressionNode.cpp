@@ -6,6 +6,7 @@
 #include "builtin_structs.h"
 #include "ASTVisitor.h"
 #include "TensorRuntime.h"
+#include "fixed_integer_ir.h"
 
 #include <iostream>
 #include <vector>
@@ -158,6 +159,9 @@ llvm::Value* coerceValueForString(CodeGenerator& cg, llvm::Value* value, const T
             getOrCreateRuntimeFunction("csec_to_string_double", i8PtrTy, {f64Ty}),
             {doubleValue},
             "str.double.call");
+    }
+    if (fixedIntegerWidth(type->getName())) {
+        return fixedIntegerString(cg, value, type->getName());
     }
     if (type->isIntegerTy()) {
         llvm::Value* intValue = value;
@@ -948,6 +952,27 @@ llvm::Value* BinaryExpressionNode::codegen() {
         }
     }
 
+    if (fixedIntegerWidth(leftTypeName) && leftTypeName == rightTypeName) {
+        const bool isUnsigned = isUnsignedInteger(leftTypeName);
+        if (op == "/" || op == "%" || op == "div" || op == "mod") {
+            return fixedIntegerDivRem(cg, leftValue, rightValue, isUnsigned, op == "%" || op == "mod");
+        }
+        if (op == "**") {
+            auto* real = cg.builder.getDoubleTy();
+            auto toReal = [&](llvm::Value* v) {
+                return isUnsigned ? cg.builder.CreateUIToFP(v, real) : cg.builder.CreateSIToFP(v, real);
+            };
+            return cg.builder.CreateCall(getOrCreateRuntimeDoubleBinary("csec_math_pow"),
+                                         {toReal(leftValue), toReal(rightValue)}, "powtmp");
+        }
+        if (isUnsigned) {
+            if (op == ">") return cg.builder.CreateICmpUGT(leftValue, rightValue);
+            if (op == "<") return cg.builder.CreateICmpULT(leftValue, rightValue);
+            if (op == ">=") return cg.builder.CreateICmpUGE(leftValue, rightValue);
+            if (op == "<=") return cg.builder.CreateICmpULE(leftValue, rightValue);
+        }
+    }
+
     if (isArithmeticOperator(op) && isNumericTypeName(leftTypeName) && isNumericTypeName(rightTypeName) &&
         leftTypeName != rightTypeName) {
         auto* targetType = (leftValue->getType()->isDoubleTy() || rightValue->getType()->isDoubleTy() ||
@@ -1107,6 +1132,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         // also the result type.
         rightValue = cg.builder.CreateIntCast(rightValue, leftValue->getType(), false, "shift.count");
         if (op == "<<") return cg.builder.CreateShl(leftValue, rightValue, "shltmp");
+        if (isUnsignedInteger(leftTypeName)) return cg.builder.CreateLShr(leftValue, rightValue, "lshrtmp");
         return cg.builder.CreateAShr(leftValue, rightValue, "ashrtmp");
     }
     else if (op == "&") {
@@ -1146,6 +1172,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
             std::cerr << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
             return nullptr;
         }
+        if (isUnsignedInteger(leftTypeName)) return cg.builder.CreateLShr(leftValue, rightValue, "lshrtmp");
         return cg.builder.CreateAShr(leftValue, rightValue, "ashrtmp");
     }
     else if (op == ">" || op == "<" || op == "==" || op == "!=" || op == ">=" || op == "<=") {
@@ -1353,6 +1380,10 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
         return left->getType();
     }
     if (isArithmeticOperator(op)) {
+        if (fixedIntegerWidth(leftType->getName())) {
+            if (op == "**") return std::make_unique<BasicType>("Real");
+            return leftType;
+        }
         if (TensorRuntime::isTensorTypeName(leftType->getName()) && isTensorArithmeticOperator(op)) {
             return left->getType();
         }

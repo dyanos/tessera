@@ -65,6 +65,8 @@ syn keyword tesseraContractKeyword lemma contained containedin=tesseraSpecBlock
 
 " ---- types ----
 syn keyword tesseraType         Int Long Short Byte Float Double Real Bool Boolean Char String
+syn keyword tesseraType         i8 i16 i32 i64 i128 i256 i512 i1024
+syn keyword tesseraType         ui8 ui16 ui32 ui64 ui128 ui256 ui512 ui1024 bool
 syn keyword tesseraType         Nat Integer Natural Unit Void Tensor Vector Matrix Array Dict Set
 syn keyword tesseraType         Shared Weak Regex Future Option Result Dual Rng
 syn keyword tesseraConstant     Some None Ok Err

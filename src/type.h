@@ -7,6 +7,22 @@
 #include <memory>
 
 
+inline unsigned fixedIntegerWidth(const std::string& name) {
+    if (name.size() < 2 || name.size() > 6) return 0;
+    const size_t prefix = name[0] == 'u' ? 1 : 0;
+    if (name[prefix] != 'i' || name[prefix + 1] == '0') return 0;
+    unsigned width = 0;
+    for (size_t i = prefix + 1; i < name.size(); ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        width = width * 10 + name[i] - '0';
+    }
+    return width >= 8 && width <= 1024 && !(width & (width - 1)) ? width : 0;
+}
+
+inline bool isUnsignedInteger(const std::string& name) {
+    return fixedIntegerWidth(name) && name.front() == 'u';
+}
+
 class Type {
     friend struct MacroTypeAccess;
 public:
@@ -146,6 +162,7 @@ public:
     }
 
     bool checkBasicConversion(const Type& toType) const {
+        if (fixedIntegerWidth(name) || fixedIntegerWidth(toType.name)) return name == toType.name;
         if (this->isIntegerTy() && toType.isIntegerTy()) return true;
         if ((this->getName() == "Boolean" && toType.getName() == "Bool") ||
             (this->getName() == "Bool" && toType.getName() == "Boolean")) return true;
@@ -189,7 +206,7 @@ public:
 	}
 
     bool isIntegerTy() const {
-		return this->isBasicType() && (name == "Int" || name == "Byte" || name == "Short" || name == "Long" || name == "Natural" || name == "Integer");
+		return this->isBasicType() && (fixedIntegerWidth(name) || name == "Int" || name == "Byte" || name == "Short" || name == "Long" || name == "Natural" || name == "Integer");
     }
 
 	bool isCharTy() const {
@@ -225,7 +242,7 @@ class BasicType : public Type {
 public:
     BasicType() : Type(Kind::BASIC, "basic") {}
     BasicType(const std::string& name)
-        : Type(Kind::BASIC, name) {}
+        : Type(Kind::BASIC, name == "bool" ? "Bool" : name) {}
     BasicType(const std::string& name, const std::unique_ptr<Type>& parentType)
         : Type(Kind::BASIC, name, parentType) {}
 

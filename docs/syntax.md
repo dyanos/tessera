@@ -306,12 +306,19 @@ compiled. See LANGUAGE_SPEC.md §12 (building with Z3: `scripts/fetch_z3.ps1`).
 Common scalar types include:
 
 - `Int`, `Long` (also `Short`, `Byte`)
+- Signed integers: `i8`, `i16`, `i32`, `i64`, `i128`, `i256`, `i512`, `i1024`
+- Unsigned integers: `ui8`, `ui16`, `ui32`, `ui64`, `ui128`, `ui256`, `ui512`, `ui1024`
 - `Double`, `Float` (`Real` is a `Double`)
-- `Bool` (also spelled `Boolean`)
+- `Bool` (also spelled `Boolean` or `bool`)
 - `Char`
 - `String`
 - `Nat`, an arbitrary-precision natural number
 - `Unit`, the type of a function with no `: Type`
+
+For [fixed-width integers](../LANGUAGE_SPEC.md#5-fixed-width-integers-and-booleans),
+the suffix gives the width in bits. A literal must fit its declared type.
+For example, `val x: ui8 = 255` is valid and `val y: ui8 = 256` is rejected.
+Use explicit conversions such as `ui16(x)` to change widths.
 
 ## Expressions
 

@@ -1,0 +1,4 @@
+def main(): Int {
+    val x: i8 = 128;
+    return 0;
+}

@@ -221,7 +221,7 @@ template-decl= 'template' '<' tparam { ',' tparam } '>' ( function | class | str
 tparam       = ( 'typename' | 'class' ) identifier [ ':' identifier { '+' identifier } ]
                                                             (* type parameter, optionally bounded by interfaces *)
              | int-type identifier ;                        (* non-type, e.g. Int N *)
-int-type     = 'Int' | 'Long' | 'Short' | 'Byte' | 'Boolean' | 'Bool' ;
+int-type     = 'Int' | 'Long' | 'Short' | 'Byte' | 'Boolean' | 'Bool' | 'bool' | fixed-int ;
 
 enum-decl    = 'enum' identifier [ '<' [ 'typename' ] identifier { ',' [ 'typename' ] identifier } '>' ]
                [ implements ] '{' { variant | ',' | ';' } { method | ';' } '}' ;
@@ -305,8 +305,10 @@ generic-args = '<' type-arg { ',' type-arg } '>'            (* Tensor<Double,3,3
 type-arg     = type | int-lit | decimal-lit | exp-lit | float-lit | bool-lit | tensor-dim ;
 tensor-dim   = ':' identifier ;                            (* Tensor axes only; identifier begins with '_' and
                                                                has at least two characters *)
-type-name    = 'Int' | 'Long' | 'Short' | 'Byte' | 'Integer' | 'Natural' | 'Double' | 'Float' | 'Real'
-             | 'Bool' | 'Boolean' | 'Char' | 'String' | 'Unit' | 'Void'
+fixed-int    = 'i8' | 'i16' | 'i32' | 'i64' | 'i128' | 'i256' | 'i512' | 'i1024'
+             | 'ui8' | 'ui16' | 'ui32' | 'ui64' | 'ui128' | 'ui256' | 'ui512' | 'ui1024' ;
+type-name    = int-type | 'Integer' | 'Natural' | 'Double' | 'Float' | 'Real'
+             | 'Char' | 'String' | 'Unit' | 'Void'
              | 'Nat' | 'Tensor' | 'Vector' | 'Matrix' | 'Array' | 'Shared' | 'Weak' | 'Dict' | 'Set'
              | 'Option' | 'Result' | 'Future' | dotted-name ;
 ```
@@ -316,6 +318,10 @@ A trailing `?` wraps a type in `Option`. An angle argument starting with
 The single-argument square form accepts `Array[&Int]` directly.
 A typed field without an initializer is supplied by the constructor.
 In nested type arguments the closing `>>` is read as two `>`.
+
+The suffix of a [fixed-width integer](../LANGUAGE_SPEC.md#5-fixed-width-integers-and-booleans)
+gives its bit width. The prefix `i` means signed and `ui` means unsigned.
+The type `bool` is an alias for `Bool`.
 
 `Nat` is an arbitrary-precision integer (reference type). `struct`/value types are
 Copy; reference `class`, arrays, `box T`, `Shared`/`Weak` are owned (move-checked).

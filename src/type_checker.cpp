@@ -1026,6 +1026,9 @@ void TypeChecker::foldRequired(std::unique_ptr<ASTNode>& expression, const std::
 static bool isRefcountHandleType(const Type* type);
 
 static bool invalidInitializer(const std::unique_ptr<Type>& declared, const std::unique_ptr<Type>& initType) {
+    if (isResolvedType(declared) && isResolvedType(initType) &&
+        (fixedIntegerWidth(declared->getName()) || fixedIntegerWidth(initType->getName())))
+        return !declared->equals(initType);
     if (declared && declared->getKind() == Type::Kind::FUNCTION && initType && initType->getKind() == Type::Kind::FUNCTION)
         return !declared->equals(*initType);
     return isResolvedType(declared) && isResolvedType(initType) &&
@@ -1447,7 +1450,8 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
                 !(isI64IntegerAlias(node.returnType) && isI64IntegerAlias(bodyType)) &&
                 !(isIntegerTypeName(node.returnType) && bodyType && bodyType->getName() == "Char") &&
                 !((node.returnType->isDoubleTy() || node.returnType->getName() == "Real") &&
-                  (bodyType->isFloatTy() || bodyType->isDoubleTy() || bodyType->isIntegerTy())) &&
+                  (bodyType->isFloatTy() || bodyType->isDoubleTy() ||
+                   (bodyType->isIntegerTy() && !fixedIntegerWidth(bodyType->getName())))) &&
                 !(node.returnType->isFloatTy() && bodyType->isFloatTy()) &&
                 !isArrayVectorAlias(node.returnType, bodyType)) {
                 reportError(
@@ -1607,6 +1611,26 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
     }
     if (shortCircuit) forgetMutableShapes();
     if (resolveOperator(node, node.op, node.customOperator, node.globalOperator, node.left.get(), node.right.get())) return;
+    if (node.left && node.right) {
+        auto lhs = node.left->getType();
+        auto rhs = node.right->getType();
+        const bool shift = node.op == "<<" || node.op == ">>";
+        if (!shift && lhs && fixedIntegerWidth(lhs->getName())) {
+            contextualizeInteger(node.right.get(), lhs.get());
+            rhs = node.right->getType();
+        } else if (!shift && rhs && fixedIntegerWidth(rhs->getName())) {
+            contextualizeInteger(node.left.get(), rhs.get());
+            lhs = node.left->getType();
+        }
+        if (isResolvedType(lhs) && isResolvedType(rhs) &&
+            (fixedIntegerWidth(lhs->getName()) || fixedIntegerWidth(rhs->getName())) &&
+            !lhs->equals(rhs) && !(shift && lhs->isIntegerTy() && rhs->isIntegerTy()) &&
+            !(node.op == "+" && (lhs->isStringTy() || rhs->isStringTy())) &&
+            node.op != "in" && node.op != "notin") {
+            reportError("Type error: operator '" + node.op + "' requires matching integer types", lhs.get(), rhs.get());
+            return;
+        }
+    }
     narrowFloatOperands(node);
     visitBinaryExpression(node);
     if (node.op == "@" || node.op == "inner" || node.op == "outer" || node.op == "tensor" ||
@@ -2231,6 +2255,10 @@ void TypeChecker::visit(ReturnStatementNode& node) {
         visitExpecting(node.expression.get(), currentReturnType);
         coerceToInterface(node.expression, currentReturnType);
         narrowToFloatTarget(currentReturnType, node.expression.get());
+        auto result = node.expression->getType();
+        if (currentReturnType && result && (fixedIntegerWidth(currentReturnType->getName()) ||
+            fixedIntegerWidth(result->getName())) && !isAssignableType(currentReturnType, result.get()))
+            reportError("Type error: incompatible integer return", currentReturnType, result.get());
         // Borrow escape (memory model §6): a borrow of a local dangles once the function returns.
         // The MVP forbids returning references outright rather than introducing lifetime
         // parameters, so `return &x` / `return &mut x` is always rejected.
@@ -2359,6 +2387,7 @@ static bool isAssignableType(const Type* target, const Type* source) {
     if (!target || !source || target->getKind() == Type::Kind::UNKNOWN || source->getKind() == Type::Kind::UNKNOWN) return true;
     if (target->getKind() == Type::Kind::VARIABLE || source->getKind() == Type::Kind::VARIABLE) return true;
     if (target->equals(*source) || source->isSubtypeOf(*target)) return true;
+    if (fixedIntegerWidth(target->getName()) || fixedIntegerWidth(source->getName())) return false;
     auto numeric = [](const Type* t) { return t->isIntegerTy() || t->isFloatTy() || t->isDoubleTy() || t->getName() == "Real" || t->getName() == "Long"; };
     if (numeric(target) && numeric(source)) return true;
     auto boolean = [](const Type* t) { return t->getName() == "Bool" || t->getName() == "Boolean"; };
@@ -2468,7 +2497,39 @@ bool TypeChecker::expandArguments(std::vector<std::unique_ptr<ASTNode>>& args, C
     return expandCallArguments(args, kind, owner, name, line > 0 ? line : currentLine, callReport(), receiver);
 }
 
+void TypeChecker::contextualizeInteger(ASTNode* node, const Type* expected) {
+    if (!node || !expected || !fixedIntegerWidth(expected->getName())) return;
+    if (auto* branch = dynamic_cast<IfStatementNode*>(node)) {
+        for (auto* block : {branch->thenBlock.get(), branch->elseBlock.get()}) {
+            if (block && !block->statements.empty()) contextualizeInteger(block->statements.back().get(), expected);
+        }
+        return;
+    }
+    bool negative = false;
+    if (auto* unary = dynamic_cast<UnaryExpressionNode*>(node)) {
+        if (unary->op != "-" && unary->op != "+" && unary->op != "~") return;
+        negative = unary->op == "-";
+        node = unary->expression.get();
+    }
+    if (auto* literal = dynamic_cast<ValueNode*>(node)) {
+        if (!literal->setIntegerType(*expected, negative)) {
+            DiagnosticScope diagnostic(currentLine, currentColumn, *literal);
+            reportError("Integer literal " + std::string(negative ? "-" : "") + literal->value +
+                        " out of range for " + expected->getName());
+        }
+    } else if (auto* binary = dynamic_cast<BinaryExpressionNode*>(node)) {
+        static const std::set<std::string> ops = {
+            "+", "-", "*", "/", "%", "div", "mod", "&", "|", "^", "xor", "<<", ">>"
+        };
+        if (!ops.count(binary->op)) return;
+        contextualizeInteger(binary->left.get(), expected);
+        if (binary->op != "<<" && binary->op != ">>") contextualizeInteger(binary->right.get(), expected);
+        binary->type.reset();
+    }
+}
+
 void TypeChecker::visitExpecting(ASTNode* node, const Type* expected) {
+    contextualizeInteger(node, expected);
     if (!node) return;
     const Type* saved = expectedType;
     expectedType = expected;
@@ -3637,6 +3698,15 @@ void TypeChecker::visit(FunctionCallNode& node) {
                     std::to_string(node.arguments.size()) + " argument(s)");
         return;
     }
+    if (fixedIntegerWidth(node.functionName) || node.functionName == "Int" || node.functionName == "Long") {
+        auto actual = node.arguments.size() == 1 ? node.arguments[0]->getType() : nullptr;
+        if (fixedIntegerWidth(node.functionName) || (actual && fixedIntegerWidth(actual->getName()))) {
+            node.type = std::make_unique<BasicType>(node.functionName);
+            if (!actual || !actual->isIntegerTy()) reportError(node.functionName + " requires one integer argument");
+            else contextualizeInteger(node.arguments[0].get(), node.type.get());
+            return;
+        }
+    }
     if ((node.functionName == "Int" || node.functionName == "Char") && cg.symbolTable.lookupClass(node.functionName)) {
         const std::string source = node.functionName == "Int" ? "Char" : "Int";
         auto actual = node.arguments.size() == 1 ? node.arguments.front()->getType() : nullptr;
@@ -4150,6 +4220,10 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
         visitExpecting(node.right.get(), leftType.get());
         coerceToInterface(node.right, leftType.get());
         narrowToFloatTarget(leftType.get(), node.right.get());
+        auto actual = node.right->getType();
+        if (leftType && actual && (fixedIntegerWidth(leftType->getName()) || fixedIntegerWidth(actual->getName())) &&
+            !isAssignableType(leftType.get(), actual.get()))
+            reportError("Type error: incompatible integer assignment", leftType.get(), actual.get());
     }
     auto rightType = node.right ? node.right->getType() : std::make_unique<UnknownType>();
     if (auto* access = dynamic_cast<ArrayAccessNode*>(node.left.get())) {

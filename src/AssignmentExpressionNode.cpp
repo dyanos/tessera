@@ -1,4 +1,5 @@
 #include "codegen.h"
+#include "fixed_integer_ir.h"
 #include "type_checker.h"
 #include "AssignmentExpressionNode.h"
 #include "ASTVisitor.h"
@@ -196,6 +197,8 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         } else if (op == "+=") rightValue = CodeGenerator::getInstance().builder.CreateAdd(oldValue, rightValue, "assign.next");
         else if (op == "-=") rightValue = CodeGenerator::getInstance().builder.CreateSub(oldValue, rightValue, "assign.next");
         else if (op == "*=") rightValue = CodeGenerator::getInstance().builder.CreateMul(oldValue, rightValue, "assign.next");
+        else if (auto t = left->getType(); t && fixedIntegerWidth(t->getName()))
+            rightValue = fixedIntegerDivRem(CodeGenerator::getInstance(), oldValue, rightValue, isUnsignedInteger(t->getName()), op == "%=");
         else if (op == "/=") rightValue = CodeGenerator::getInstance().builder.CreateSDiv(oldValue, rightValue, "assign.next");
         else rightValue = CodeGenerator::getInstance().builder.CreateSRem(oldValue, rightValue, "assign.next");
     }
@@ -207,6 +210,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
         llvm::Value* oldValue = builder.CreateLoad(targetType, targetPtr, "assign.old");
         if (op == "<<=") rightValue = builder.CreateShl(oldValue, rightValue, "assign.next");
+        else if (op == ">>=" && isUnsignedInteger(left->getType()->getName())) rightValue = builder.CreateLShr(oldValue, rightValue);
         else if (op == ">>=") rightValue = builder.CreateAShr(oldValue, rightValue, "assign.next");
         else if (op == "&=") rightValue = builder.CreateAnd(oldValue, rightValue, "assign.next");
         else if (op == "|=") rightValue = builder.CreateOr(oldValue, rightValue, "assign.next");

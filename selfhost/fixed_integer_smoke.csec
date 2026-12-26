@@ -1,0 +1,20 @@
+def half(value: ui8): ui8 {
+    return value / 2;
+}
+
+def above(value: ui8): bool {
+    return value > 127;
+}
+
+def main(): Int {
+    val upper: ui8 = 255;
+    val lower: ui8 = half(255);
+    var wide: i1024 = -18446744073709551616;
+    wide = wide + 1;
+    val extended: ui128 = ui128(upper);
+    val ok: bool = lower == 127;
+    if (above(upper) and ok) {
+        if (wide < 0) { return Int(extended) - 213; }
+    }
+    return 1;
+}

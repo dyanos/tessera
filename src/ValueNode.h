@@ -35,6 +35,7 @@ public:
 		nodeType = ASTNodeType::VALUE;
 	}
 
+	bool setIntegerType(const Type& target, bool negative);
 	void accept(ASTVisitor& visitor) override;
 	llvm::Value* codegen() override;
 	std::unique_ptr<Type> getType() override;

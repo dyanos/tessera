@@ -447,7 +447,10 @@ ReservedWord
      "async" / "await" / "go" / "break" / "continue" / "enum") ![A-Za-z0-9_]
 
 IntegralType
-  = "Int" / "Long" / "Short" / "Byte" / "Boolean" / "Bool"
+  = "Int" / "Long" / "Short" / "Byte" / "Boolean" / "Bool" / "bool" / FixedIntegerType
+
+FixedIntegerType
+  = ("ui" / "i") ("8" / "16" / "32" / "64" / "128" / "256" / "512" / "1024")
 
 BooleanLiteral
   = "true" / "false"

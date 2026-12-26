@@ -220,7 +220,7 @@
       "patterns": [
         {
           "name": "storage.type.tessera",
-          "match": "\\b(?:Int|Long|Short|Byte|Float|Double|Real|Bool|Boolean|Char|String|Nat|Integer|Natural|Unit|Void|Tensor|Vector|Matrix|Array|Dict|Set|Shared|Weak|Option|Result|Future|Regex)\\b"
+          "match": "\\b(?:Int|Long|Short|Byte|u?i(?:8|16|32|64|128|256|512|1024)|bool|Float|Double|Real|Bool|Boolean|Char|String|Nat|Integer|Natural|Unit|Void|Tensor|Vector|Matrix|Array|Dict|Set|Shared|Weak|Option|Result|Future|Regex)\\b"
         }
       ]
     },
