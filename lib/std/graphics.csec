@@ -1,0 +1,6 @@
+external def drawRect(x: Int, y: Int, w: Int, h: Int, color: Int): Void;
+external def drawCircle(x: Int, y: Int, radius: Double, color: Int): Void;
+external def drawText(text: String, x: Int, y: Int, size: Int, color: Int): Void;
+external def begin3D(x: Double, y: Double, z: Double, tx: Double, ty: Double, tz: Double): Void;
+external def drawCube(x: Double, y: Double, z: Double, size: Double, color: Int): Void;
+external def end3D(): Void;

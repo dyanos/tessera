@@ -1,0 +1,6 @@
+external def keyDown(key: Int): Int;
+external def keyPressed(key: Int): Int;
+external def mouseX(): Int;
+external def mouseY(): Int;
+external def mousePressed(button: Int): Int;
+external def gamepadDown(pad: Int, button: Int): Int;

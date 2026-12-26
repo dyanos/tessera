@@ -1,0 +1,6 @@
+external def windowOpen(width: Int, height: Int, title: String, fps: Int): Int;
+external def windowShouldClose(): Int;
+external def windowClose(): Void;
+external def frameSeconds(): Double;
+external def beginFrame(color: Int): Void;
+external def endFrame(): Void;

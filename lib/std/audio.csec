@@ -1,0 +1,5 @@
+external def audioOpen(): Int;
+external def soundLoad(slot: Int, path: String): Int;
+external def soundPlay(slot: Int): Void;
+external def soundFree(slot: Int): Void;
+external def audioClose(): Void;

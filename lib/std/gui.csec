@@ -1,0 +1,3 @@
+external def guiButton(x: Int, y: Int, w: Int, h: Int, label: String): Int;
+external def guiPanel(x: Int, y: Int, w: Int, h: Int, title: String): Void;
+external def guiSlider(x: Int, y: Int, w: Int, h: Int, value: Double, low: Double, high: Double): Double;

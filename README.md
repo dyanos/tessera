@@ -426,6 +426,12 @@ is the second `DllImport` argument, `"cos"`. Avoid declaring the Tessera
 function itself as `cos`, because `cos(...)` is already a built-in scalar math
 helper and will normally resolve through the native runtime math path.
 
+## Games and immediate-mode GUI
+
+The optional [raylib and raygui bindings](native/game/README.md) provide
+window management, input, 2D drawing, basic 3D, widgets and sound.
+See [Orbit Catch](examples/orbit_catch.t) for a playable example.
+
 ## Parallel API Surface
 
 `pmap` accepts an optional backend policy:
