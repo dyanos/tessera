@@ -246,6 +246,34 @@ From the build output directory:
 ./out
 ```
 
+### Selfhost and interactive use
+
+Build the Tessera driver with `cmake --build build --config Release --target tess-selfhost`.
+It accepts the same command line as `tess` and links the same compiler library.
+See [selfhost](selfhost/README.md) for bootstrap stages and the standalone subset.
+
+Start an incremental JIT session with `tess --repl` or `tess-selfhost --repl`.
+Invoking either driver without a file still prompts for an input path.
+
+```text
+tess> var n = 5
+tess> def plus(x: Int): Int = n + x
+tess> n = 7
+tess> plus(3)
+10
+tess> :quit
+```
+
+Enter a bare expression to print its value. A trailing semicolon suppresses
+automatic printing. Open delimiters continue an input across lines. Use
+`:history` to list inputs, `:reset` to release the compiled cells and clear
+bindings, and `:quit` or EOF to leave. History lasts until exit.
+Each cell has its own JIT module. Earlier declarations are checked again but
+their initializers and other statements do not run again. Keep initialized
+scalar and String bindings and ordinary functions across cells. Compile files
+for imports, aggregate bindings, and other module-level declarations.
+The JIT runs in the compiler process, so a runtime abort ends the session.
+
 ### Running a source file directly
 
 `--run` compiles the program in memory with LLVM's JIT and runs it, without writing an

@@ -1,4 +1,42 @@
-# CSEC Self-Hosting Bootstrap
+# Tessera selfhost
+
+## Full CLI
+
+From the repository root, using an existing CMake build directory and the LLVM
+tools required for object emission, run
+
+```sh
+cmake --build build --config Release --target tess-selfhost-stage2
+```
+
+This builds `tess`, then `tess-selfhost`, then `tess-selfhost-stage2` in the
+same output directory. Target `tess-selfhost` alone builds just the first
+selfhost stage. Each stage compiles [the Tessera driver](src/full.csec) to
+object code. CMake links it with [the argument adapter](compiler_bridge.cpp)
+and the static `tess_compiler` library. That library contains the C++ command
+line implementation, parser, type checker, compiler passes, LLVM backend, JIT
+and verifier shared with `tess`. This is a hybrid build. It does not need the
+`tess` executable at run time. Keep the runtime and other configured dynamic
+dependencies beside the driver, just as for `tess`.
+
+```sh
+tess-selfhost --run -O2 program.t -- arg
+tess-selfhost --emit-exe program.t -o program
+tess-selfhost --repl
+tess-selfhost program.t program.ll llvm -O2
+python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --all --cli
+```
+
+The parity runner compares emitted IR byte for byte, compares diagnostics for
+rejected files, and runs representative programs. Use `--static` in place of
+`--cli` to also compile and run a statically linked example with each driver.
+
+The positional `llvm` form selects the shared LLVM pipeline. The positional
+`tokens`, `tokenlen`, `ast`, `symbols`, `ir`, and `c` modes use the bootstrap
+implementation below. Use the native-style flags for all regular compilation
+and execution, including [interactive sessions](../README.md#selfhost-and-interactive-use).
+
+## Independent CSEC bootstrap
 
 This directory contains the first compiler component written in TensorScript/CSEC
 itself.
@@ -10,7 +48,8 @@ The editable implementation is split under `selfhost/src`:
   symbol, and type summaries;
 - `src/ir_generator.csec`: textual IR, C execution source, and LLVM text
   generation;
-- `src/driver.csec`: mode dispatch, file compilation, and CLI entry point.
+- `src/driver.csec`: bootstrap mode dispatch and file compilation,
+- `src/bootstrap.csec`: independent CLI entry point,
 - `src/compiler.csec`: import-based entry point that pulls the split compiler
   sources together.
 

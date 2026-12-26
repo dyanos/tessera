@@ -7579,6 +7579,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     return 0;
 }
 
+// ---- selfhost/src/bootstrap.csec ----
 def main(): Int {
     val argc: Int = commandLineArgCount();
     if (argc >= 4) {

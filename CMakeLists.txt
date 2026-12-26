@@ -300,7 +300,7 @@ source_group("?ㅻ뜑 ?뚯씪\\AST" FILES ${___AST})
 file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
-list(REMOVE_ITEM PROJECT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.cpp")
+list(REMOVE_ITEM PROJECT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.cpp")
 file(GLOB PROJECT_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
@@ -318,8 +318,10 @@ set(ALL_FILES
 ################################################################################
 # Target
 ################################################################################
-add_executable(${PROJECT_NAME} ${ALL_FILES})
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_17)
+add_library(tess_compiler STATIC ${ALL_FILES})
+add_executable(${PROJECT_NAME} src/cli.cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE tess_compiler)
+target_compile_features(tess_compiler PRIVATE cxx_std_17)
 
 add_library(csec_native_runtime SHARED
     "src/NativeRuntime.cpp"
@@ -380,7 +382,7 @@ if(UNIX AND NOT APPLE)
     target_link_options(csec_native_runtime PRIVATE "LINKER:-Bsymbolic")
 endif()
 add_dependencies(${PROJECT_NAME} csec_native_runtime)
-target_link_libraries(${PROJECT_NAME} PRIVATE csec_native_runtime Threads::Threads)
+target_link_libraries(tess_compiler PRIVATE csec_native_runtime Threads::Threads)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:csec_native_runtime>
@@ -399,7 +401,7 @@ if(WIN32)
     )
 endif()
 if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+    target_compile_definitions(tess_compiler PRIVATE _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
 endif()
 
 # `tess --verify` proves contracts with the Z3 SMT solver (an external library). AUTO uses it when
@@ -424,7 +426,7 @@ if(NOT CSEC_WITH_Z3 STREQUAL "OFF" AND CSEC_Z3_LINK STREQUAL "STATIC")
     find_library(CSEC_Z3_STATIC_LIBRARY NAMES ${_csec_z3_static_names} HINTS ${_csec_z3_hints} PATH_SUFFIXES lib lib64 NO_DEFAULT_PATH)
     if(CSEC_Z3_STATIC_INCLUDE_DIR AND CSEC_Z3_STATIC_LIBRARY)
         message(STATUS "--verify and std.logic: static Z3 from ${CSEC_Z3_STATIC_LIBRARY}")
-        foreach(_csec_target ${PROJECT_NAME} csec_native_runtime)
+        foreach(_csec_target tess_compiler csec_native_runtime)
             target_include_directories(${_csec_target} PRIVATE "${CSEC_Z3_STATIC_INCLUDE_DIR}")
             target_compile_definitions(${_csec_target} PRIVATE CSEC_HAVE_Z3 CSEC_Z3_STATIC)
             target_link_libraries(${_csec_target} PRIVATE "${CSEC_Z3_STATIC_LIBRARY}")
@@ -444,9 +446,9 @@ elseif(NOT CSEC_WITH_Z3 STREQUAL "OFF")
     find_library(CSEC_Z3_LIBRARY NAMES libz3 z3 HINTS ${_csec_z3_hints} PATH_SUFFIXES bin lib)
     if(CSEC_Z3_INCLUDE_DIR AND CSEC_Z3_LIBRARY)
         message(STATUS "--verify: Z3 from ${CSEC_Z3_LIBRARY}")
-        target_include_directories(${PROJECT_NAME} PRIVATE "${CSEC_Z3_INCLUDE_DIR}")
-        target_compile_definitions(${PROJECT_NAME} PRIVATE CSEC_HAVE_Z3)
-        target_link_libraries(${PROJECT_NAME} PRIVATE "${CSEC_Z3_LIBRARY}")
+        target_include_directories(tess_compiler PRIVATE "${CSEC_Z3_INCLUDE_DIR}")
+        target_compile_definitions(tess_compiler PRIVATE CSEC_HAVE_Z3)
+        target_link_libraries(tess_compiler PRIVATE "${CSEC_Z3_LIBRARY}")
         if(WIN32)
             # The import library sits next to libz3.dll; copy the DLL beside tess.exe.
             get_filename_component(_csec_z3_dir "${CSEC_Z3_LIBRARY}" DIRECTORY)
@@ -468,7 +470,7 @@ set(ROOT_NAMESPACE csec)
 set_target_properties(${PROJECT_NAME} PROPERTIES
     VS_GLOBAL_KEYWORD "Win32Proj"
 )
-set_target_properties(${PROJECT_NAME} PROPERTIES
+set_target_properties(${PROJECT_NAME} tess_compiler PROPERTIES
     INTERPROCEDURAL_OPTIMIZATION_RELEASE "TRUE"
 )
 ################################################################################
@@ -492,7 +494,7 @@ string(CONCAT "MSVC_RUNTIME_LIBRARY_STR"
     >
     $<$<NOT:$<OR:$<CONFIG:Debug>,$<CONFIG:Release>>>:${MSVC_RUNTIME_LIBRARY_DEFAULT}>
 )
-set_target_properties(${PROJECT_NAME} PROPERTIES MSVC_RUNTIME_LIBRARY ${MSVC_RUNTIME_LIBRARY_STR})
+set_target_properties(${PROJECT_NAME} tess_compiler PROPERTIES MSVC_RUNTIME_LIBRARY ${MSVC_RUNTIME_LIBRARY_STR})
 
 ################################################################################
 # Include directories
@@ -505,7 +507,7 @@ if(NOT LLVM_FOUND)
     find_package(LLVM CONFIG REQUIRED)
 endif()
 
-target_include_directories(${PROJECT_NAME} PRIVATE
+target_include_directories(tess_compiler PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     ${LLVM_INCLUDE_DIRS}
 )
@@ -514,14 +516,14 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 # tess with NDEBUG for them even in a Debug build, or it crashes inside LLVM. (MSVC builds use a
 # matching vcpkg LLVM per configuration.)
 if(NOT MSVC AND NOT LLVM_ENABLE_ASSERTIONS)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE NDEBUG)
+    target_compile_definitions(tess_compiler PRIVATE NDEBUG)
 endif()
 
 ################################################################################
 # Compile definitions
 ################################################################################
 if(MSVC AND "${CMAKE_VS_PLATFORM_NAME}" STREQUAL "x64")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
+    target_compile_definitions(tess_compiler PRIVATE
         "$<$<CONFIG:Debug>:"
             "_DEBUG"
         ">"
@@ -533,7 +535,7 @@ if(MSVC AND "${CMAKE_VS_PLATFORM_NAME}" STREQUAL "x64")
         "_UNICODE"
     )
 elseif(MSVC AND "${CMAKE_VS_PLATFORM_NAME}" STREQUAL "x86")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
+    target_compile_definitions(tess_compiler PRIVATE
         "$<$<CONFIG:Debug>:"
             "_DEBUG"
         ">"
@@ -551,7 +553,7 @@ endif()
 # Compile and link options
 ################################################################################
 if(MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE
+    target_compile_options(tess_compiler PRIVATE
         $<$<CONFIG:Debug>:
             /TP
         >
@@ -568,7 +570,7 @@ if(MSVC)
         ${DEFAULT_CXX_EXCEPTION_HANDLING}
     )
    
-    target_link_options(${PROJECT_NAME} PRIVATE
+    target_link_options(tess_compiler INTERFACE
         $<$<CONFIG:Release>:
             /OPT:REF;
             /OPT:ICF
@@ -644,9 +646,9 @@ if(NOT DEFINED CSEC_LLVM_SHARED)
 endif()
 if(CSEC_LLVM_SHARED)
     message(STATUS "Linking the shared libLLVM")
-    target_link_libraries(${PROJECT_NAME} PRIVATE LLVM)
+    target_link_libraries(tess_compiler PRIVATE LLVM)
 else()
-    target_link_libraries(${PROJECT_NAME} PRIVATE
+    target_link_libraries(tess_compiler PRIVATE
         ${LLVM_COMPONENT_LIBS}
     )
 endif()
@@ -665,7 +667,7 @@ if(WIN32)
             "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/vcpkg/blds/zlib/x64-windows-rel"
         NO_DEFAULT_PATH
     )
-    target_link_libraries(${PROJECT_NAME} PRIVATE
+    target_link_libraries(tess_compiler PRIVATE
         "$<$<CONFIG:Debug>:${CSEC_ZLIB_DEBUG_LIBRARY}>"
         "$<$<CONFIG:Release>:${CSEC_ZLIB_RELEASE_LIBRARY}>"
         ntdll
@@ -673,7 +675,35 @@ if(WIN32)
 endif()
 
 if(WIN32 AND LLVM_LIBRARY_DIRS)
-    target_link_directories(${PROJECT_NAME} PRIVATE
+    target_link_directories(tess_compiler INTERFACE
         ${LLVM_LIBRARY_DIRS}
     )
 endif()
+
+function(add_selfhost_compiler target bootstrap)
+    set(driver "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_CFG_INTDIR}/${target}-driver${CMAKE_CXX_OUTPUT_EXTENSION}")
+    add_custom_command(
+        OUTPUT "${driver}"
+        COMMAND $<TARGET_FILE:${bootstrap}> --emit-obj selfhost/src/full.csec -o "${driver}"
+        DEPENDS ${bootstrap} selfhost/src/full.csec selfhost/src/driver.csec
+                selfhost/src/lexer.csec selfhost/src/parser.csec selfhost/src/ir_generator.csec
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        VERBATIM
+    )
+    set_source_files_properties("${driver}" PROPERTIES EXTERNAL_OBJECT TRUE)
+    add_executable(${target} EXCLUDE_FROM_ALL selfhost/compiler_bridge.cpp "${driver}")
+    target_include_directories(${target} PRIVATE src)
+    target_link_libraries(${target} PRIVATE tess_compiler)
+    target_compile_features(${target} PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /EHsc)
+    endif()
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>"
+        MSVC_RUNTIME_LIBRARY "${MSVC_RUNTIME_LIBRARY_STR}"
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
+    )
+endfunction()
+
+add_selfhost_compiler(tess-selfhost tess)
+add_selfhost_compiler(tess-selfhost-stage2 tess-selfhost)

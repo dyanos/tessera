@@ -41,7 +41,8 @@ llvm::Value* AssignmentNode::codegen() {
     }
 
     auto& cg = CodeGenerator::getInstance();
-    if (symbol->type && symbol->type->getName() == "String" && llvm::isa<llvm::AllocaInst>(symbol->value) &&
+    if (symbol->type && symbol->type->getName() == "String" &&
+        (llvm::isa<llvm::AllocaInst>(symbol->value) || (cg.repl && llvm::isa<llvm::GlobalVariable>(symbol->value))) &&
         exprValue->getType()->isPointerTy()) {
         exprValue = cg.takeOwnedString(exprValue);
         llvm::Value* previous = cg.builder.CreateLoad(exprValue->getType(), symbol->value, name + ".previous");

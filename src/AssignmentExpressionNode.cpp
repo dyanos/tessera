@@ -219,7 +219,8 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         if (auto* id = dynamic_cast<IdentifierNode*>(left.get())) {
             Symbol* symbol = cg.symbolTable.lookup(id->value);
             fieldTarget = symbol && symbol->symbolType == SymbolType::FIELD;
-            stringLocal = symbol && !fieldTarget && symbol->value && llvm::isa<llvm::AllocaInst>(symbol->value);
+            stringLocal = symbol && !fieldTarget && symbol->value &&
+                (llvm::isa<llvm::AllocaInst>(symbol->value) || (cg.repl && llvm::isa<llvm::GlobalVariable>(symbol->value)));
         }
         auto fieldType = left->getType();
         if (!fieldType || !cg.isRefcountedType(fieldType.get())) rightValue = cg.takeOwned(rightValue, fieldType.get());

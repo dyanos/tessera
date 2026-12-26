@@ -30,6 +30,23 @@ void addUnique(std::vector<std::string>& values, const std::string& value) {
 }
 }
 
+namespace {
+std::unique_ptr<CodeGenerator>& activeGenerator() {
+    static std::unique_ptr<CodeGenerator> instance;
+    return instance;
+}
+}
+
+CodeGenerator& CodeGenerator::getInstance() {
+    auto& instance = activeGenerator();
+    if (!instance) instance.reset(new CodeGenerator());
+    return *instance;
+}
+
+std::unique_ptr<CodeGenerator> CodeGenerator::takeInstance() {
+    return std::move(activeGenerator());
+}
+
 CodeGenerator::CodeGenerator()
     : builder(context, llvm::ConstantFolder(), llvm::IRBuilderCallbackInserter([this](llvm::Instruction* inst) { onInstructionInserted(inst); })) {
     this->module = std::make_unique<llvm::Module>("main", context);

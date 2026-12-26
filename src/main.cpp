@@ -1,5 +1,7 @@
 // main.cpp
 #include "source_map.h"
+#include "compiler_driver.h"
+#include "repl.h"
 #include "verifier.h"
 #include "default_arguments.h"
 #include "sugar.h"
@@ -163,6 +165,7 @@ void printUsage(const char* programName) {
         << "  --syntax-only, --parse-only  Parse only, no code generation\n"
         << "  --expand                     Print the program after macro expansion\n"
         << "  --macro-depth=N              Nested macro expansion limit (default 128)\n"
+        << "  --repl                       Start an interactive session\n"
         << "  --run                        Compile in memory (JIT) and run; exits with the program's status\n"
         << "  --hot-reload --hot-entry=<name>  Reload an Int -> Int function from a DLL while --run executes (Windows x64)\n"
         << "  --run-ir <file.ll>            Run an existing LLVM IR module (JIT)\n"
@@ -1416,7 +1419,7 @@ bool compileNativeRuntimeObject(const std::filesystem::path& linkPath, const std
     const auto sdkRoot = findWindowsSdkLibRoot();
     std::string command =
         quoteCommandArg(clPath.string()) +
-        " /nologo /c /EHsc /std:c++17 /MT /O2 /DCSEC_NATIVE_STATIC /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS " +
+        " /nologo /c /EHsc /std:c++17 /utf-8 /MT /O2 /DCSEC_NATIVE_STATIC /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS " +
         "/I" + quoteCommandArg(vcInclude.string()) + " ";
     if (!sdkRoot.empty()) {
         auto sdkBase = sdkRoot.parent_path().parent_path();
@@ -1580,6 +1583,7 @@ bool writeExecutableToFile(
     linkArgs.push_back("libucrt.lib");
     linkArgs.push_back("kernel32.lib");
     linkArgs.push_back("ws2_32.lib");
+    if (staticRuntime) linkArgs.push_back("winhttp.lib");
     linkArgs.push_back("legacy_stdio_definitions.lib");
     for (const auto& library : linkLibraries) {
         if (!library.empty()) {
@@ -1650,7 +1654,7 @@ HostTarget createHostTarget(bool nativeCpu) {
     return host;
 }
 
-int main(int argc, char** argv) {
+int tessCompilerMain(int argc, char** argv) {
 #ifdef _WIN32
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
     // Report failed assertions and abort() on stderr instead of a modal dialog, which would block
@@ -1698,6 +1702,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> linkLibraries;
     std::vector<std::string> linkPaths;
     std::vector<std::string> runtimeArgs;
+    bool repl = false;
     bool parsingRuntimeArgs = false;
     // Optimization level: -1 = unspecified (legacy default: mem2reg only), 0 = -O0 (no passes),
     // 1/2/3 = -O1/-O2/-O3 (LLVM per-module default pipeline).
@@ -1730,6 +1735,10 @@ int main(int argc, char** argv) {
             std::string style = argv[++i];
             std::string signature = argv[++i];
             return printMangledName(argv[0], style, signature);
+        }
+        if (arg == "--repl") {
+            repl = true;
+            continue;
         }
         if (arg == "--experimental-deferred-lambda") {
             Parser::experimentalDeferredLambda = true;
@@ -1924,6 +1933,19 @@ int main(int argc, char** argv) {
     if (verifierOptions().framesEnabled() && outputMode != OutputMode::Verify) {
         std::cerr << "Use --audit-frame or --verify-frame with --verify\n";
         return 1;
+    }
+    if (repl) {
+        if (inputFileSet || outputMode != OutputMode::EmitExecutable || !outputFile.empty() || parsingRuntimeArgs ||
+            hotReload || staticRuntime || debugInfo || optLevel >= 0 || procMacroModule || leakCheck) {
+            std::cerr << "--repl requires an interactive session without a file or build options\n";
+            return 1;
+        }
+        auto target = createHostTarget(marchNative);
+        NativeRuntimeLibrary runtime;
+        if (!target.machine || !loadNativeRuntime(argv[0], runtime)) return 1;
+        llvm::InitializeNativeTargetAsmParser();
+        loadExternalLibraries(linkLibraries, linkPaths);
+        return runRepl(*target.machine, [&](const std::string& name) { return runtime.symbol(name); });
     }
     const bool scriptRun = outputMode == OutputMode::Run;
     if (!scriptRun) {

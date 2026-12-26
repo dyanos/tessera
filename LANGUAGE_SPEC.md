@@ -1590,6 +1590,12 @@ payload does not determine all type arguments.
 
 ## 5. Self-hosted compiler support
 
+The [CMake selfhost targets](selfhost/README.md) link the same compilation
+library as the native driver. Native CLI modes, including `--repl`, and
+`input output llvm` use that library. The limitations in this section apply
+to the independent bootstrap built directly from `selfhost/src/compiler.csec`
+or its generated aggregate.
+
 The source compiler supports integer and Boolean constant evaluation and a
 subset of typed expression macros. The prebuilt bootstrap IR is separate.
 For the source compiler, put typed definitions first or start the file with

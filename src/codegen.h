@@ -29,11 +29,9 @@ std::string templateInstanceName(const std::string& templateName, const std::vec
 
 class CodeGenerator {
 public:
-    static CodeGenerator& getInstance() {
-        static CodeGenerator instance; // Guaranteed to be destroyed
-        return instance;          // Instantiated on first use
-    }
-
+    static CodeGenerator& getInstance();
+    static std::unique_ptr<CodeGenerator> takeInstance();
+    bool repl = false;
     llvm::LLVMContext context;
     llvm::IRBuilder<llvm::ConstantFolder, llvm::IRBuilderCallbackInserter> builder;
     std::unique_ptr<llvm::Module> module;

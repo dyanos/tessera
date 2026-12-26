@@ -1,0 +1,7 @@
+def main(): Int {
+    val argc: Int = commandLineArgCount();
+    if (argc >= 4) {
+        return compileFile(commandLineArg(1), commandLineArg(2), commandLineArg(3));
+    }
+    return compileFile("selfhost/input.csec", "selfhost/out.c", "c");
+}

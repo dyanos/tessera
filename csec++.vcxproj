@@ -199,6 +199,9 @@
     <ClCompile Include="src/LatexMathEqParser.cpp" />
     <ClCompile Include="src/lexer.cpp" />
     <ClCompile Include="src/main.cpp" />
+    <ClCompile Include="src/cli.cpp" />
+    <ClCompile Include="src/repl.cpp" />
+    <ClCompile Include="src/repl_input.cpp" />
     <ClCompile Include="src/mangling.cpp" />
     <ClCompile Include="src/MapStatementNode.cpp" />
     <ClCompile Include="src/MatchExpressionNode.cpp" />

@@ -442,6 +442,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
         currentSymbol == nullptr && insertBB && insertBB->getParent() == cg.mainFunction;
     const bool inNamespace = currentSymbol && currentSymbol->symbolType == SymbolType::NAMESPACE;
     if (atModuleScope || inNamespace) {
+        if (cg.repl && atModuleScope && type->getName() == "String") initValue = cg.takeOwnedString(initValue);
         llvm::Constant* globalInit = llvm::dyn_cast<llvm::Constant>(initValue);
         if (!globalInit) {
             globalInit = llvm::Constant::getNullValue(varType);
@@ -453,10 +454,13 @@ llvm::Value* VariableDeclarationNode::codegen() {
         auto* global = new llvm::GlobalVariable(
             *cg.module,
             varType,
-            !isMutable,
-            linkage,
+            !isMutable && !(cg.repl && atModuleScope),
+            cg.repl && atModuleScope ? llvm::GlobalValue::ExternalLinkage : linkage,
             globalInit,
             name);
+        if (cg.repl && atModuleScope && !llvm::isa<llvm::Constant>(initValue)) {
+            cg.builder.CreateStore(initValue, global);
+        }
         cg.symbolTable.addSymbol(
             name,
             std::make_unique<Symbol>(name, type->clone(), global, isMutable, SymbolType::VARIABLE));
