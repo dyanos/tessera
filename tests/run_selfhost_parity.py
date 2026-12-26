@@ -12,6 +12,8 @@ SUITES = ("positive", "semantic_positive", "negative", "semantic_negative", "sel
           "async", "microthread", "strict_ownership", "regressions", "macros", "stdlib")
 TESTS = ROOT / "tests"
 SMOKE = {
+    "grammar/expressions/string_return_match.t",
+    "grammar/declarations/objects.t",
     "positive/11_tensor/130_tensor_view.csec",
     "positive/11_tensor/131_add_axis.csec",
     "positive/11_tensor/133_view_reduction.csec",

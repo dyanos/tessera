@@ -189,6 +189,8 @@ bool onlyBorrowingTensorUses(const std::string& name, std::vector<std::unique_pt
 }
 bool initializerOwnsResult(ASTNode* initializer) {
     if (dynamic_cast<ClassInstanceCreationNode*>(initializer)) return true;
+    if (auto* binary = dynamic_cast<BinaryExpressionNode*>(initializer)) return binary->globalOperator;
+    if (auto* unary = dynamic_cast<UnaryExpressionNode*>(initializer)) return unary->globalOperator;
     if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(initializer)) return prefix->op == "<-";
     if (auto* call = dynamic_cast<FunctionCallNode*>(initializer)) {
         return CodeGenerator::getInstance().symbolTable.lookupFunction(call->functionName, {}) != nullptr;

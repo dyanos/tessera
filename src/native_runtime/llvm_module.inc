@@ -753,6 +753,7 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
         "declare void @csec_print_i64(i64)\n"
         "declare void @csec_print_newline()\n"
         "declare void @csec_print_string(ptr)\n"
+        "declare void @csec_set_command_line_args(i32, ptr)\n"
         "declare i32 @csec_command_line_arg_count()\n"
         "declare ptr @csec_command_line_arg(i32)\n"
         "declare i32 @csec_to_int(ptr)\n"
@@ -884,7 +885,9 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
             }
             if (std::strcmp(name, "main") == 0) {
                 if (compilerDriver) {
-                    std::string mainDefinition = "define i32 @main() {\nentry:\n";
+                    std::string mainDefinition =
+                        "define i32 @main(i32 %argc, ptr %argv) {\nentry:\n"
+                        "  call void @csec_set_command_line_args(i32 %argc, ptr %argv)\n";
                     mainDefinition += csec_llvm_main_body();
                     mainDefinition += "}\n\n";
                     if (csec_string_builder_append(builder, mainDefinition.c_str()) != 0) return -1;
@@ -913,8 +916,9 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
     }
     if (hasUserMain) {
         static constexpr const char* entryWrapper =
-            "define i32 @main() {\n"
+            "define i32 @main(i32 %argc, ptr %argv) {\n"
             "entry:\n"
+            "  call void @csec_set_command_line_args(i32 %argc, ptr %argv)\n"
             "  %ret = call i32 @csec_user_main()\n"
             "  ret i32 %ret\n"
             "}\n\n";

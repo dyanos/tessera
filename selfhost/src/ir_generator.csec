@@ -1591,11 +1591,13 @@ def fixedOperation(ty: String, op: String, result: String): String {
 }
 
 def fixedCast(tokens: String, start: Int, end: Int, source: String, target: String, result: String): String {
-    val from = fixedIntegerIR(source);
-    val dest = fixedIntegerIR(target);
+    val from: String = fixedIntegerIR(source);
+    val dest: String = fixedIntegerIR(target);
     if (strEq(from, dest)) { return fixedExpression(tokens, start, end, source, result); }
     var op = "trunc";
-    if (toInt(from.substring(1, from.length - 1)) < toInt(dest.substring(1, dest.length - 1))) {
+    val fromWidth: String = from.substring(1, from.length - 1);
+    val destWidth: String = dest.substring(1, dest.length - 1);
+    if (toInt(fromWidth) < toInt(destWidth)) {
         if (source.startsWith("u")) { op = "zext"; } else { op = "sext"; }
     }
     return fixedExpression(tokens, start, end, source, result + ".source") +
@@ -2268,6 +2270,17 @@ def generateLLVMConditionI1(tokens: String, start: Int, rawEnd: Int, resultName:
             val ty = fixedOperand(tokens, start, end);
             if (ty.length > 0) { return fixedExpression(tokens, start, end, ty, resultName); }
             val compareOp: String = mnemonic.substring(5, mnemonic.length - 5);
+            if ((strEq(compareOp, "eq") or strEq(compareOp, "ne")) and
+                tokenKindAt(tokens, op + 1) == kindString() and end == op + 2 and
+                llvmExpressionLooksPtr(tokens, start, op)) {
+                var predicate: String = "ne";
+                if (strEq(compareOp, "ne")) { predicate = "eq"; }
+                return generateLLVMExpressionPtr(tokens, start, op, resultName + ".subject") +
+                    generateLLVMExpressionPtr(tokens, op + 1, end, resultName + ".literal") +
+                    "  " + resultName + ".equal = call i32 @csec_string_equals(ptr " + resultName +
+                    ".subject, ptr " + resultName + ".literal)\n" +
+                    "  " + resultName + " = icmp " + predicate + " i32 " + resultName + ".equal, 0\n";
+            }
             if (tokenKindAt(tokens, start) == kindIdentifier() and
                 tokenKindAt(tokens, op + 1) == kindChar() and end == op + 2) {
                 val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));

@@ -664,10 +664,13 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
     return definition;
 }
 
+static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit);
+
 static std::string csec_object_method_definition(const char* tokens, int objectStart, int methodStart) {
     const std::string objectName = csec_top_level_decl_name(tokens, objectStart);
     const std::string methodName = csec_top_level_decl_name(tokens, methodStart);
-    char* raw = csec_generate_llvm_function_definition(tokens, methodStart);
+    const int limit = csec_find_decl_body_end(tokens, csec_find_decl_body_start(tokens, objectStart));
+    char* raw = csec_generate_llvm_function_until(tokens, methodStart, limit);
     if (!raw) return "";
     std::string definition(raw);
     const std::string original = "@" + methodName + "(";

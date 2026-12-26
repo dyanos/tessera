@@ -567,6 +567,12 @@ static std::string csec_own_lambda_string(const char* tokens, int operation, con
 
 static std::string csec_emit_ptr_expression(const char* tokens, int start, int end, const std::string& resultName) {
     end = csec_i32_expression_end(tokens, start, end);
+    if (end > start + 3 && csec_native_token_is(tokens, start, 'I', "commandLineArg") &&
+        csec_native_token_is(tokens, start + 1, 'O', "(") &&
+        csec_find_closing_token(tokens, start + 1, end, "(", ")") == end - 1) {
+        return csec_emit_i32_expression(tokens, start + 2, end - 1, resultName + ".index") +
+            "  " + resultName + " = call ptr @csec_command_line_arg(i32 " + resultName + ".index)\n";
+    }
     if (auto value = csec_emit_closure_expression(tokens, start, end, resultName, "ptr"); !value.empty()) return value;
     while (start < end && csec_native_token_is(tokens, start, 'O', "(") &&
            csec_find_closing_token(tokens, start, end, "(", ")") == end-1) {
@@ -806,6 +812,9 @@ static std::string csec_struct_i32_address(const char* tokens, int start, const 
 static std::string csec_emit_i32_expression(const char* tokens, int start, int end, const std::string& resultName,
                                              const StructInitializerSlots* slots) {
     end = csec_i32_expression_end(tokens, start, end);
+    if (end == start + 3 && csec_native_token_is(tokens, start, 'I', "commandLineArgCount") &&
+        csec_native_token_is(tokens, start + 1, 'O', "(") && csec_native_token_is(tokens, start + 2, 'O', ")"))
+        return "  " + resultName + " = call i32 @csec_command_line_arg_count()\n";
     if (slots && end == start + 1 && csec_token_kind_at(tokens, start) == 'I') {
         auto it = slots->find(csec_token_text_at(tokens, start));
         if (it != slots->end()) return "  " + resultName + " = load i32, ptr " + it->second + "\n";

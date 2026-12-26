@@ -406,9 +406,82 @@ struct SelfhostDeclarations {
         }
     }
 
+    void validateConstruction(const Type& t) {
+        bool field = false, initializer = false;
+        for (int i = t.body + 1; i < t.end; ++i) {
+            if (word[i] == "{" && i > 0 && word[i - 1] == "->") {
+                i = close[i];
+                continue;
+            }
+            if (parent[i] == t.body) {
+                if (word[i] == "val" || word[i] == "var" || word[i] == "def" ||
+                    word[i] == "class" || word[i] == "struct" || word[i] == ";") {
+                    field = word[i] == "val" || word[i] == "var";
+                    initializer = false;
+                }
+                if (field && word[i] == "=") initializer = true;
+            }
+            if (!initializer || word[i] != "new" || i + 1 >= t.end) continue;
+            std::string key = word[i + 1];
+            int after = i + 2;
+            while (after + 1 < t.end && word[after] == ".") {
+                key += "." + word[after + 1];
+                after += 2;
+            }
+            if (word[after] != "[" && resolve(t.path, key) == names.at(t.path)) {
+                error = "class '" + t.path + "' eagerly constructs its own type in a field initializer "
+                        "(infinite construction); reference or nullable fields are not yet supported";
+                return;
+            }
+        }
+    }
+
+    std::unordered_map<int, std::vector<int>> stringMatches;
+
+    void collectStringMatch(int start) {
+        if (csec_token_kind_at(input, start + 1) != 'I' || word[start + 2] != "match" ||
+            word[start + 3] != "{") return;
+        int end = close[start + 3];
+        std::vector<int> arms;
+        for (int i = start + 4; i < end;) {
+            if (word[i] != "case" || word[i + 2] != "=>") return;
+            int following = next(i + 3, end, "case");
+            if (following <= i + 3 || word[i + 3] == "{") return;
+            if (word[i + 1] == "_" && following == end && !arms.empty()) {
+                arms.push_back(i);
+                stringMatches.emplace(start, std::move(arms));
+                return;
+            }
+            if (csec_token_kind_at(input, i + 1) != 'S') return;
+            arms.push_back(i);
+            i = following;
+        }
+    }
+
+    void emitStringMatch(long long out, int start, const std::string& path) {
+        const auto& arms = stringMatches.at(start);
+        for (size_t j = 0; j < arms.size(); ++j) {
+            bool fallback = j + 1 == arms.size();
+            if (!fallback) {
+                csec_token_builder_append(out, 'K', "if");
+                csec_token_builder_append(out, 'O', "(");
+                emit(out, start + 1, start + 2, path);
+                csec_token_builder_append(out, 'O', "==");
+                csec_token_builder_append(out, 'S', csec_token_text_at(input, arms[j] + 1));
+                csec_token_builder_append(out, 'O', ")");
+                csec_token_builder_append(out, 'O', "{");
+            }
+            csec_token_builder_append(out, 'K', "return");
+            emit(out, arms[j] + 3, fallback ? close[start + 3] : arms[j + 1], path);
+            csec_token_builder_append(out, 'O', ";");
+            if (!fallback) csec_token_builder_append(out, 'O', "}");
+        }
+    }
+
     void collect() {
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n && error.empty(); ++i) {
+            if (word[i] == "return" && i + 3 < n) collectStringMatch(i);
             const int scope = parent[i];
             if (word[i] == "[") indexLambda(i);
             if (word[i] == "class" || word[i] == "struct") {
@@ -464,7 +537,11 @@ struct SelfhostDeclarations {
         }
         if (!error.empty()) return;
         bool nested = false;
-        for (const auto& pair : types) if (parent[pair.first] >= 0) nested = true;
+        for (const auto& pair : types) {
+            validateConstruction(pair.second);
+            if (!error.empty()) return;
+            if (parent[pair.first] >= 0) nested = true;
+        }
         if (deferred.empty() && skip.empty() && !nested && literalBodies.empty()) return;
         indexBindings();
         if (!literalBodies.empty()) prepareLambdas();
@@ -565,6 +642,12 @@ struct SelfhostDeclarations {
         while (i < end) {
             if (terminators.count(i)) op(";");
             if (skip.count(i)) { i = skip.at(i); continue; }
+            if (stringMatches.count(i)) {
+                emitStringMatch(out, i, path);
+                i = close[i + 3] + 1;
+                if (i < end && word[i] == ";") ++i;
+                continue;
+            }
             if (inlineArguments.count(i)) {
                 for (int open : inlineArguments.at(i)) {
                     csec_token_builder_append(out, 'K', "val");
@@ -663,7 +746,7 @@ char* csec_prepare_declarations(char* tokens) {
         tokens[0] = 0;
         return tokens;
     }
-    bool rewrite = !pass.returnedLambdas.empty() || !pass.inlineNames.empty() ||
+    bool rewrite = !pass.stringMatches.empty() || !pass.returnedLambdas.empty() || !pass.inlineNames.empty() ||
         !pass.renames.empty() || !pass.skip.empty() || !pass.terminators.empty();
     for (const auto& item : pass.types) if (pass.parent[item.first] >= 0) rewrite = true;
     if (!rewrite) return tokens;

@@ -729,7 +729,7 @@ def collectionPipeTarget(tokens: String, at: Int): Boolean {
 
 def collectionPipes(tokens: String): String {
     if (!tokens.contains(">>|") and !tokens.contains("<<|")) { return tokens; }
-    var t = tokens;
+    var t: String = tokens;
     var cursor = 0;
     var begin = 0;
     var builder: Long = 0;
@@ -930,7 +930,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
         val generated: Int = generateLLVMModuleInto(tokens, builder);
         csec_token_buffer_release(tokens);
         if (generated != 0) {
-            return generated;
+            return 1;
         }
         return csec_string_builder_write_to_file(builder, outputPath);
     }

@@ -1,4 +1,8 @@
 char* csec_generate_llvm_function_definition(const char* tokens, int declStart) {
+    return csec_generate_llvm_function_until(tokens, declStart, -1);
+}
+
+static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit) {
     const std::string functionName = csec_top_level_decl_name(tokens, declStart);
     const char* name = functionName.c_str();
     char* direct = std::strcmp(name, "main") == 0 ? nullptr : csec_llvm_lexer_helper_definition(name);
@@ -8,7 +12,8 @@ char* csec_generate_llvm_function_definition(const char* tokens, int declStart) 
     const char* symbolName = std::strcmp(name, "main") == 0 ? "csec_user_main" : name;
     const int bodyStart = csec_find_decl_body_start(tokens, declStart);
     const int bodyEnd = csec_find_decl_body_end(tokens, bodyStart);
-    const int declEnd = csec_advance_top_level_decl(tokens, declStart);
+    int declEnd = csec_advance_top_level_decl(tokens, declStart);
+    if (limit >= 0 && declEnd > limit) declEnd = limit;
     const int expressionStart = csec_find_top_level_operator(tokens, declStart, declEnd, 1);
     std::string output = "define ";
     output += resultType;

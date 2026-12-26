@@ -1009,7 +1009,6 @@ char* csec_llvm_main_body_fallback(void) {
 
 char* csec_llvm_main_body(void) {
     return csec_copy_literal(
-        "  %argc = call i32 @csec_command_line_arg_count()\n"
         "  %provided = icmp sge i32 %argc, 4\n"
         "  br i1 %provided, label %compile, label %missing\n"
         "compile:\n"

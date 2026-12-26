@@ -49,3 +49,8 @@ jobs:
 
       - name: Test
         run: sh tests/run_suite.sh Debug/tess
+
+      - name: Compare grammar and generated programs
+        run: |
+          cmake --build build --target tess-selfhost-stage2 --parallel
+          python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick
