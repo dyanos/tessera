@@ -71,7 +71,8 @@ without an expression production. `_` lexes as an identifier.
 
 Everything else is a free identifier. Some identifiers act as words only in
 one position and stay usable as names elsewhere: `interface` and `implements`
-(§2), `requires ensures decreases invariant` (contracts),
+(§2), `region` and `access` after `unsafe` (§2, §4),
+`requires ensures decreases invariant` (contracts),
 `effects cost memory parallelizable` (function metadata), `cpu simd openmp gpu`
 (policies), and the operator words of §5 (`is in notin subset superset
 properSubset properSuperset union diff without symdiff intersect inner outer
@@ -157,13 +158,18 @@ program      = { top-item } ;
 top-item     = ';'
              | precedence-decl | operator-decl
              | macro-def | typed-def | macro-call | macro-attribute top-item | macro-import
-             | template-decl | enum-decl | interface-decl | spec-decls
+             | template-decl | enum-decl | interface-decl | spec-decls | region-decl
              | ( 'public' | 'private' ) function            (* file-level only, modifier, def and name on one line, see module-api.md *)
              | import | [ attribute ] modifiers ( class | struct | object | function )
              | 'constexpr' ( 'val' | 'var' ) var-decl terminator
              | statement ;                                  (* top-level statements are allowed *)
 modifiers    = 'constexpr' | [ 'external' ] [ 'async' ] [ 'unsafe' ] ;
                                                             (* constexpr, async and unsafe apply to functions here. *)
+
+region-decl  = 'unsafe' 'region' identifier '=' 'std' '.' 'memory' '.' ( 'mmio' | 'ram' )
+               '(' int-lit ',' int-lit ',' region-width ',' region-mode ')' ';' ;
+region-width = 'ui8' | 'ui16' | 'ui32' | 'ui64' ;
+region-mode  = 'ro' | 'wo' | 'rw' ;
 
 precedence-decl = 'precedencegroup' identifier '{' { group-field ';' } '}' ;
 group-field  = ( 'higherThan' | 'lowerThan' ) ':' identifier { ',' identifier }
@@ -233,6 +239,11 @@ interface-decl = 'interface' identifier '{' { 'def' fn-name '(' [ params ] ')' [
                                                             (* `interface` is a word only before a name and '{';
                                                                a body is a default *)
 ```
+
+A region declaration requires a direct `import std.memory;` in its source
+file. The two integer literals give the base address and length in bytes.
+Region operations use ordinary member-call syntax. See
+[absolute memory access](syntax.md#absolute-memory-access) for examples.
 
 The native entry point takes either no parameters (`def main(): Int`) or one
 argument array (`def main(args: Array[String]): Int`). The array excludes the
@@ -345,7 +356,8 @@ statement    = macro-call terminator | ghost-block
                                                             (* 'def' inside a block declares a nested function *)
 loop-control = ( 'break' | 'continue' ) terminator ;        (* inside while/for only *)
 terminator   = [ ';' ] ;                                    (* see §7 *)
-unsafe-stmt  = 'unsafe' 'def' function-rest | 'unsafe' block ;
+unsafe-stmt  = 'unsafe' 'def' function-rest | 'unsafe' block
+             | 'unsafe' 'access' '(' identifier ')' block ;
                                                             (* 'unatomic' { ... } is parsed and has no effect *)
 
 decl-stmt    = [ 'constexpr' ] ( 'val' | 'var' ) var-decl terminator

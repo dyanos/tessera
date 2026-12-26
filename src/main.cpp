@@ -1,5 +1,6 @@
 // main.cpp
 #include "source_map.h"
+#include "absolute_memory.h"
 #include "compiler_driver.h"
 #include "repl.h"
 #include "verifier.h"
@@ -170,6 +171,7 @@ void printUsage(const char* programName) {
         << "  --hot-reload --hot-entry=<name>  Reload an Int -> Int function from a DLL while --run executes (Windows x64)\n"
         << "  --run-ir <file.ll>            Run an existing LLVM IR module (JIT)\n"
         << "  --emit-ir, -S                Write LLVM IR (.ll)\n"
+        << "  --memory-map <path>          Authorize absolute memory regions for LLVM AOT\n"
         << "  --emit-obj, -c               Write native object code (.obj/.o)\n"
         << "  --emit-exe                   Write native executable (.exe) (default)\n"
         << "  --static                     Link the runtime into the .exe (no System.Native.dll needed)\n"
@@ -867,6 +869,21 @@ std::string expandImports(
             auto importPath = resolveImportPath(canonicalPath, target, workingDirectory);
             std::error_code importEc;
             const bool exists = std::filesystem::is_regular_file(importPath, importEc);
+            if (target == "std.memory" && !quiet) {
+                try {
+                    if (!exists || !csec_imports::splitImport(trimmedLine.substr(6)).alias.empty())
+                        throw std::runtime_error("expected direct import std.memory from the compiler library");
+                    tessmem::compilation.loadModule(importPath, readSource(importPath));
+                    tessmem::compilation.directImports.emplace(canonicalPath.string(), lineNumber);
+                } catch (const std::exception& error) {
+                    importErrors().push_back(canonicalPath.string() + ": " + error.what());
+                }
+                lineMap->push_back({canonicalPath.string(), lineNumber});
+                output += line + "\n";
+                if (!hasNewline) break;
+                lineStart = lineEnd + 1;
+                continue;
+            }
             if (snapshot) snapshot->recordImport(canonicalPath, target, importPath, exists);
             if (exists) {
                 const std::string imported = expandImports(importPath, includeStack, includedFiles, snapshot, workingDirectory);
@@ -1655,6 +1672,10 @@ HostTarget createHostTarget(bool nativeCpu) {
 }
 
 int tessCompilerMain(int argc, char** argv) {
+    tessmem::compilation = {};
+    tessmem::compilation.binaryDirectory = utf8Path(llvm::sys::fs::getMainExecutable(argv[0], nullptr)).parent_path();
+    expandedLineMap().clear();
+    std::string memoryMap;
 #ifdef _WIN32
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
     // Report failed assertions and abort() on stderr instead of a modal dialog, which would block
@@ -1850,6 +1871,14 @@ int tessCompilerMain(int argc, char** argv) {
             outputMode = OutputMode::EmitIR;
             continue;
         }
+        if (arg == "--memory-map") {
+            if (!memoryMap.empty() || ++i == argc || !*argv[i]) {
+                std::cerr << "Expected a single --memory-map <path>\n";
+                return 1;
+            }
+            memoryMap = argv[i];
+            continue;
+        }
         if (arg == "--emit-obj" || arg == "-c") {
             outputMode = OutputMode::EmitObject;
             continue;
@@ -1990,6 +2019,9 @@ int tessCompilerMain(int argc, char** argv) {
     }
 
     macros::registry().mainFile = std::filesystem::path(inputFile).filename().string();
+    tessmem::compilation.enabled = !procMacroModule && !hotReload &&
+        (outputMode == OutputMode::EmitIR || outputMode == OutputMode::EmitObject ||
+         outputMode == OutputMode::EmitExecutable || outputMode == OutputMode::SyntaxOnly);
     hot_reload::SourceSnapshot initialSnapshot;
     std::string code = expandImports(inputFile, hotReload ? &initialSnapshot : nullptr);
     if (!initialSnapshot.readable) {
@@ -2096,6 +2128,16 @@ int tessCompilerMain(int argc, char** argv) {
         targetModule.setDataLayout(hostTarget.machine->createDataLayout());
     }
 
+    if (tessmem::compilation.used || !memoryMap.empty()) {
+        try {
+            if (!hostTarget.machine || !tessmem::compilation.enabled)
+                throw std::runtime_error("memory regions require an LLVM AOT target");
+            tessmem::compilation.check(ast.get(), memoryMap, hostTarget.machine->getTargetTriple().str());
+        } catch (const std::exception& error) {
+            std::cerr << "Memory error: " << error.what() << '\n';
+            return 1;
+        }
+    }
     TypeChecker typeChecker;
     frame::Bindings bindings;
     if (verifierOptions().framesEnabled()) typeChecker.frameTargets = &bindings;

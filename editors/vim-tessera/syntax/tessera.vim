@@ -31,7 +31,10 @@ syn match   tesseraDeclaration  /\<\%(infix\|prefix\|postfix\)\ze\s\+operator\>/
 syn match   tesseraDeclaration  /\<precedencegroup\ze\s\+\h\w*\s*{/
 syn match   tesseraDeclaration  /\<\%(higherThan\|lowerThan\|associativity\)\ze\s*:/
 syn match   tesseraOperator     /[\u2200-\u22ff\u2a00-\u2aff]/ display
-syn keyword tesseraModifier     mut box unsafe unatomic
+syn keyword tesseraModifier     mut box unatomic
+syn keyword tesseraModifier     unsafe nextgroup=tesseraMemoryWord skipwhite skipnl
+syn keyword tesseraMemoryWord   region access contained
+hi def link tesseraMemoryWord   tesseraDeclaration
 syn keyword tesseraConcurrency  async await go
 syn keyword tesseraWordOperator and or xor to until new
 syn keyword tesseraComprehension map pmap reduce preduce filter

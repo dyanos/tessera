@@ -13,6 +13,8 @@
 #include "enum_nodes.h"
 #include "interfaces.h"
 #include "intrinsics.h"
+#include "absolute_memory.h"
+#include "source_map.h"
 
 
 // parser占쏙옙占쏙옙占쏙옙 parsing占쏙옙 占쏙옙占쏙옙構占? symbol 占쏙옙占?占쏙옙 占싯삼옙占쏙옙 codegen占쌀띰옙 占쏙옙占?
@@ -515,6 +517,46 @@ std::vector<std::string> Parser::parseTemplateParameters() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseTopStatement() {
+    if (check(TokenType::KEYWORD, "unsafe") && peek(1).value == "region") {
+        if (!tessmem::compilation.enabled || fragmentMode || peek().expansion || peek(1).expansion)
+            error("memory regions require a direct declaration in an LLVM AOT source file");
+        tessmem::compilation.used = true;
+        auto declaration = std::make_unique<tessmem::Declaration>();
+        auto& region = declaration->region;
+        auto identifier = [&]() {
+            expect(TokenType::IDENTIFIER);
+            return previous().value;
+        };
+        auto number = [&]() {
+            if (!check(TokenType::INTEGER_LITERAL) && !check(TokenType::HEX_LITERAL) &&
+                !check(TokenType::OCTAL_LITERAL) && !check(TokenType::BINARY_LITERAL))
+                error("expected a memory region integer literal");
+            return tessmem::parseUnsigned(advance().value);
+        };
+        advance();
+        expect(TokenType::IDENTIFIER, "region");
+        region.name = identifier();
+        expect(TokenType::OPERATOR, "=");
+        expect(TokenType::IDENTIFIER, "std");
+        expect(TokenType::OPERATOR, ".");
+        expect(TokenType::IDENTIFIER, "memory");
+        expect(TokenType::OPERATOR, ".");
+        region.kind = identifier();
+        if (region.kind != "mmio" && region.kind != "ram") error("expected std.memory.mmio or std.memory.ram");
+        expect(TokenType::OPERATOR, "(");
+        region.base = number();
+        expect(TokenType::OPERATOR, ",");
+        region.bytes = number();
+        expect(TokenType::OPERATOR, ",");
+        region.type = identifier();
+        tessmem::widthOf(region.type);
+        expect(TokenType::OPERATOR, ",");
+        region.mode = identifier();
+        if (region.mode != "ro" && region.mode != "wo" && region.mode != "rw") error("expected ro, wo or rw");
+        expect(TokenType::OPERATOR, ")");
+        expect(TokenType::OPERATOR, ";");
+        return declaration;
+    }
     if (match(TokenType::OPERATOR, ";")) {
         return nullptr;
     }
@@ -631,7 +673,16 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 			error("Import statement cannot have attributes");
 		}
 
-		node = parseImportStatement();
+        const auto token = previous();
+        node = parseImportStatement();
+        if (auto* importNode = dynamic_cast<ImportNode*>(node.get());
+            importNode && importNode->path == std::vector<std::string>{"std", "memory"}) {
+            const auto source = sourceLocationOf(token.line);
+            if (token.expansion || !tessmem::compilation.directImports.count({source.file, source.line}))
+                error("std.memory requires a direct standard library import");
+            tessmem::compilation.imports.insert(source.file);
+            return nullptr;
+        }
 	}
 	else if (match(TokenType::KEYWORD, "class")) {
 		node = parseClassDeclaration(isExternal);

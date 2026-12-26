@@ -1629,6 +1629,88 @@ from the annotation. Without the annotation the type checker reports
 The same rule applies to empty dictionaries and generic enum variants whose
 payload does not determine all type arguments.
 
+## 21. Absolute memory access
+
+### 21.1 Region declarations
+
+```ts
+import std.memory;
+
+unsafe region Status = std.memory.mmio(0x40001000, 4, ui32, ro);
+unsafe region Buffer = std.memory.ram(0x20000000, 256, ui32, rw);
+
+def status(): ui32 {
+    unsafe access(Status) {
+        return Status.read(0x40001000);
+    }
+}
+
+def update(addr: ui64, value: ui32) {
+    unsafe access(Buffer) {
+        val p = Buffer.ptr(addr);
+        p.writeVolatile(value);
+    }
+}
+```
+
+The words `region` and `access` are contextual after `unsafe`. A top-level
+region is local to its declaring file. It requires a direct import of the
+standard `std.memory` module and a fully qualified `std.memory.ram` or
+`std.memory.mmio` constructor. These constructors occur only in declarations.
+Their arguments are integer literals for the absolute base and byte count,
+one of `ui8`, `ui16`, `ui32`, `ui64`, and a mode (`ro`, `wo` or `rw`).
+A region cannot be shadowed, exported or introduced by macro expansion.
+
+`--memory-map <file>` supplies the build's allowlist. Omitting it grants
+no regions. The JSON object contains `version` (1), `target` (the exact
+target triple) and a `regions` array. Each entry specifies `file` relative
+to the map directory, `name`, `kind` (`mmio` or `ram`), `base` and `bytes`
+as integer strings, `type` and `mode`. Reject unknown or duplicate fields,
+paths resolving outside the map directory, duplicate entries and overlapping
+ranges. The source declaration must match the grant for its canonical file
+and region name in all respects except that `rw` may narrow to `ro` or `wo`.
+The platform must already have mapped the range and must maintain it
+throughout access. On a hosted system these are process virtual addresses.
+
+### 21.2 Operations
+
+`unsafe access(R) { ... }` opens an unsafe context and authorizes operations
+on R within its lexical block. Ordinary `unsafe` blocks and functions alone
+grant no region access. Access blocks cannot nest, suspend, or transfer
+authority to callees or closures. Region operations are excluded from
+compile-time evaluation, specifications, proofs and parallel or GPU execution.
+
+| Operation on region R | Operation on its pointer p | Mode | Result |
+|---|---|---|---|
+| `R.read(a)`, `R.readVolatile(a)` | `p.read()`, `p.readVolatile()` | `ro`, `rw` | region type T |
+| `R.write(a, v)`, `R.writeVolatile(a, v)` | `p.write(v)`, `p.writeVolatile(v)` | `wo`, `rw` | `Unit` |
+
+`val p = R.ptr(a);` checks and converts an absolute integer address without
+reading memory. Only the pointer operations above may use this immutable
+binding in the block. Copying, escaping, pointer arithmetic, ordinary
+dereference, and conversion to a borrow or `unsafe *T` are invalid. An
+integer cannot be cast directly to `unsafe *T`. Ordinary member calls on
+unrelated receivers retain their meaning.
+
+RAM defaults to ordinary loads and stores. MMIO always uses volatile
+accesses. The volatile forms force one access of the declared width in
+native byte order. Writes take a value of T and never read the old value.
+Volatile access does not imply atomicity, synchronization, a device barrier
+or write completion. Unsupported MMIO widths are rejected.
+
+### 21.3 Address validation
+
+Let B be the base, L the length in bytes, W the byte width of T and M the
+largest address of the target's default integral pointer type. Require
+`0 < B <= M`, `W <= L <= M - B + 1` and B and L divisible by W.
+
+An address is a nonnegative integer literal or a `ui32` or `ui64` expression.
+Evaluate it once as A. Check `B <= A <= M` before narrowing or subtracting,
+then require `A - B <= L - W` and `A % W == 0`. Reject invalid constants at
+compile time. A dynamic failure traps before pointer conversion, access or
+evaluation of the write value. On success evaluate that value once. Reusing
+a checked pointer requires no further range check.
+
 ## 5. Self-hosted compiler support
 
 The [CMake selfhost targets](selfhost/README.md) link the same compilation

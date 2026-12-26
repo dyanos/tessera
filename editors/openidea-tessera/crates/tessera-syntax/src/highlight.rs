@@ -193,6 +193,8 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                     || (word == "precedencegroup" && sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{"))
                     || (matches!(word, "higherThan" | "lowerThan" | "associativity") && next_text == ":")) {
                     Class::Keyword
+                } else if prev_text == "unsafe" && crate::lexer::UNSAFE_CONTEXT_WORDS.contains(&word) {
+                    Class::Keyword
                 } else if word == "typed" && next_text == "macro" {
                     typed_header = true;
                     Class::Keyword
@@ -367,6 +369,16 @@ mod tests {
         assert_eq!(class_of(src, "return"), Some(Class::Keyword));
         assert_eq!(class_of(src, "**"), Some(Class::Operator));
         assert_eq!(class_of("[0..10]", ".."), Some(Class::Operator));
+    }
+
+    #[test]
+    fn memory_region_words() {
+        let s = "unsafe region R = std.memory.mmio(0x1000, 4, ui32, ro); unsafe /* io */ access(R) {}";
+        assert_eq!(class_of(s, "region"), Some(Class::Keyword));
+        assert_eq!(class_of(s, "access"), Some(Class::Keyword));
+        assert_eq!(class_of(s, "mmio"), Some(Class::MethodCall));
+        assert_eq!(class_of("val region = 1;", "region"), None);
+        assert_eq!(class_of("obj.access(region);", "access"), Some(Class::MethodCall));
     }
 
     #[test]

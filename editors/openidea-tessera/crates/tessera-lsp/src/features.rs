@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tessera_syntax::docs::{keyword_doc, type_doc, BUILTIN_FUNCTIONS, BUILTIN_METHODS};
 use tessera_syntax::highlight::{BUILTIN_NAMESPACES, BUILTIN_TYPES, CONTRACT_WORDS};
-use tessera_syntax::lexer::KEYWORDS;
+use tessera_syntax::lexer::{KEYWORDS, UNSAFE_CONTEXT_WORDS};
 use tessera_syntax::{highlight, Analysis, Class, Decl, DeclKind, FoldKind, Tok, TokKind};
 
 /// One analysed file.
@@ -431,7 +431,9 @@ pub fn hover(cur: &Source, imports: &[Arc<Source>], pos: Position) -> Option<Hov
             let i = cur.analysis.tokens.iter().position(|x| std::ptr::eq(x, t))?;
             let member = cur.is_member_access(i);
             let targets = lookup(cur, imports, word, t.range.start, member);
-            if !targets.is_empty() {
+            if UNSAFE_CONTEXT_WORDS.contains(&word) && cur.prev_sig(i).is_some_and(|p| p.text(&cur.text) == "unsafe") {
+                format!("**{word}** — {}", keyword_doc(word)?)
+            } else if !targets.is_empty() {
                 let mut parts: Vec<String> = targets.iter().take(4).map(|x| describe(*x, cur)).collect();
                 if targets.len() > 4 {
                     parts.push(format!("*… and {} more*", targets.len() - 4));
@@ -892,6 +894,17 @@ mod tests {
         // `x` in the method body is the constructor field.
         let d = definition(&s, &[], pos_of(&s, "x;", 0), &none);
         assert_eq!(d[0].range.start, Position::new(5, 8));
+    }
+
+    #[test]
+    fn contextual_memory_hover() {
+        let s = src("unsafe region R = std.memory.ram(4096, 4, ui32, rw);\nunsafe access(R) { obj.access(); }");
+        for word in ["region", "access"] {
+            let h = hover(&s, &[], pos_of(&s, word, 0)).unwrap();
+            let HoverContents::Markup(m) = h.contents else { panic!() };
+            assert!(m.value.contains(keyword_doc(word).unwrap()));
+        }
+        assert!(hover(&s, &[], pos_of(&s, "access()", 0)).is_none());
     }
 
     #[test]

@@ -1,0 +1,2 @@
+[@Intrinsic] external def mmio(base: ui64, bytes: ui64, width: Type, mode: AccessMode): Region;
+[@Intrinsic] external def ram(base: ui64, bytes: ui64, width: Type, mode: AccessMode): Region;

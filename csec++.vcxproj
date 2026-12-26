@@ -151,6 +151,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src/AccessFieldNode.cpp" />
+    <ClCompile Include="src/absolute_memory.cpp" />
     <ClCompile Include="src/ArrayAccessNode.cpp" />
     <ClCompile Include="src/ArrayCreationExpressionNode.cpp" />
     <ClCompile Include="src/ArrayCreationNode.cpp" />
@@ -234,6 +235,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src/AccessFieldNode.h" />
+    <ClInclude Include="src/absolute_memory.h" />
+    <ClInclude Include="src/memory_policy.h" />
     <ClInclude Include="src/all_ast.h" />
     <ClInclude Include="src/ArrayAccessNode.h" />
     <ClInclude Include="src/ArrayCreationExpressionNode.h" />

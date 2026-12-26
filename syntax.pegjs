@@ -11,6 +11,7 @@ Program
 
 TopStatement
   = PrecedenceGroup
+  / MemoryRegion
   / OperatorDeclaration
   / MacroDefinition
   / TypedMacroDefinition
@@ -24,6 +25,14 @@ TopStatement
   / Attribute? Modifier* ObjectDeclaration
   / Attribute? Modifier* FunctionDeclaration
   / Statement
+
+MemoryRegion
+  = "unsafe" __ "region" __ Identifier _ "=" _ "std" _ "." _ "memory" _ "." _ ("mmio" / "ram") _
+    "(" _ RegionInteger _ "," _ RegionInteger _ "," _ ("ui8" / "ui16" / "ui32" / "ui64") _
+    "," _ ("ro" / "wo" / "rw") _ ")" StatementEnd
+
+RegionInteger
+  = HexLiteral / BinaryLiteral / OctalLiteral / IntegerLiteral
 
 PrecedenceGroup
   = "precedencegroup" __ Identifier _ "{" _ (PrecedenceField _ ";" _)* "}" _
@@ -200,6 +209,7 @@ VariantPattern
 Statement
   = MacroCall StatementEnd?
   / "constexpr" __ Statement
+  / "unsafe" __ "access" _ "(" _ Identifier _ ")" _ Block _
   / "unsafe" _ ("{" _ Statement* _ "}" / FunctionDeclaration)
   / "unatomic" _ "{" _ Statement* _ "}"
   / VariableDeclaration StatementEnd?

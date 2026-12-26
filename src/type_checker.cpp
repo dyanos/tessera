@@ -1,6 +1,7 @@
 // type_checker.cpp
 
 #include "type_checker.h"
+#include "absolute_memory.h"
 #include "codegen.h"
 #include "symbol.h"
 #include "type_utils.h"
@@ -3098,6 +3099,25 @@ void TypeChecker::visit(CallExpressionNode& node) {
 
 void TypeChecker::visit(MethodCallNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
+    if (auto* op = dynamic_cast<tessmem::Operation*>(&node)) {
+        if (!unsafeContextDepth) reportError("memory operation outside unsafe access");
+        if ((!op->binding || op->pointer) && !op->address) {
+            auto& address = op->arguments.front();
+            address->accept(*this);
+            auto type = address->getType();
+            if (!type || (type->getName() != "ui32" && type->getName() != "ui64"))
+                reportError("memory address must be ui32, ui64 or an unsigned integer literal");
+        }
+        if (op->write) {
+            auto& value = op->arguments.back();
+            BasicType expected(op->region.type);
+            visitExpecting(value.get(), &expected);
+            auto actual = value->getType();
+            if (!actual || actual->getName() != op->region.type)
+                reportError("memory write requires " + op->region.type);
+        }
+        return;
+    }
     if (node.object) {
         node.object->accept(*this);
     }

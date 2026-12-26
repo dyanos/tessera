@@ -13,6 +13,7 @@ must return zero. Examples in the existing suites retain their own exit codes.
 | --- | --- |
 | `program`, `top-item` | `top_level.t` includes an empty statement and globals. `entry_array.t` checks the array entry point. `visibility.t` exercises both file-level modifiers. |
 | `modifiers` | `async_unsafe.t`, `objects.t`, `01_declarations/012_constexpr_top_level.csec`, `01_declarations/011_external_symbols.csec` |
+| `region-decl`, `region-width`, `region-mode`, `unsafe-stmt` | `region_without_grant.error.t` requires a build grant. [Absolute memory tests](../tests/absolute_memory.py) supply matching and mismatched maps to both drivers. |
 | `precedence-decl`, `group-field` | `none_group.t` uses a list of higher precedences and a lower precedence. `10_integration/121_global_operators.csec` adds left and right associativity. `group_duplicate.error.t` rejects duplicate associativity. |
 | `operator-decl`, `symbol`, `operator-char` | `none_group.t` uses adjacent ASCII tokens and U+2A01. `10_integration/121_global_operators.csec` uses U+2295 and U+2297, prefix, postfix and infix operators. |
 | `import`, `dotted-name` | `aliased_module.t` calls a quoted relative import and a dotted library import by alias. `visibility_private.error.t` attempts to call a private function. |

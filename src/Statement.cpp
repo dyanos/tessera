@@ -2,6 +2,7 @@
 #include "macro_expander.h"
 #include "all_ast.h"
 #include "sugar.h"
+#include "absolute_memory.h"
 
 #include <string>
 #include <unordered_set>
@@ -230,6 +231,19 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 	}
 
 	if (match(TokenType::KEYWORD, "unsafe")) {
+        if (matchWord("access")) {
+            if (!tessmem::compilation.enabled) error("unsafe access requires LLVM AOT compilation");
+            tessmem::compilation.used = true;
+            auto access = std::make_unique<tessmem::Access>();
+            expect(TokenType::OPERATOR, "(");
+            expect(TokenType::IDENTIFIER);
+            access->name = previous().value;
+            expect(TokenType::OPERATOR, ")");
+            expect(TokenType::OPERATOR, "{");
+            access->statements = std::move(parseBlock()->statements);
+            access->isUnsafeContext = true;
+            return access;
+        }
 		if (match(TokenType::KEYWORD, "def")) {
 			auto functionNode = parseFunctionDeclaration();
 			functionNode->isUnsafe = true;

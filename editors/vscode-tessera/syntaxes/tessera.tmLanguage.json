@@ -99,6 +99,10 @@
     "contextual": {
       "patterns": [
         {
+          "name": "keyword.control.tessera",
+          "match": "(?<!\\.)\\bunsafe\\s+(?:region|access)\\b"
+        },
+        {
           "begin": "(?<!\\.)\\b(molecule|cfd|protein)\\b(?:\\s+([A-Za-z_\\x80-\\x{10FFFF}][A-Za-z0-9_\\x80-\\x{10FFFF}]*))?\\s*\\{",
           "beginCaptures": {
             "1": { "name": "keyword.control.tessera" },

@@ -228,6 +228,22 @@ Rules:
 - Raw pointer lifetime is not checked by the safe ownership system.
 - Converting `&T` or `&mut T` to `unsafe *T` requires an unsafe operation.
 
+## Region pointers
+
+Inside `unsafe access(R)`, `val p = R.ptr(addr);` checks an absolute
+address and binds an immutable pointer to that region. Creating it performs
+no device read. Only `p.read()`, `p.write(value)`, `p.readVolatile()` and
+`p.writeVolatile(value)` may use it, subject to R's permissions. It cannot
+be copied, captured, returned, passed to another function, stored in a
+field, dereferenced with `*`, or converted to a raw pointer or borrow.
+The block cannot suspend or nest another access block.
+
+The platform must keep the range mapped with the required permissions for
+the entire block. Reserve RAM separately from managed objects and live
+exclusive borrows. A declaration neither creates a mapping nor transfers
+ownership. Volatile operations provide no thread synchronization. See
+[absolute memory access](syntax.md#absolute-memory-access).
+
 ## Implementation Plan
 
 1. Extend the type system with ownership qualifiers:

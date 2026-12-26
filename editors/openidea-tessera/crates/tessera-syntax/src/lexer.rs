@@ -7,6 +7,7 @@
 use std::ops::Range;
 
 pub const TYPED_MACRO_CLAUSES: &[&str] = &["require", "when", "yield"];
+pub const UNSAFE_CONTEXT_WORDS: &[&str] = &["region", "access"];
 
 /// Reserved words (`Lexer::initializeKeywords`). `true`/`false` lex as
 /// [`TokKind::Bool`], everything else here as [`TokKind::Keyword`].
@@ -384,6 +385,13 @@ mod tests {
 
     fn kinds(src: &str) -> Vec<(TokKind, &str)> {
         tokenize(src).iter().map(|t| (t.kind, t.text(src))).collect()
+    }
+
+    #[test]
+    fn region_words_are_identifiers() {
+        for word in ["region", "access", "mmio", "ram", "ro", "rw", "wo", "ptr", "readVolatile", "writeVolatile"] {
+            assert_eq!(kinds(word), vec![(TokKind::Ident, word)]);
+        }
     }
 
     #[test]

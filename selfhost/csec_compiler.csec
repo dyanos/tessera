@@ -7696,6 +7696,20 @@ def collectionPipes(tokens: String): String {
     return t;
 }
 
+def unsupportedMemorySyntax(tokens: String): Boolean {
+    var cursor: Int = skipTrivia(tokens, 0);
+    while (tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = skipTrivia(tokens, cursor + 1);
+        if (tokenIs(tokens, cursor, kindKeyword(), "unsafe") and
+            (tokenIs(tokens, next, kindIdentifier(), "region") or tokenIs(tokens, next, kindIdentifier(), "access"))) {
+            System.Console.WriteLine("absolute memory requires the LLVM AOT compiler driver");
+            return true;
+        }
+        cursor = next;
+    }
+    return false;
+}
+
 def nativeOnlyFeature(tokens: String): String {
     var cursor: Int = skipTrivia(tokens, 0);
     while (tokenKindAt(tokens, cursor) != kindEof()) {
@@ -7805,6 +7819,7 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
+    if (unsupportedMemorySyntax(tokens)) { return ""; }
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
     if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
@@ -7819,7 +7834,9 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("llvm")) {
-        val expanded: String = tmExpand(ceFold(tokenize(source), inputPath, source), inputPath, source);
+        val original: String = tokenize(source);
+        if (unsupportedMemorySyntax(original)) { return 1; }
+        val expanded: String = tmExpand(ceFold(original, inputPath, source), inputPath, source);
         if (expanded.length == 0) { return 1; }
         val tokens: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
         if (tokens.length == 0) { return 1; }

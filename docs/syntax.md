@@ -628,8 +628,48 @@ val maybe = w.get();  // payload while a strong owner is alive, else a zero valu
 The control block is freed only when both the strong and weak counts reach
 zero, so a `Weak` edge can break an ownership cycle.
 
-Two escape hatches remain available: `unsafe def ... { ... }` for raw-pointer
-work, and the `box`/borrow rules above for everything else.
+Use `unsafe def` or `unsafe { ... }` to dereference a raw pointer.
+
+## Absolute memory access
+
+Declare each range in the file that uses it. The arguments are its base
+address, byte length, unsigned access type and permission. Use `ro` for
+reads, `wo` for writes or `rw` for both. Pass the matching policy file
+with `--memory-map <file>`. The [policy example](absolute-memory-design.md)
+illustrates these declarations. The addresses below require a corresponding
+mapping on the target.
+
+```ts
+import std.memory;
+
+unsafe region Status = std.memory.mmio(0x40001000, 4, ui32, ro);
+unsafe region Tx = std.memory.mmio(0x40001004, 4, ui32, wo);
+unsafe region Buffer = std.memory.ram(0x20000000, 256, ui32, rw);
+
+def status(): ui32 {
+    unsafe access(Status) {
+        return Status.read(0x40001000);
+    }
+}
+
+def send(value: ui32) {
+    unsafe access(Tx) {
+        Tx.write(0x40001004, value);
+    }
+}
+
+def sample(addr: ui64): ui32 {
+    unsafe access(Buffer) {
+        val p = Buffer.ptr(addr);
+        return p.readVolatile();
+    }
+}
+```
+
+Each address is absolute. The last complete `ui32` in `Buffer` starts at
+`0x200000FC`. Both `Buffer.ptr(4)` and `Buffer.ptr(0x200000FE)` are invalid.
+An ordinary `unsafe` block or function grants no region access.
+See [region pointer lifetime](memory-management.md#region-pointers).
 
 ## Asynchronous Functions
 
