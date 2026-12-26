@@ -301,6 +301,7 @@ file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
 list(REMOVE_ITEM PROJECT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.cpp")
+list(FILTER PROJECT_SOURCES EXCLUDE REGEX "/script_(transport(_linux)?|engine|worker)\\.cpp$")
 file(GLOB PROJECT_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
 )
@@ -329,6 +330,9 @@ add_library(csec_native_runtime SHARED
     ${NATIVE_RUNTIME_MODULES}
 )
 source_group("Native Runtime" FILES ${NATIVE_RUNTIME_MODULES})
+set_property(SOURCE src/NativeRuntime.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/native_runtime/script_runtime.inc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/script_engine.h")
 target_compile_features(csec_native_runtime PRIVATE cxx_std_17)
 target_compile_definitions(csec_native_runtime PRIVATE CSEC_NATIVE_RUNTIME_BUILD)
 # std.dataframe reads ZSTD-compressed Parquet pages only when libzstd is available (the other codecs
@@ -687,6 +691,43 @@ if(WIN32 AND LLVM_LIBRARY_DIRS)
     target_link_directories(tess_compiler INTERFACE
         ${LLVM_LIBRARY_DIRS}
     )
+endif()
+
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(WIN32)
+        set(script_transport src/script_transport.cpp)
+        set(script_libs userenv advapi32 ole32)
+    else()
+        set(script_transport src/script_transport_linux.cpp)
+        set(script_libs ${CMAKE_DL_LIBS})
+        set_target_properties(tess_compiler PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+    add_executable(tess-script-worker EXCLUDE_FROM_ALL src/script_worker.cpp src/lexer.cpp ${script_transport})
+    add_library(tess_engine SHARED EXCLUDE_FROM_ALL src/script_engine.cpp ${script_transport})
+    target_link_libraries(tess_engine PRIVATE tess_compiler)
+    target_include_directories(tess_engine PUBLIC src)
+    target_compile_definitions(tess_engine PRIVATE TESS_SCRIPT_BUILD)
+    add_dependencies(tess_engine tess-script-worker)
+    set_target_properties(tess_engine PROPERTIES PREFIX "" OUTPUT_NAME "Tessera.Engine" MSVC_RUNTIME_LIBRARY "${MSVC_RUNTIME_LIBRARY_STR}")
+    set_target_properties(tess-script-worker PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_executable(tess-script-test EXCLUDE_FROM_ALL tests/script_engine.cpp)
+    target_link_libraries(tess-script-test PRIVATE tess_engine)
+    set_target_properties(tess_engine tess-script-worker tess-script-test PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>"
+        LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>")
+    add_custom_target(check-script-engine
+        COMMAND $<TARGET_FILE:tess-script-test>
+        COMMAND $<TARGET_FILE:tess> --run tests/script_engine.t
+        DEPENDS tess tess-script-test
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        VERBATIM)
+    foreach(component tess-script-worker tess_engine)
+        target_compile_features(${component} PRIVATE cxx_std_17)
+        target_link_libraries(${component} PRIVATE ${script_libs} Threads::Threads)
+        if(MSVC)
+            target_compile_options(${component} PRIVATE /EHsc /utf-8)
+        endif()
+    endforeach()
 endif()
 
 function(add_selfhost_compiler target bootstrap)

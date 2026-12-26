@@ -1,0 +1,28 @@
+external def csec_script_create(): Long;
+external def csec_script_create_with(level: Int): Long;
+external def csec_script_ready(handle: Long): Int;
+external def csec_script_exec(handle: Long, source: String): Int;
+external def csec_script_bind(handle: Long, name: String, fn: (Int) => Int, access: Int): Int;
+external def csec_script_eval_int(handle: Long, expression: String): Int;
+external def csec_script_error(handle: Long): String;
+external def csec_script_close(handle: Long): Void;
+
+def scriptIsolated(): Int = 0
+def scriptRestricted(): Int = 1
+def scriptMemoryLimited(): Int = 2
+def scriptFull(): Int = 3
+
+class ScriptEngine(handle: Long) {
+    def ready(): Boolean = csec_script_ready(handle) != 0
+    def exec(source: String): Boolean = csec_script_exec(handle, source) != 0
+    def bindSafe(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 1) != 0
+    def bindSensitive(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 0) != 0
+    def evalInt(expression: String): Int = csec_script_eval_int(handle, expression)
+    def error(): String = csec_script_error(handle)
+    def close(): Unit {
+        csec_script_close(handle);
+    }
+}
+
+def newScriptEngine(): ScriptEngine = new ScriptEngine(csec_script_create())
+def newScriptEngineWith(level: Int): ScriptEngine = new ScriptEngine(csec_script_create_with(level))

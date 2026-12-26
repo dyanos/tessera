@@ -1,4 +1,5 @@
 #include "NativeRuntime.h"
+#include "script_engine.h"
 
 #include <cmath>
 #include <cctype>
@@ -10,6 +11,7 @@
 #include <filesystem>
 #include <regex>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -57,6 +59,7 @@
 #include "native_runtime/llvm_expressions.inc"
 #include "native_runtime/llvm_module.inc"
 #include "native_runtime/runtime_services.inc"
+#include "native_runtime/script_runtime.inc"
 #include "native_runtime/bigint_runtime.inc"
 #include "native_runtime/tensor_runtime.inc"
 #include "native_runtime/process_runtime.inc"

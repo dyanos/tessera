@@ -253,6 +253,7 @@ It accepts the same command line as `tess` and links the same compiler library.
 See [selfhost](selfhost/README.md) for bootstrap stages and the standalone subset.
 
 Start an incremental JIT session with `tess --repl` or `tess-selfhost --repl`.
+For embedding, see [ScriptEngine isolation and host callbacks](docs/script-engine.md).
 Invoking either driver without a file still prompts for an input path.
 
 ```text

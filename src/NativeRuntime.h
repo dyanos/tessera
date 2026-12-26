@@ -36,6 +36,14 @@ CSEC_NATIVE_API void csec_print_double(double value);
 CSEC_NATIVE_API void csec_print_bool(int value);
 CSEC_NATIVE_API void csec_print_char(char value);
 CSEC_NATIVE_API void csec_print_newline(void);
+CSEC_NATIVE_API long long csec_script_create(void);
+CSEC_NATIVE_API long long csec_script_create_with(int level);
+CSEC_NATIVE_API int csec_script_ready(long long handle);
+CSEC_NATIVE_API int csec_script_exec(long long handle, const char* source);
+CSEC_NATIVE_API int csec_script_bind(long long handle, const char* name, const void* closure, int access);
+CSEC_NATIVE_API int csec_script_eval_int(long long handle, const char* expression);
+CSEC_NATIVE_API char* csec_script_error(long long handle);
+CSEC_NATIVE_API void csec_script_close(long long handle);
 
 CSEC_NATIVE_API char* csec_string_concat(const char* left, const char* right);
 CSEC_NATIVE_API char* csec_string_concat_many(const char* const* values, long long count);
