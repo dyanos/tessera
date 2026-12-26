@@ -387,11 +387,13 @@ if(UNIX AND NOT APPLE)
 endif()
 add_dependencies(${PROJECT_NAME} csec_native_runtime)
 target_link_libraries(tess_compiler PRIVATE csec_native_runtime Threads::Threads)
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:csec_native_runtime>
-        $<TARGET_FILE_DIR:${PROJECT_NAME}>
-)
+if(NOT APPLE)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:csec_native_runtime>
+            $<TARGET_FILE_DIR:${PROJECT_NAME}>
+    )
+endif()
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:csec_native_runtime>
@@ -469,6 +471,12 @@ elseif(NOT CSEC_WITH_Z3 STREQUAL "OFF")
 endif()
 
 use_props(${PROJECT_NAME} "${CMAKE_CONFIGURATION_TYPES}" "${DEFAULT_CXX_PROPS}")
+if(APPLE)
+    foreach(config DEBUG RELEASE)
+        get_target_property(tess_dir tess RUNTIME_OUTPUT_DIRECTORY_${config})
+        set_target_properties(csec_native_runtime PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} "${tess_dir}")
+    endforeach()
+endif()
 set(ROOT_NAMESPACE csec)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -693,16 +701,24 @@ if(WIN32 AND LLVM_LIBRARY_DIRS)
     )
 endif()
 
-if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(worker_source "")
     if(WIN32)
         set(script_transport src/script_transport.cpp)
         set(script_libs userenv advapi32 ole32)
+    elseif(APPLE)
+        set(script_transport src/macos/script_transport.cpp)
+        set(worker_source src/macos/script_service.cpp)
+        set_target_properties(tess_compiler PROPERTIES POSITION_INDEPENDENT_CODE ON)
     else()
         set(script_transport src/script_transport_linux.cpp)
         set(script_libs ${CMAKE_DL_LIBS})
         set_target_properties(tess_compiler PROPERTIES POSITION_INDEPENDENT_CODE ON)
     endif()
-    add_executable(tess-script-worker EXCLUDE_FROM_ALL src/script_worker.cpp src/lexer.cpp ${script_transport})
+    if(NOT APPLE)
+        set(worker_source ${script_transport})
+    endif()
+    add_executable(tess-script-worker EXCLUDE_FROM_ALL src/script_worker.cpp src/lexer.cpp ${worker_source})
     add_library(tess_engine SHARED EXCLUDE_FROM_ALL src/script_engine.cpp ${script_transport})
     target_link_libraries(tess_engine PRIVATE tess_compiler)
     target_include_directories(tess_engine PUBLIC src)
@@ -715,6 +731,9 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_target_properties(tess_engine tess-script-worker tess-script-test PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>"
         LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>")
+    if(APPLE)
+        include(CMake/ScriptEngineMac.cmake)
+    endif()
     add_custom_target(check-script-engine
         COMMAND $<TARGET_FILE:tess-script-test>
         COMMAND $<TARGET_FILE:tess> --run tests/script_engine.t

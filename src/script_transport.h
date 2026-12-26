@@ -17,5 +17,6 @@ public:
 };
 
 bool lockWorker(std::string& error);
+int runWorker(int level);
 
 }

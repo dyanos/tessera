@@ -33,6 +33,8 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <dlfcn.h>
 #endif
 
 namespace {
@@ -266,6 +268,9 @@ void* nativeSymbol(const std::string& name) {
 #ifdef _WIN32
     auto module = GetModuleHandleW(L"System.Native.dll");
     return module ? reinterpret_cast<void*>(GetProcAddress(module, name.c_str())) : nullptr;
+#elif defined(__APPLE__)
+    if (auto* symbol = dlsym(RTLD_DEFAULT, name.c_str())) return symbol;
+    return llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name);
 #else
     return llvm::sys::DynamicLibrary::SearchForAddressOfSymbol(name);
 #endif

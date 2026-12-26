@@ -240,8 +240,8 @@ public:
 };
 }
 
-int main(int argc, char** argv) {
-    if (argc != 2 || argv[1][0] < '1' || argv[1][0] > '3' || argv[1][1]) return 1;
+int tess_script::runWorker(int level) {
+    if (level < 1 || level > 3) return 1;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -249,13 +249,13 @@ int main(int argc, char** argv) {
     try {
         std::string error;
         if (!tess_script::lockWorker(error) || receive() != "H") return 2;
-        sendFrame(std::string("TESS1 ") + argv[1]);
+        sendFrame("TESS1 " + std::to_string(level));
         State state;
         for (;;) {
             auto request = receive();
             try {
                 char command = request.front();
-                if (command == 'B' && argv[1][0] == '3') throw Error("Host functions disabled");
+                if (command == 'B' && level == 3) throw Error("Host functions disabled");
                 if (command == 'X') {
                     State next = state;
                     auto response = Parser(next, request.substr(1)).process(command);
@@ -268,3 +268,10 @@ int main(int argc, char** argv) {
         }
     } catch (...) { return 3; }
 }
+
+#ifndef __APPLE__
+int main(int argc, char** argv) {
+    if (argc != 2 || !argv[1][0] || argv[1][1]) return 1;
+    return tess_script::runWorker(argv[1][0] - '0');
+}
+#endif

@@ -28,7 +28,12 @@ std::string workerPath() {
     Dl_info info{};
     if (!dladdr(reinterpret_cast<void*>(&workerPath), &info) || !info.dli_fname || info.dli_fname[0] != '/')
         throw std::runtime_error("Cannot locate engine");
-    return (std::filesystem::canonical(info.dli_fname).parent_path() / "tess-script-worker").string();
+    auto base = std::filesystem::canonical(info.dli_fname).parent_path();
+#ifdef __APPLE__
+    return (base / "TesseraScript.app/Contents/MacOS/TesseraScript").string();
+#else
+    return (base / "tess-script-worker").string();
+#endif
 #endif
 }
 

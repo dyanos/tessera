@@ -50,6 +50,12 @@ jobs:
       - name: Test
         run: sh tests/run_suite.sh Debug/tess
 
+      - name: Check macOS ScriptEngine and XPC sandbox
+        if: runner.os == 'macOS'
+        run: |
+          cmake --build build --target check-script-engine --parallel
+          python tests/check_script_macos.py Debug
+
       - name: Compare grammar and generated programs
         run: |
           cmake --build build --target tess-selfhost-stage2 --parallel
