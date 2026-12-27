@@ -4,6 +4,9 @@
 #include "sugar.h"
 #include "absolute_memory.h"
 
+#include "integer_literal.h"
+#include <charconv>
+#include <cstdint>
 #include <string>
 #include <unordered_set>
 
@@ -372,6 +375,25 @@ std::unique_ptr<ASTNode> Parser::parseMoleculeSimulationExpression() {
 
 	int atomCount = 0;
 	int bondCount = 0;
+	auto addCount = [&](int& count, std::int64_t amount, const char* kind) {
+		if (amount > INT32_MAX - count) error(std::string("Molecule ") + kind + " count exceeds Int range");
+		count += static_cast<int>(amount);
+	};
+	auto dimension = [&](const char* name) -> std::int64_t {
+		const auto& token = peek();
+		if (token.type != TokenType::INTEGER_LITERAL && token.type != TokenType::HEX_LITERAL &&
+		    token.type != TokenType::BINARY_LITERAL && token.type != TokenType::OCTAL_LITERAL)
+			error(std::string("Expected lattice ") + name);
+		const IntegerLiteral literal(token.type, token.value);
+		const int base = literal.base ? literal.base : (literal.digits[0] == '0' ? 8 : 10);
+		const char* end = token.value.c_str() + token.value.size();
+		std::int32_t value = 0;
+		const auto parsed = std::from_chars(literal.digits, end, value, base);
+		if (parsed.ec != std::errc{} || parsed.ptr != end || value < 0)
+			error(std::string("Lattice ") + name + " out of Int range");
+		advance();
+		return value;
+	};
 	std::unique_ptr<ASTNode> steps = intLiteral(100);
 	std::unique_ptr<ASTNode> dt = doubleLiteral(0.001);
 	std::unique_ptr<ASTNode> temperature = doubleLiteral(300.0);
@@ -395,24 +417,19 @@ std::unique_ptr<ASTNode> Parser::parseMoleculeSimulationExpression() {
 				parseExpression();
 				expect(TokenType::OPERATOR, ")");
 			}
-			++atomCount;
+			addCount(atomCount, 1, "atom");
 			match(TokenType::OPERATOR, ";");
 		}
 		else if (matchWord("lattice")) {
-			if (!match(TokenType::INTEGER_LITERAL)) {
-				error("Expected lattice width");
-			}
-			int width = std::stoi(previous().value);
+			const auto width = dimension("width");
 			expect(TokenType::IDENTIFIER, "x");
-			if (!match(TokenType::INTEGER_LITERAL)) {
-				error("Expected lattice height");
-			}
-			int height = std::stoi(previous().value);
+			const auto height = dimension("height");
+			addCount(atomCount, width * height, "atom");
+			addCount(bondCount, (width > 1 ? (width - 1) * height : 0) +
+			                    (height > 1 ? width * (height - 1) : 0), "bond");
 			if (matchWord("spacing")) {
 				parsePrimaryExpression();
 			}
-			atomCount += width * height;
-			bondCount += (width > 1 ? (width - 1) * height : 0) + (height > 1 ? width * (height - 1) : 0);
 			match(TokenType::OPERATOR, ";");
 		}
 		else if (matchWord("bond")) {
@@ -423,7 +440,7 @@ std::unique_ptr<ASTNode> Parser::parseMoleculeSimulationExpression() {
 			else {
 				parseExpression();
 			}
-			++bondCount;
+			addCount(bondCount, 1, "bond");
 			match(TokenType::OPERATOR, ";");
 		}
 		else if (matchWord("steps")) {

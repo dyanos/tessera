@@ -20,12 +20,12 @@ python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfho
 
 The first command checks the mappings for 186 productions, validates
 fixture paths and compares 53 reserved spellings and 65 operators with
-the lexer. It also accounts for all 944 `.t` and `.csec` sources under
+the lexer. It also accounts for all 956 `.t` and `.csec` sources under
 `tests`. The main comparison covers 896,
-ten are imported by those programs, and 38 have dedicated runners.
+ten are imported by those programs, and 50 have dedicated runners.
 A new test source without a validation path fails this check.
 
-The dedicated tests use `run_extended_parity.py` for the 17 branch
+The dedicated tests use `run_extended_parity.py` for the 29 branch
 coverage programs, five runtime errors, three platform-specific inputs,
 seven verifier inputs, macro expansion and batch isolation. The remaining
 four sources are exercised by `check-script-engine` and `run_hot_reload.ps1`.
@@ -144,7 +144,8 @@ python tests/summarize_bootstrap.py current.json --baseline previous.json --outp
 
 Use a Clang build with `-fprofile-instr-generate -fcoverage-mapping` on
 the front end and the profile runtime linked. For the full runner also instrument
-type_checker, codegen, BlockNode, BinaryExpressionNode and FunctionCallNode. Place the native runtime next
+type_checker, codegen, BlockNode, BinaryExpressionNode, FunctionCallNode,
+IfStatementNode, MatchExpressionNode and ReturnStatementNode. Place the native runtime next
 to the instrumented executable. Use the corresponding llvm-profdata and
 llvm-cov versions. Run from the same checkout used to compile the binary.
 
@@ -155,7 +156,7 @@ python tests/check_branch_coverage.py path/to/tess .worklog/frontend.profdata --
 
 The full runner with `--coverage path/to/tess` passes `--emit-ir --extended`
 to the collector and generates one combined report covering the front
-end, the shared number scanner and the eight analysis and code generation
+end, the number and UTF-8 scanners and the eight analysis and code generation
 files. See [branch coverage](branch-coverage.md) for the measurements. Summary counts come from llvm-cov export. The list
 of source locations from llvm-cov show may repeat a template condition
 for different instantiations. Use

@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ("lexer number_literal parser Expression Statement Declaration macro_parser "
+SOURCES = ("lexer number_literal identifier_utf8 parser Expression Statement Declaration macro_parser "
            "macro_expander macro_proc LatexMathEqParser").split()
 
 
@@ -15,7 +15,7 @@ BACKEND = ("type_checker", "codegen", "BlockNode", "BinaryExpressionNode", "Func
 
 
 def source_path(name):
-    return ROOT / "src" / (name + (".h" if name == "number_literal" else ".cpp"))
+    return ROOT / "src" / (name + (".h" if name in {"number_literal", "identifier_utf8"} else ".cpp"))
 
 
 def main():

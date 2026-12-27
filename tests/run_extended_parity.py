@@ -102,6 +102,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         targets = coverage_cases(folder, True)
+        coverage = set(targets)
         private = folder / "project/std/tui.csec"
         private.parent.mkdir(parents=True)
         private.write_text('private def tuiCsi(): String = "project"\ndef localLabel(): String = tuiCsi()\n',
@@ -139,11 +140,18 @@ def main():
                 cwd = Path(work)
                 output = cwd / "output.ll"
                 baseline = None
+                syntax_baseline = None
                 for compiler in compilers:
-                    if source.parent == folder and source.stem.startswith("semantic_"):
+                    if source in coverage:
+                        expected_error = None if source.stem.startswith("semantic_") else error
                         parsed = run(compiler, "--syntax-only", source, cwd=cwd)
-                        if parsed.returncode:
-                            raise AssertionError((compiler, source, diagnostics(parsed)))
+                        diagnostic = diagnostics(parsed)
+                        if parsed.returncode != int(expected_error is not None) or (
+                                expected_error and expected_error.encode() not in diagnostic):
+                            raise AssertionError((compiler, source, "--syntax-only", parsed.returncode, diagnostic))
+                        if syntax_baseline is not None and diagnostic != syntax_baseline:
+                            raise AssertionError((compiler, source, "syntax diagnostics differ"))
+                        syntax_baseline = diagnostic
                     output.unlink(missing_ok=True)
                     options = ("--emit-ir", source, "-o", output) if compiler == native else (source, output, "llvm")
                     result = run(compiler, *options, cwd=cwd)

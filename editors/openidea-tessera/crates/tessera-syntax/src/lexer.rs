@@ -152,6 +152,45 @@ fn scan_number(bytes: &[u8]) -> (TokKind, usize) {
     (TokKind::Float, p)
 }
 
+fn interpolation_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
+    let mut stack = vec![b'}'];
+    while let Some(&b) = bytes.get(pos) {
+        if b == b'\n' {
+            return None;
+        }
+        if b == *stack.last()? {
+            stack.pop();
+            if stack.is_empty() {
+                return Some(pos + 1);
+            }
+        } else if stack.last() == Some(&b'"') {
+            if b == b'\\' {
+                pos += 1;
+            } else if bytes[pos..].starts_with(b"${") {
+                stack.push(b'}');
+                pos += 1;
+            }
+        } else {
+            match b {
+                b'"' => stack.push(b'"'),
+                b'{' => stack.push(b'}'),
+                b'\'' => {
+                    let end = pos + if bytes.get(pos + 1) == Some(&b'\\') { 3 } else { 2 };
+                    if bytes.get(end) == Some(&b'\'') {
+                        pos = end;
+                    }
+                }
+                b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+                    pos += 3 + bytes[pos + 2..].windows(2).position(|w| w == b"*/")?;
+                }
+                _ => {}
+            }
+        }
+        pos += 1;
+    }
+    None
+}
+
 /// Tokenizes the whole source. Whitespace is dropped; everything else
 /// (including comments) is kept, in order, without gaps between tokens other
 /// than whitespace.
@@ -234,6 +273,12 @@ pub fn tokenize(src: &str) -> Vec<Tok> {
             pos += 1;
             let mut terminated = false;
             while pos < len {
+                if bytes[pos..].starts_with(b"${") {
+                    if let Some(end) = interpolation_end(bytes, pos + 2) {
+                        pos = end;
+                        continue;
+                    }
+                }
                 if bytes[pos] == b'"' {
                     pos += 1;
                     terminated = true;
@@ -395,6 +440,13 @@ mod tests {
 
     fn kinds(src: &str) -> Vec<(TokKind, &str)> {
         tokenize(src).iter().map(|t| (t.kind, t.text(src))).collect()
+    }
+
+    #[test]
+    fn quoted_interpolation_tokens() {
+        for src in [r#""${'"'}""#, r#""${42 /* " } */:d}""#, r#""${"a${1}"}""#] {
+            assert_eq!(kinds(src), vec![(TokKind::Str, src)]);
+        }
     }
 
     #[test]

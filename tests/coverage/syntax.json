@@ -1,4 +1,12 @@
 {
+  "async_unsafe": {
+    "diagnostic": "'unsafe' modifier is only valid on function declarations",
+    "source": "async unsafe val answer = 42;"
+  },
+  "bad_parent": {
+    "diagnostic": "Expected superclass name after 'extends'",
+    "source": "class Child extends {}"
+  },
   "bad_region_base": {
     "diagnostic": "expected a memory region integer literal",
     "source": "unsafe region Range = std.memory.mmio(start, 4, ui8, ro);"
@@ -11,6 +19,18 @@
     "diagnostic": "expected ro, wo or rw",
     "source": "unsafe region Range = std.memory.ram(0b1000, 0o10, ui8, rx);"
   },
+  "call_eof": {
+    "diagnostic": "Unterminated argument list",
+    "source": "def main(): Int = foo(1,"
+  },
+  "cfd_unknown": {
+    "diagnostic": "Expected grid, steps, dt, viscosity, or velocity in cfd block",
+    "source": "def main(): Int { val a = cfd { unknown 1; }; return 0; }"
+  },
+  "class_eof": {
+    "diagnostic": "Unterminated class body",
+    "source": "class C { val v: Int = 42;"
+  },
   "concat_ident": {
     "diagnostic": "concat! takes literals",
     "source": "def main(): Int { val s = concat!(name); return 0; }"
@@ -19,9 +39,53 @@
     "diagnostic": "concat! takes literals",
     "source": "def main(): Int { val text = concat!(2 + 3); return 0; }"
   },
+  "constexpr_target": {
+    "diagnostic": "Expected a declaration or parenthesized expression after constexpr",
+    "source": "def main(): Int { constexpr return 1; return 0; }"
+  },
+  "constexpr_wrong": {
+    "diagnostic": "Expected def, val or var after constexpr",
+    "source": "constexpr class X {}"
+  },
+  "cost_nested": {
+    "diagnostic": "cost: expected '+', '*' or ')'",
+    "source": "def f(n: Int): Int cost O((n + 1) = n"
+  },
+  "cost_parentheses": {
+    "diagnostic": "cost: expected O(expression)",
+    "source": "def f(n: Int): Int cost O n = n"
+  },
+  "cost_prefix": {
+    "diagnostic": "cost: expected O(expression)",
+    "source": "def f(n: Int): Int cost n = n"
+  },
+  "cost_twice": {
+    "diagnostic": "cost: duplicate clause",
+    "source": "def f(n: Int): Int cost O(n) cost O(1) = n"
+  },
+  "duplicate_bare_field": {
+    "diagnostic": "Duplicate constructor field 'a'",
+    "source": "class A { val a: Int; val a: Int; }"
+  },
   "duplicate_typed": {
     "diagnostic": "typed macro: duplicate parameter 'x'",
     "source": "typed macro add(x,x) { yield x; }"
+  },
+  "effects_braces": {
+    "diagnostic": "effects: expected '{'",
+    "source": "def f(n: Int): Int effects IO = n"
+  },
+  "effects_missing": {
+    "diagnostic": "effects: expected effect name",
+    "source": "def f(n: Int): Int effects { IO, } = n"
+  },
+  "effects_separator": {
+    "diagnostic": "effects: expected ',' or '}'",
+    "source": "def f(n: Int): Int effects { IO Random } = n"
+  },
+  "effects_twice": {
+    "diagnostic": "effects: duplicate clause",
+    "source": "def f(n: Int): Int effects {} effects {} = n"
   },
   "empty_ident": {
     "diagnostic": "ident_concat! needs at least one part",
@@ -31,9 +95,37 @@
     "diagnostic": "typed macro: empty definition",
     "source": "typed macro convert(x) {}"
   },
+  "enum_method_eof": {
+    "diagnostic": "Unterminated enum declaration",
+    "source": "enum State { Idle; def read(): Int = 1;"
+  },
+  "enum_name": {
+    "diagnostic": "Expected enum name",
+    "source": "enum {}"
+  },
+  "enum_unclosed": {
+    "diagnostic": "Unterminated enum declaration",
+    "source": "enum State { Idle,"
+  },
+  "enum_variant": {
+    "diagnostic": "Expected a variant name",
+    "source": "enum State { 1 }"
+  },
   "expression_ident": {
     "diagnostic": "ident_concat! takes identifiers and literals",
     "source": "def main(): Int = ident_concat!(name, 1+2)"
+  },
+  "filter_arrow": {
+    "diagnostic": "Expected '<-' in filter statement",
+    "source": "def main(): Int { filter(x = [1]) {}; return 0; }"
+  },
+  "filter_binding": {
+    "diagnostic": "Expected identifier in filter statement",
+    "source": "def main(): Int { filter(1) {}; return 0; }"
+  },
+  "filter_body": {
+    "diagnostic": "Expected '{' after 'filter' statement",
+    "source": "def main(): Int { filter(x <- [1]) x; return 0; }"
   },
   "format_bad_precision": {
     "diagnostic": "Expected ')', but found ':'",
@@ -47,21 +139,261 @@
     "diagnostic": "Expected ')', but found ':'",
     "source": "def main(): Int { val msg = \"${1:}\"; return 0; }"
   },
+  "function_bad": {
+    "diagnostic": "Expected type after ':'",
+    "source": "def read(x: (Int,Int) => ): Int = 1"
+  },
   "global_bad_infix": {
     "diagnostic": "Undeclared operator or wrong operand count for !",
     "source": "def operator !(x: Int, y: Int): Int = x + y\ndef main(): Int = 0"
+  },
+  "group_assoc": {
+    "diagnostic": "Expected left, right or none",
+    "source": "precedencegroup G { associativity: sideways; }"
+  },
+  "group_field": {
+    "diagnostic": "Unknown precedence group field order",
+    "source": "precedencegroup G { order: left; }"
+  },
+  "group_repeated": {
+    "diagnostic": "Duplicate precedence group G",
+    "source": "precedencegroup G {} precedencegroup G {}"
+  },
+  "group_unknown": {
+    "diagnostic": "Unknown precedence group Unknown",
+    "source": "precedencegroup G { lowerThan: Unknown; }"
   },
   "integral_bounds": {
     "diagnostic": "\\int needs a lower and an upper limit",
     "source": "def main(): Int { val a = $$\\int x$$; return 0; }"
   },
+  "interface_eof": {
+    "diagnostic": "Unterminated interface declaration",
+    "source": "interface I { def f(): Int;"
+  },
+  "interp_braces": {
+    "diagnostic": "Lexing failed: unknown token",
+    "source": "def main(): Int { val s = \"a${{ 2; }"
+  },
+  "interp_eof": {
+    "diagnostic": "Unterminated block",
+    "source": "def main(): Int { val s = \"a${\"oops"
+  },
+  "interp_quotes": {
+    "diagnostic": "Lexing failed: unknown token",
+    "source": "def main(): Int { val s = \"a${\"oops\n\"; return 1; }"
+  },
+  "lambda_block": {
+    "diagnostic": "Expected '{' after '->' in lambda expression",
+    "source": "def main(): Int { val f = [](n: Int) -> n; return 0; }"
+  },
+  "lambda_capture": {
+    "diagnostic": "Expected identifier in lambda capture list",
+    "source": "def main(): Int { val f = [a, &]() -> { 1; }; return 0; }"
+  },
+  "latex_approx": {
+    "diagnostic": "\\approx is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\approx 2$$; return 0; }"
+  },
+  "latex_asymp": {
+    "diagnostic": "\\asymp is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\asymp 2$$; return 0; }"
+  },
+  "latex_brace_arg": {
+    "diagnostic": "Expected '}' in LaTeX expression.",
+    "source": "def main(): Int { val a = $$\\frac{1}{2$$; return 0; }"
+  },
+  "latex_brace_group": {
+    "diagnostic": "Expected '}' in LaTeX expression.",
+    "source": "def main(): Int { val a = $${2+3$$; return 0; }"
+  },
+  "latex_command": {
+    "diagnostic": "Expected command name after",
+    "source": "def main(): Int { val a = $$\\2$$; return 0; }"
+  },
+  "latex_compound_subscript": {
+    "diagnostic": "Expected a named value and a simple subscript in LaTeX expression.",
+    "source": "def main(): Int { val a = $$x _ {i+1}$$; return 0; }"
+  },
+  "latex_cong": {
+    "diagnostic": "\\cong is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\cong 2$$; return 0; }"
+  },
+  "latex_doteq": {
+    "diagnostic": "\\doteq is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\doteq 2$$; return 0; }"
+  },
+  "latex_duplicate_lower": {
+    "diagnostic": "Duplicate limit for \\int.",
+    "source": "def main(): Int { val a = $$\\int_{0}_{1}^{2} x$$; return 0; }"
+  },
+  "latex_duplicate_upper": {
+    "diagnostic": "Duplicate limit for \\sum.",
+    "source": "def main(): Int { val a = $$\\sum_{i=1}^{2}^{3} i$$; return 0; }"
+  },
+  "latex_equiv": {
+    "diagnostic": "\\equiv is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\equiv 2$$; return 0; }"
+  },
+  "latex_font_arg": {
+    "diagnostic": "Expected '{' to start argument.",
+    "source": "def main(): Int { val a = $$\\mathbb X$$; return 0; }"
+  },
+  "latex_gg": {
+    "diagnostic": "\\gg is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\gg 2$$; return 0; }"
+  },
+  "latex_int_binding": {
+    "diagnostic": "Expected identifier in integral lower limit.",
+    "source": "def main(): Int { val a = $$\\int_{1=2}^{3} x$$; return 0; }"
+  },
+  "latex_int_upper": {
+    "diagnostic": "\\int needs a lower and an upper limit.",
+    "source": "def main(): Int { val a = $$\\int_{0} x$$; return 0; }"
+  },
+  "latex_large_integer": {
+    "diagnostic": "Integer literal out of range in LaTeX expression.",
+    "source": "def main(): Int { val a = $$18446744073709551616$$; return 0; }"
+  },
+  "latex_left": {
+    "diagnostic": "Expected a delimiter after \\left.",
+    "source": "def main(): Int { val a = $$\\left 1 + 2$$; return 0; }"
+  },
+  "latex_lim_binding": {
+    "diagnostic": "\\lim needs a limit point written as variable = value.",
+    "source": "def main(): Int { val a = $$\\lim_{1=2} x$$; return 0; }"
+  },
+  "latex_lim_sign": {
+    "diagnostic": "\\lim needs a limit point written as variable = value.",
+    "source": "def main(): Int { val a = $$\\lim_{x+1} x$$; return 0; }"
+  },
+  "latex_liminf": {
+    "diagnostic": "\\liminf is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$\\liminf x$$; return 0; }"
+  },
+  "latex_limsup": {
+    "diagnostic": "\\limsup is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$\\limsup x$$; return 0; }"
+  },
+  "latex_literal_subscript": {
+    "diagnostic": "Expected a named value and a simple subscript in LaTeX expression.",
+    "source": "def main(): Int { val a = $$1 _ {2}$$; return 0; }"
+  },
+  "latex_ll": {
+    "diagnostic": "\\ll is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\ll 2$$; return 0; }"
+  },
+  "latex_matrix_begin": {
+    "diagnostic": "Expected '}' after environment name",
+    "source": "def main(): Int { val a = $$\\begin{matrix 1 \\end{matrix}$$; return 0; }"
+  },
+  "latex_matrix_end_close": {
+    "diagnostic": "Expected '}' after \\end{matrix",
+    "source": "def main(): Int { val a = $$\\begin{matrix} 1 \\end{matrix$$; return 0; }"
+  },
+  "latex_matrix_end_name": {
+    "diagnostic": "Expected \\end{matrix}",
+    "source": "def main(): Int { val a = $$\\begin{matrix} 1 \\end{1}$$; return 0; }"
+  },
+  "latex_matrix_end_open": {
+    "diagnostic": "Expected '{' after \\end",
+    "source": "def main(): Int { val a = $$\\begin{matrix} 1 \\end matrix$$; return 0; }"
+  },
+  "latex_mismatched_math": {
+    "diagnostic": "Expected '$$' to close LaTeX expression.",
+    "source": "def main(): Int { val a = $$1 + 2$; return 0; }"
+  },
+  "latex_missing_divisor": {
+    "diagnostic": "Missing argument for \\frac.",
+    "source": "def main(): Int { val a = $$\\frac{2}$$; return 0; }"
+  },
+  "latex_missing_exponent": {
+    "diagnostic": "Expected an exponent after '^'.",
+    "source": "def main(): Int { val a = $$2^$$; return 0; }"
+  },
+  "latex_missing_lower": {
+    "diagnostic": "\\sum needs a lower and an upper limit.",
+    "source": "def main(): Int { val a = $$\\sum^{3} 2$$; return 0; }"
+  },
+  "latex_missing_right": {
+    "diagnostic": "Expected \\right after \\left.",
+    "source": "def main(): Int { val a = $$\\left(1+2$$; return 0; }"
+  },
+  "latex_missing_sqrt": {
+    "diagnostic": "Missing argument for \\sqrt.",
+    "source": "def main(): Int { val a = $$\\sqrt$$; return 0; }"
+  },
+  "latex_missing_upper": {
+    "diagnostic": "\\prod needs a lower and an upper limit.",
+    "source": "def main(): Int { val a = $$\\prod_{i=1} i$$; return 0; }"
+  },
+  "latex_paren_arg": {
+    "diagnostic": "Expected ')' in LaTeX expression.",
+    "source": "def main(): Int { val a = $$\\sqrt(4$$; return 0; }"
+  },
+  "latex_paren_group": {
+    "diagnostic": "Expected ')' in LaTeX expression.",
+    "source": "def main(): Int { val a = $$(1+2$$; return 0; }"
+  },
+  "latex_propto": {
+    "diagnostic": "\\propto is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\propto 2$$; return 0; }"
+  },
+  "latex_sim": {
+    "diagnostic": "\\sim is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\sim 2$$; return 0; }"
+  },
+  "latex_simeq": {
+    "diagnostic": "\\simeq is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$1 \\simeq 2$$; return 0; }"
+  },
+  "latex_unsupported_integral": {
+    "diagnostic": "\\oint is not supported in formulas yet.",
+    "source": "def main(): Int { val a = $$\\oint x$$; return 0; }"
+  },
+  "latex_wrong_right": {
+    "diagnostic": "Mismatched delimiter after \\right.",
+    "source": "def main(): Int { val a = $$\\left[1+2\\right)$$; return 0; }"
+  },
+  "lattice_atom_increment": {
+    "diagnostic": "Molecule atom count exceeds Int range",
+    "source": "def main(): Int { val a = molecule { lattice 2147483647 x 1; atom H; }; return 0; }"
+  },
+  "lattice_atoms_product": {
+    "diagnostic": "Molecule atom count exceeds Int range",
+    "source": "def main(): Int { val a = molecule { lattice 65536 x 65536; }; return 0; }"
+  },
+  "lattice_atoms_sum": {
+    "diagnostic": "Molecule atom count exceeds Int range",
+    "source": "def main(): Int { val a = molecule { lattice 2147483647 x 1; lattice 1 x 1; }; return 0; }"
+  },
+  "lattice_bond_increment": {
+    "diagnostic": "Molecule bond count exceeds Int range",
+    "source": "def main(): Int { val a = molecule { lattice 2147483647 x 1; bond 0, 1; bond 1, 2; }; return 0; }"
+  },
+  "lattice_bonds_product": {
+    "diagnostic": "Molecule bond count exceeds Int range",
+    "source": "def main(): Int { val a = molecule { lattice 32769 x 32769; }; return 0; }"
+  },
   "lattice_height": {
     "diagnostic": "Expected lattice height",
     "source": "def main(): Int { val a = molecule { lattice 2 x ; }; return 0; }"
   },
+  "lattice_height_limit": {
+    "diagnostic": "Lattice height out of Int range",
+    "source": "def main(): Int { val a = molecule { lattice 1 x 999999999999999999999; }; return 0; }"
+  },
+  "lattice_hex_limit": {
+    "diagnostic": "Lattice width out of Int range",
+    "source": "def main(): Int { val a = molecule { lattice 0x80000000 x 2; }; return 0; }"
+  },
   "lattice_width": {
     "diagnostic": "Expected lattice width",
     "source": "def main(): Int { val a = molecule { lattice x 2; }; return 0; }"
+  },
+  "lattice_width_limit": {
+    "diagnostic": "Lattice width out of Int range",
+    "source": "def main(): Int { val a = molecule { lattice 2147483648 x 1; }; return 0; }"
   },
   "left_collection": {
     "diagnostic": "Expected '<-' in collection expression",
@@ -75,9 +407,201 @@
     "diagnostic": "\\lim needs a limit point, as in",
     "source": "def main(): Int { val a = $$\\lim x$$; return 0; }"
   },
+  "macro_adjacent_expr": {
+    "diagnostic": "'$x' may not be followed by '$'",
+    "source": "macro m { ($x:expr $y:ident) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_adjacent_pat": {
+    "diagnostic": "'$x' may not be followed by '$'",
+    "source": "macro m { ($x:pat $y:ident) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_adjacent_stmt": {
+    "diagnostic": "'$x' may not be followed by '$'",
+    "source": "macro m { ($x:stmt $y:ident) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_adjacent_ty": {
+    "diagnostic": "'$x' may not be followed by '$'",
+    "source": "macro m { ($x:ty $y:ident) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_bad_compile_error": {
+    "diagnostic": "compile_error! takes one string literal",
+    "source": "def main(): Int = compile_error!(2)"
+  },
+  "macro_bad_repeat_group": {
+    "diagnostic": "expected '*', '+' or '?' after a repetition",
+    "source": "macro m { ($($x:ty)[]*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_concat_keyword": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(if); return 0; }"
+  },
+  "macro_concat_leading": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(,1); return 0; }"
+  },
+  "macro_concat_minus": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(-); return 0; }"
+  },
+  "macro_concat_missing": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(1,,2); return 0; }"
+  },
+  "macro_concat_negative_bool": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(-true); return 0; }"
+  },
+  "macro_concat_negative_name": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(-name); return 0; }"
+  },
+  "macro_concat_negative_operator": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(-?); return 0; }"
+  },
+  "macro_concat_negative_text": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(-\"text\"); return 0; }"
+  },
+  "macro_derive_unknown": {
+    "diagnostic": "unknown derive macro 'Missing'",
+    "source": "import macro std.reflect;\n[@Derive(Reflect, Missing)] struct X {}"
+  },
+  "macro_derive_without_args": {
+    "diagnostic": "expected ']' after a macro attribute",
+    "source": "import macro std.reflect;\n[@Derive(Reflect) struct X {}"
+  },
+  "macro_empty_block": {
+    "diagnostic": "block for '$x', found end of input",
+    "source": "macro m { ($x:block) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_expr": {
+    "diagnostic": "expression for '$x', found end of input",
+    "source": "macro m { ($x:expr) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_group": {
+    "diagnostic": "expected '['",
+    "source": "macro m { ([]) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_ident": {
+    "diagnostic": "identifier for '$x', found end of input",
+    "source": "macro m { ($x:ident) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_item": {
+    "diagnostic": "item for '$x', found end of input",
+    "source": "macro m { ($x:item) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_literal": {
+    "diagnostic": "literal for '$x', found end of input",
+    "source": "macro m { ($x:literal) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_pat": {
+    "diagnostic": "pattern for '$x', found end of input",
+    "source": "macro m { ($x:pat) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_stmt": {
+    "diagnostic": "statement for '$x', found end of input",
+    "source": "macro m { ($x:stmt) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_tt": {
+    "diagnostic": "token tree for '$x', found end of input",
+    "source": "macro m { ($x:tt) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_empty_ty": {
+    "diagnostic": "type for '$x', found end of input",
+    "source": "macro m { ($x:ty) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_follow_pat": {
+    "diagnostic": "'$x' may not be followed by '+'",
+    "source": "macro m { ($x:pat +) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_follow_stmt": {
+    "diagnostic": "'$x' may not be followed by '+'",
+    "source": "macro m { ($x:stmt +) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_ident_operator": {
+    "diagnostic": "ident_concat! takes identifiers and literals",
+    "source": "def main(): Int = ident_concat!(+)"
+  },
+  "macro_incomplete_group": {
+    "diagnostic": "expected ',', found end of input",
+    "source": "macro m { ([$x:ident, $y:ident]) => { 42 }; }\ndef main(): Int = m!([a])"
+  },
+  "macro_keyword_ident": {
+    "diagnostic": "expected an identifier for '$x'",
+    "source": "macro m { ($x:ident) => { 42 }; }\ndef main(): Int = m!(if)"
+  },
+  "macro_keyword_ty": {
+    "diagnostic": "'$x' may not be followed by 'else'",
+    "source": "macro m { ($x:ty else) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_minus_literal": {
+    "diagnostic": "expected a literal for '$x'",
+    "source": "macro m { ($x:literal) => { 42 }; }\ndef main(): Int = m!(-)"
+  },
+  "macro_nested_repetition": {
+    "diagnostic": "'$x' may not be followed by '+'",
+    "source": "macro m { ($x:expr $( + $v:literal )*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_no_repeat_op": {
+    "diagnostic": "expected '*', '+' or '?' after a repetition",
+    "source": "macro m { ($($x:ident)) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_non_literal": {
+    "diagnostic": "expected a literal for '$x'",
+    "source": "macro m { ($x:literal) => { 42 }; }\ndef main(): Int = m!(var)"
+  },
+  "macro_repeat_bad_separator": {
+    "diagnostic": "at the end of a repetition needs a separator",
+    "source": "macro m { ($($x:stmt),*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_repeat_pat": {
+    "diagnostic": "at the end of a repetition needs a separator",
+    "source": "macro m { ($($($x:ident)* $y:pat)*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_repeat_stmt": {
+    "diagnostic": "at the end of a repetition needs a separator",
+    "source": "macro m { ($($x:stmt)*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_repeat_ty": {
+    "diagnostic": "at the end of a repetition needs a separator",
+    "source": "macro m { ($($x:ty)*) => { 42 }; }\ndef main(): Int = m!()"
+  },
+  "macro_two_compile_error": {
+    "diagnostic": "compile_error! takes one string literal",
+    "source": "def main(): Int = compile_error!(\"x\", \"y\")"
+  },
+  "macro_unmatched_token": {
+    "diagnostic": "expected 'abc', found '1'",
+    "source": "macro m { (abc) => { 42 }; }\ndef main(): Int = m!(1)"
+  },
+  "macro_wild_group": {
+    "diagnostic": "expected a literal for '$x'",
+    "source": "macro m { ([$x:literal]) => { 42 }; }\ndef main(): Int = m!([id])"
+  },
+  "macro_wrong_group": {
+    "diagnostic": "expected '['",
+    "source": "macro m { ([$x:literal]) => { 42 }; }\ndef main(): Int = m!((1))"
+  },
+  "macro_wrong_group_extra": {
+    "diagnostic": "unexpected ','",
+    "source": "macro m { ([$x:literal]) => { 42 }; }\ndef main(): Int = m!([1,2])"
+  },
   "malformed_fragment": {
     "diagnostic": "expected '$x:kind' in a macro pattern",
     "source": "macro add { ($x:1) => { $x }; }"
+  },
+  "map_arrow": {
+    "diagnostic": "Expected '<-' in map statement",
+    "source": "def main(): Int { map(x = [1]) {}; return 0; }"
+  },
+  "map_binding": {
+    "diagnostic": "Expected identifier in map statement",
+    "source": "def main(): Int { map(1) {}; return 0; }"
+  },
+  "map_body": {
+    "diagnostic": "Expected '{' after 'map' statement",
+    "source": "def main(): Int { map(x <- [1]) x; return 0; }"
   },
   "matrix_cell": {
     "diagnostic": "in matrix environment",
@@ -95,9 +619,33 @@
     "diagnostic": "Expected '{' after \\begin",
     "source": "def main(): Int { val a = $$\\begin matrix$$; return 0; }"
   },
+  "member_after_string": {
+    "diagnostic": "Expected member name after '.'",
+    "source": "def main(): Int { val a = \"hello\".;; return 0; }"
+  },
+  "memory_operator": {
+    "diagnostic": "memory: expected '+', '*' or ')'",
+    "source": "def f(n: Int): Int memory O(n / 2) = n"
+  },
+  "memory_twice": {
+    "diagnostic": "memory: duplicate clause",
+    "source": "def f(n: Int): Int memory O(1) memory O(n) = n"
+  },
   "missing_member": {
     "diagnostic": "Expected identifier after '.'",
     "source": "def main(): Int = value."
+  },
+  "molecule_unknown": {
+    "diagnostic": "Expected atom, bond, steps, dt, or temperature in molecule block",
+    "source": "def main(): Int { val a = molecule { unknown 1; }; return 0; }"
+  },
+  "new_type": {
+    "diagnostic": "Expected class name after 'new'",
+    "source": "def main(): Int { val a = new (); return 0; }"
+  },
+  "object_body": {
+    "diagnostic": "Expected '{' after object declaration",
+    "source": "object A 42"
   },
   "ode_function": {
     "diagnostic": "Expected differential function name after 'ode euler'",
@@ -107,9 +655,61 @@
     "diagnostic": "Expected ODE solver name 'euler'",
     "source": "def main(): Int { val a = ode unknown; return 0; }"
   },
+  "op_arity": {
+    "diagnostic": "wrong operand count for &",
+    "source": "struct A(x: Int) {} def operator &(a: A): Int = a.x"
+  },
+  "op_duplicate": {
+    "diagnostic": "Duplicate operator declaration !!",
+    "source": "postfix operator !!; postfix operator !!;"
+  },
+  "op_missing": {
+    "diagnostic": "Expected operator symbol",
+    "source": "infix operator : Addition;"
+  },
+  "op_three": {
+    "diagnostic": "wrong operand count for +",
+    "source": "struct A(x: Int) {} def operator +(a: A, b: A, c: A): Int = a.x"
+  },
+  "parallel_args": {
+    "diagnostic": "parallelizable: does not take arguments",
+    "source": "def f(n: Int): Int parallelizable(2) = n"
+  },
   "pipeline_literal": {
     "diagnostic": "Pipeline operator requires a function",
     "source": "def main(): Int = 12 >>| 5"
+  },
+  "pmap_arrow": {
+    "diagnostic": "Expected '<-' in pmap statement",
+    "source": "def main(): Int { pmap(x = [1]) {}; return 0; }"
+  },
+  "pmap_binding": {
+    "diagnostic": "Expected identifier in pmap statement",
+    "source": "def main(): Int { pmap(1) {}; return 0; }"
+  },
+  "pmap_body": {
+    "diagnostic": "Expected '{' after 'pmap' statement",
+    "source": "def main(): Int { pmap(x <- [1]) x; return 0; }"
+  },
+  "preduce_accumulator": {
+    "diagnostic": "Expected accumulator identifier in preduce statement",
+    "source": "def main(): Int { preduce(cpu, 0, x <- [1], 0) { x }; return 0; }"
+  },
+  "preduce_arrow": {
+    "diagnostic": "Expected '<-' in preduce statement",
+    "source": "def main(): Int { preduce(cpu, acc, x = [1]) {}; return 0; }"
+  },
+  "preduce_binding": {
+    "diagnostic": "Expected element identifier in preduce statement",
+    "source": "def main(): Int { preduce(cpu, acc, 1) {}; return 0; }"
+  },
+  "preduce_initial": {
+    "diagnostic": "Expected ',' and initial value in preduce statement",
+    "source": "def main(): Int { preduce(cpu, acc, x <- [1]) {}; return 0; }"
+  },
+  "preduce_policy": {
+    "diagnostic": "Expected backend policy in preduce statement",
+    "source": "def main(): Int { preduce(0, acc, x <- [1], 0) { acc + x }; return 0; }"
   },
   "prefix_invalid": {
     "diagnostic": "Cannot redeclare built-in operator %",
@@ -118,6 +718,30 @@
   "product_binding": {
     "diagnostic": "Expected '=' operator in lower limit",
     "source": "def main(): Int { val a = $$\\prod_{x+1}^{3}x$$; return 0; }"
+  },
+  "protein_type": {
+    "diagnostic": "Expected protein chain string literal",
+    "source": "def main(): Int { val a = protein { chain 1; }; return 0; }"
+  },
+  "protein_unknown": {
+    "diagnostic": "Expected chain, mcmc, or temperature in protein block",
+    "source": "def main(): Int { val a = protein { unknown 1; }; return 0; }"
+  },
+  "recovery_effects": {
+    "diagnostic": "Expected expression",
+    "source": "def f(): Int = ;\neffects { }\nvar x = ;\nval y = ;\nstruct Z {}\ndef main(): Int = 0"
+  },
+  "reduce_arrow": {
+    "diagnostic": "Expected '<-' in reduce statement",
+    "source": "def main(): Int { reduce(x = [1]) {}; return 0; }"
+  },
+  "reduce_binding": {
+    "diagnostic": "Expected identifier in reduce statement",
+    "source": "def main(): Int { reduce(1) {}; return 0; }"
+  },
+  "reduce_initial": {
+    "diagnostic": "Expected ',' and initial value in reduce statement",
+    "source": "def main(): Int { reduce(x <- [1]) {}; return 0; }"
   },
   "repeat_needs_separator": {
     "diagnostic": "at the end of a repetition needs a separator",
@@ -131,6 +755,18 @@
     "diagnostic": "a repetition in the macro body uses no repeating metavariable",
     "source": "macro m { ($x:ident) => { $($x)* }; }\ndef main(): Int = m!(foo)"
   },
+  "spec_item": {
+    "diagnostic": "Expected 'def' or 'lemma'",
+    "source": "[% val x = 1; %]"
+  },
+  "spec_lemma": {
+    "diagnostic": "Expected 'def' or 'lemma'",
+    "source": "[% lemma(1) %]"
+  },
+  "stray_backtick": {
+    "diagnostic": "Lexing failed: unknown token",
+    "source": "def main(): Int = `"
+  },
   "sum_binding": {
     "diagnostic": "Expected identifier on the left side of '=' in lower limit",
     "source": "def main(): Int { val a = $$\\sum_{1=2}^{3}i$$; return 0; }"
@@ -138,6 +774,42 @@
   "sum_lower": {
     "diagnostic": "Expected binary expression in lower limit",
     "source": "def main(): Int { val a = $$\\sum_{2}^{3}i$$; return 0; }"
+  },
+  "supplemental_math_operator": {
+    "diagnostic": "Expected '=' in variable declaration at line 1, column 6",
+    "source": "val x⨀ = 1;"
+  },
+  "template_bad": {
+    "diagnostic": "Expected template argument",
+    "source": "def read(x: Vector<+>): Int = 1"
+  },
+  "template_base": {
+    "diagnostic": "Integer template argument exceeds Long range",
+    "source": "def read(x: Vector<0x8000000000000000>): Int = 1"
+  },
+  "template_huge": {
+    "diagnostic": "Integer template argument exceeds Long range",
+    "source": "def read(x: Vector<999999999999999999999>): Int = 1"
+  },
+  "template_long": {
+    "diagnostic": "Integer template argument exceeds Long range",
+    "source": "template<Int N> class C() { def number(): Int = N }\ndef main(): Int { val x = new C<9223372036854775808>(); return 0; }"
+  },
+  "tensor_axis": {
+    "diagnostic": "Expected a tensor dimension name",
+    "source": "def read(x: Tensor<Double, :axis>): Int = 1"
+  },
+  "tensor_missing": {
+    "diagnostic": "Expected a tensor dimension name",
+    "source": "def read(x: Tensor<Double, :>): Int = 1"
+  },
+  "third_derivative": {
+    "diagnostic": "Only first and second derivative postfix syntax is supported",
+    "source": "def main(): Int { val a = f'  '  '(0); return 0; }"
+  },
+  "token_iteration": {
+    "diagnostic": "Token iteration requires both text and ordinal names",
+    "source": "def main(): Int { for (i <- tokens.between(0, 2)) {}; return 0; }"
   },
   "token_kind": {
     "diagnostic": "Expected token pattern kind after 'is'",
@@ -166,5 +838,37 @@
   "unexpanded_repeat": {
     "diagnostic": "is still repeating at this depth",
     "source": "macro first { ($($x:expr),+) => { $x }; }\ndef main(): Int = first!(1,2)"
+  },
+  "unfinished_cfd": {
+    "diagnostic": "Unterminated cfd",
+    "source": "def f(): Unit { val a = cfd {"
+  },
+  "unfinished_molecule": {
+    "diagnostic": "Unterminated molecule",
+    "source": "def f(): Unit { val a = molecule {"
+  },
+  "unfinished_protein": {
+    "diagnostic": "Unterminated protein",
+    "source": "def f(): Unit { val a = protein {"
+  },
+  "unnamed_class": {
+    "diagnostic": "Expected class name",
+    "source": "class {}"
+  },
+  "unnamed_object": {
+    "diagnostic": "Expected object name",
+    "source": "object {}"
+  },
+  "unterminated_match": {
+    "diagnostic": "Unterminated",
+    "source": "def f(n: Int): Int = n match { case 1 => 2;"
+  },
+  "while_body": {
+    "diagnostic": "Expected '{' after 'while' condition",
+    "source": "def main(): Int { while (true) break; return 0; }"
+  },
+  "while_contract": {
+    "diagnostic": "Expected 'invariant' or 'decreases'",
+    "source": "def main(): Int { while (false) [% requires true %] {}; return 0; }"
   }
 }

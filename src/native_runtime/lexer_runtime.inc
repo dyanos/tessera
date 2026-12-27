@@ -792,16 +792,8 @@ static size_t csec_lex_quoted_end(const std::string& source, size_t index) {
 }
 
 static size_t csec_lex_unicode_width(const std::string& source, size_t cursor) {
-    const unsigned char first = source[cursor];
-    size_t width = (first & 0xe0) == 0xc0 ? 2 : (first & 0xf0) == 0xe0 ? 3 : (first & 0xf8) == 0xf0 ? 4 : 0;
-    if (!width || cursor + width > source.size()) return 0;
-    for (size_t i = 1; i < width; ++i)
-        if ((source[cursor + i] & 0xc0) != 0x80) return 0;
-    if (first == 0xe2) {
-        const unsigned char second = source[cursor + 1];
-        if ((second >= 0x88 && second <= 0x8b) || (second >= 0xa8 && second <= 0xab)) return 0;
-    }
-    return width;
+    if (tess::lex::isMathOperator(source, cursor)) return 0;
+    return tess::lex::identifierWidth(source, cursor);
 }
 
 static size_t csec_lex_identifier_end(const std::string& source, size_t index) {

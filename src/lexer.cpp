@@ -1,6 +1,7 @@
 ﻿// lexer.cpp
 #include "lexer.h"
 #include "number_literal.h"
+#include "identifier_utf8.h"
 #include <algorithm>
 #include <cctype>
 
@@ -8,47 +9,8 @@ namespace {
 using tess::lex::isAsciiIdentifierStart;
 using tess::lex::isAsciiIdentifierContinue;
 
-int utf8SequenceLength(unsigned char lead) {
-    if ((lead & 0x80) == 0x00) return 1;
-    if ((lead & 0xE0) == 0xC0) return 2;
-    if ((lead & 0xF0) == 0xE0) return 3;
-    if ((lead & 0xF8) == 0xF0) return 4;
-    return 0;
-}
-
-bool isUtf8Continuation(unsigned char ch) {
-    return (ch & 0xC0) == 0x80;
-}
-
-bool consumeUtf8CodePoint(const std::string& text, size_t pos, int* outLen) {
-    if (pos >= text.size()) {
-        return false;
-    }
-
-    unsigned char lead = static_cast<unsigned char>(text[pos]);
-    int len = utf8SequenceLength(lead);
-    if (len <= 1) {
-        return false;
-    }
-    if (pos + static_cast<size_t>(len) > text.size()) {
-        return false;
-    }
-    for (int i = 1; i < len; ++i) {
-        unsigned char cont = static_cast<unsigned char>(text[pos + i]);
-        if (!isUtf8Continuation(cont)) {
-            return false;
-        }
-    }
-    *outLen = len;
-    return true;
-}
-
-bool isMathOperator(const std::string& text, size_t pos) {
-    if (pos + 3 > text.size() || static_cast<unsigned char>(text[pos]) != 0xe2) return false;
-    const unsigned char middle = text[pos + 1];
-    return ((middle >= 0x88 && middle <= 0x8b) || (middle >= 0xa8 && middle <= 0xab))
-        && isUtf8Continuation(text[pos + 2]);
-}
+using tess::lex::isMathOperator;
+using tess::lex::identifierWidth;
 
 bool isBlank(const std::string& text) {
     for (char ch : text) {
@@ -79,14 +41,29 @@ size_t quotedEnd(const std::string& text, size_t quote) {
     return k < text.size() ? k : std::string::npos;
 }
 
+size_t interpolationTokenEnd(const std::string& text, size_t k) {
+    if (text[k] == '"') return quotedEnd(text, k);
+    if (text[k] == '\'') {
+        const size_t close = k + (text[k + 1] == '\\' ? 3 : 2);
+        if (close < text.size() && text[close] == '\'') return close;
+    }
+    if (text[k] == '/' && text[k + 1] == '*') {
+        const size_t close = text.find("*/", k + 2);
+        if (close == std::string::npos) return close;
+        return close + 1;
+    }
+    return k;
+}
+
 size_t interpolationEnd(const std::string& text, size_t open) {
     int depth = 0;
     for (size_t k = open; k < text.size(); ++k) {
         const char ch = text[k];
         if (ch == '\n') return std::string::npos;
-        if (ch == '"') {
-            k = quotedEnd(text, k);
-            if (k == std::string::npos) return std::string::npos;
+        const size_t end = interpolationTokenEnd(text, k);
+        if (end != k) {
+            if (end == std::string::npos) return std::string::npos;
+            k = end;
             continue;
         }
         if (ch == '{') ++depth;
@@ -117,8 +94,8 @@ void splitFormatSpec(const std::string& text, std::string& expression, std::stri
     int depth = 0;
     for (size_t k = 0; k < text.size(); ++k) {
         const char ch = text[k];
-        if (ch == '"') {
-            const size_t end = quotedEnd(text, k);
+        const size_t end = interpolationTokenEnd(text, k);
+        if (end != k) {
             if (end == std::string::npos) return;
             k = end;
             continue;
@@ -361,7 +338,7 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
         splitFormatSpec(part.text, expressionText, spec);
         Lexer inner(expressionText);
         std::vector<Token> innerTokens = inner.tokenize();
-        if (!innerTokens.empty() && innerTokens.back().type == TokenType::END_OF_FILE) innerTokens.pop_back();
+        innerTokens.pop_back();
         push(TokenType::OPERATOR, "+");
         if (!spec.empty()) {
             push(TokenType::IDENTIFIER, "__fmt");
@@ -471,8 +448,8 @@ bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {
         advance();
     }
     else {
-        int len = 0;
-        if (!consumeUtf8CodePoint(source, position, &len)) {
+        const int len = identifierWidth(source, position);
+        if (!len) {
             return false;
         }
         advance(len);
@@ -486,8 +463,8 @@ bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {
         }
         if (ch >= 0x80) {
             if (isMathOperator(source, position)) break;
-            int len = 0;
-            if (!consumeUtf8CodePoint(source, position, &len)) {
+            const int len = identifierWidth(source, position);
+            if (!len) {
                 break;
             }
             advance(len);

@@ -19,6 +19,24 @@ def coverage_cases(folder, emit_ir):
             source = folder / f"{phase}_{name}.t"
             source.write_text(record["source"] + "\n", encoding="utf8")
             expected[source] = record["diagnostic"] if emit_ir or phase == "syntax" else None
+    for name, sequence in {
+        "orphan": "80", "overlong_two": "c0 80", "overlong_three": "e0 9f bf",
+        "surrogate": "ed a0 80", "overlong_four": "f0 8f bf bf", "out_of_range": "f4 90 80 80",
+        "invalid_lead": "f5 80 80 80", "bad_continuation": "e2 88 61", "truncated": "f0 90",
+    }.items():
+        source = folder / f"utf8_{name}.t"
+        prefix = b"val " if name == "orphan" else b"val x"
+        source.write_bytes(prefix + bytes.fromhex(sequence) + (b"" if name == "truncated" else b" = 1;"))
+        expected[source] = "Lexing failed: unknown token"
+    for name, suffix in (
+        ("dollar", "$"), ("interpolation", "${42"), ("block", "${42 /*"),
+    ):
+        source = folder / f"eof_{name}.t"
+        source.write_bytes(b'val a = "' + suffix.encode())
+        expected[source] = "Lexing failed: unknown token"
+    source = folder / "eof_nested_quote.t"
+    source.write_bytes(b'val a = "${42 + "abc\\')
+    expected[source] = "Expected expression"
     return expected
 
 

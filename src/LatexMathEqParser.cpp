@@ -1,4 +1,5 @@
 #include "LatexMathEqParser.h"
+#include "integer_literal.h"
 
 #include "BinaryExpressionNode.h"
 #include "FunctionCallNode.h"
@@ -16,6 +17,7 @@
 #include "ParameterNode.h"
 #include "ReturnStatementNode.h"
 
+#include <charconv>
 #include <iostream>
 
 std::unique_ptr<ASTNode> LatexMathEqParser::parse() {
@@ -23,7 +25,12 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parse() {
 		throw std::runtime_error("Unexpected end of input while parsing LaTeX expression.");
 	}
 
-	return parseExpr();
+	const auto delimiter = previous().value;
+	auto expression = parseExpr();
+	if ((delimiter == "$" || delimiter == "$$") && !check(TokenType::OPERATOR, delimiter)) {
+		throw std::runtime_error("Expected '" + delimiter + "' to close LaTeX expression.");
+	}
+	return expression;
 }
 
 bool LatexMathEqParser::isAtEnd() const {
@@ -52,6 +59,7 @@ const Token& LatexMathEqParser::previous() const {
 
 bool LatexMathEqParser::check(TokenType type, const std::string& value) const {
 	if (isAtEnd()) return false;
+	if (type == TokenType::OPERATOR && value == "_" && peek().type == TokenType::IDENTIFIER) return peek().value == "_";
 	if ((*tokens)[*position].type != type) return false;
 	if (!value.empty() && (*tokens)[*position].value != value) return false;
 	return true;
@@ -241,6 +249,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseRelational() {
 			check(TokenType::OPERATOR, ">") || check(TokenType::OPERATOR, "<=") ||
 			check(TokenType::OPERATOR, ">=") || check(TokenType::OPERATOR, "!=")) {
 			op = advance().value;
+			if (op == "=") op = "==";
 		}
 		// LaTeX 명령어 관계 연산자 (\leq, \geq, \neq, \approx 등)
 		else {
@@ -250,7 +259,11 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseRelational() {
 				cmd == "equiv" || cmd == "cong" || cmd == "ll" || cmd == "gg" ||
 				cmd == "doteq" || cmd == "asymp" || cmd == "propto") {
 				advance(); // consume '\'
-				op = advance().value; // consume command name
+				advance();
+				if (cmd == "leq") op = "<=";
+				else if (cmd == "geq") op = ">=";
+				else if (cmd == "neq") op = "!=";
+				else throw std::runtime_error("\\" + cmd + " is not supported in formulas yet.");
 			}
 			else {
 				break;
@@ -368,6 +381,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 		if (check(TokenType::OPERATOR, "^")) {
 			advance(); // consume '^'
 			auto exponent = parseArg();
+			if (exponent->nodeType == ASTNodeType::UNIT) throw std::runtime_error("Expected an exponent after '^'.");
 			// In math `^` is exponentiation; emit the power operator `**` (CSEC's `^` is bitwise XOR,
 			// which returns 0 on the floating-point operands typical of a formula).
 			node = std::make_unique<BinaryExpressionNode>(std::move(node), "**", std::move(exponent));
@@ -394,8 +408,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 				}
 			}
 			else {
-				// 일반적인 경우: 이항 연산으로 처리
-				node = std::make_unique<BinaryExpressionNode>(std::move(node), "_", std::move(subscript));
+				throw std::runtime_error("Expected a named value and a simple subscript in LaTeX expression.");
 			}
 		}
 		else {
@@ -420,22 +433,21 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 
 			// \left 구분자 처리
 			if (command == "left") {
-				// \left 뒤의 구분자 소비 (, [, {, |, .
-				if (!isAtEnd()) {
-					advance(); // consume delimiter
-				}
+				const auto opening = peek(0).value;
+				const std::string expected = opening == "(" ? ")" : opening == "[" ? "]" :
+					opening == "{" ? "}" : opening == "|" ? "|" : opening == "." ? "." : "";
+				if (expected.empty()) throw std::runtime_error("Expected a delimiter after \\left.");
+				advance();
 				auto expr = parseExpr();
-				// \right 소비
-				if (check(TokenType::OPERATOR, "\\")) {
-					std::string nextCmd = tryPeekLatexCommand();
-					if (nextCmd == "right") {
-						advance(); // consume '\'
-						advance(); // consume 'right'
-						if (!isAtEnd()) {
-							advance(); // consume delimiter ), ], }, |, .
-						}
-					}
+				if (tryPeekLatexCommand() != "right") throw std::runtime_error("Expected \\right after \\left.");
+				advance();
+				advance();
+				const auto closing = peek(0).value;
+				if ((closing != ")" && closing != "]" && closing != "}" && closing != "|" && closing != ".") ||
+					(opening != "." && closing != "." && closing != expected)) {
+					throw std::runtime_error("Mismatched delimiter after \\right.");
 				}
+				advance();
 				return expr;
 			}
 
@@ -534,7 +546,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				if (!match(TokenType::OPERATOR, "_")) throw std::runtime_error("\\lim needs a limit point, as in \\lim_{x=0}.");
 				auto point = parseArg(true);
 				auto* bound = dynamic_cast<BinaryExpressionNode*>(point.get());
-				auto* name = bound && bound->op == "=" ? dynamic_cast<IdentifierNode*>(bound->left.get()) : nullptr;
+				auto* name = bound && bound->op == "==" ? dynamic_cast<IdentifierNode*>(bound->left.get()) : nullptr;
 				if (!name) throw std::runtime_error("\\lim needs a limit point written as variable = value.");
 				static int limitCount = 0;
 				const std::string suffix = std::to_string(limitCount++);
@@ -574,6 +586,11 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				if (command == functionTwoArgSymbolTable[i]) {
 					auto firstArg = parseArg();
 					auto secondArg = parseArg();
+					if (firstArg->nodeType == ASTNodeType::UNIT ||
+						(secondArg->nodeType == ASTNodeType::UNIT && (command == "frac" || command == "pow" ||
+						 command == "arctan2" || command == "binom"))) {
+						throw std::runtime_error("Missing argument for \\" + command + ".");
+					}
 
 					auto node = std::make_unique<FunctionCallNode>();
 					node->functionName = command;
@@ -587,6 +604,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 			for (int i = 0; i < sizeof(functionOneArgSymbolTable) / sizeof(functionOneArgSymbolTable[0]); ++i) {
 				if (command == functionOneArgSymbolTable[i]) {
 					auto arg = parseArg();
+					if (arg->nodeType == ASTNodeType::UNIT) throw std::runtime_error("Missing argument for \\" + command + ".");
 
 					auto node = std::make_unique<FunctionCallNode>();
 					node->functionName = command;
@@ -637,85 +655,28 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 			// 집계 함수 처리 (sum, int, prod 등)
 			for (int i = 0; i < sizeof(aggregateFunctionSymbolTable) / sizeof(aggregateFunctionSymbolTable[0]); ++i) {
 				if (command == aggregateFunctionSymbolTable[i]) {
+					if (command != "sum" && command != "prod" && command != "int") {
+						throw std::runtime_error("\\" + command + " is not supported in formulas yet.");
+					}
+					std::unique_ptr<ASTNode> lower;
+					std::unique_ptr<ASTNode> upper;
+					while (check(TokenType::OPERATOR, "^") || check(TokenType::OPERATOR, "_")) {
+						auto& limit = advance().value == "^" ? upper : lower;
+						if (limit) throw std::runtime_error("Duplicate limit for \\" + command + ".");
+						limit = parseArg(true);
+					}
+					if (!lower || !upper) throw std::runtime_error("\\" + command + " needs a lower and an upper limit.");
+
 					if (command == "sum" || command == "prod") {
+						auto* binding = dynamic_cast<BinaryExpressionNode*>(lower.get());
+						if (!binding) throw std::runtime_error("Expected binary expression in lower limit.");
+						if (binding->op != "==") throw std::runtime_error("Expected '=' operator in lower limit.");
+						auto* name = dynamic_cast<IdentifierNode*>(binding->left.get());
+						if (!name) throw std::runtime_error("Expected identifier on the left side of '=' in lower limit.");
 						auto node = std::make_unique<ForStatementNode>();
-
-						// upper / lower limit 처리
-						std::unordered_map<std::string, std::unique_ptr<ASTNode>> argsMap;
-						argsMap["upper"] = nullptr;
-						argsMap["lower"] = nullptr;
-
-						while (check(TokenType::OPERATOR, "^") || check(TokenType::OPERATOR, "_")) {
-							if (match(TokenType::OPERATOR, "^")) {
-								argsMap["upper"] = parseArg(true);
-							}
-							else if (match(TokenType::OPERATOR, "_")) {
-								argsMap["lower"] = parseArg(true);
-							}
-						}
-
-						// lower limit에서 변수와 시작값 추출
-						std::unique_ptr<ASTNode> startExpr = nullptr;
-
-						if (argsMap["lower"]) {
-							if (argsMap["lower"]->nodeType == ASTNodeType::BINARY_EXPRESSION) {
-								auto* binExpr = dynamic_cast<BinaryExpressionNode*>(argsMap["lower"].get());
-								if (!binExpr) {
-									throw std::runtime_error("Failed to cast lower limit to BinaryExpressionNode.");
-								}
-								if (!binExpr->left || !binExpr->right) {
-									throw std::runtime_error("Expected 'variable = start' in lower limit.");
-								}
-								if (binExpr->op == "=") {
-									if (binExpr->left->nodeType == ASTNodeType::IDENTIFIER) {
-										auto* idNode = dynamic_cast<IdentifierNode*>(binExpr->left.get());
-										if (!idNode) {
-											throw std::runtime_error("Failed to cast left side of '=' to IdentifierNode.");
-										}
-										node->variable = idNode->value;
-										startExpr = std::move(binExpr->right);
-									}
-									else {
-										throw std::runtime_error("Expected identifier on the left side of '=' in lower limit.");
-									}
-								}
-								else {
-									throw std::runtime_error("Expected '=' operator in lower limit.");
-								}
-							}
-							else if (argsMap["lower"]->nodeType == ASTNodeType::FOR_STATEMENT) {
-								auto* forStmt = dynamic_cast<ForStatementNode*>(argsMap["lower"].get());
-								if (!forStmt) {
-									throw std::runtime_error("Failed to cast lower limit to ForStatementNode.");
-								}
-								node->variable = forStmt->variable;
-								startExpr = std::move(forStmt->iterableExpr);
-							}
-							else {
-								throw std::runtime_error("Expected binary expression in lower limit.");
-							}
-						}
-						else {
-							node->variable = "_";
-							startExpr = std::make_unique<UnitNode>();
-						}
-
-						// upper + lower를 RangeExpressionNode로 합침
-						if (argsMap["upper"] && startExpr) {
-							node->iterableExpr = std::make_unique<RangeExpressionNode>(
-								std::move(startExpr), std::move(argsMap["upper"]), true);
-							node->isRange = true;
-						}
-						else if (argsMap["upper"]) {
-							node->iterableExpr = std::move(argsMap["upper"]);
-						}
-						else if (startExpr) {
-							node->iterableExpr = std::move(startExpr);
-						}
-						else {
-							node->iterableExpr = std::make_unique<UnitNode>();
-						}
-
+						node->variable = name->value;
+						node->iterableExpr = std::make_unique<RangeExpressionNode>(std::move(binding->right), std::move(upper), true);
+						node->isRange = true;
 						static int accumulatorCount = 0;
 						const std::string accumulator = "__latex_" + command + "_" + std::to_string(accumulatorCount++);
 						auto step = std::make_unique<BinaryExpressionNode>(
@@ -735,76 +696,28 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 						aggregate->statements.push_back(std::make_unique<IdentifierNode>(accumulator));
 						return aggregate;
 					}
-					else if (command == "int") {
-						std::unique_ptr<ASTNode> lower;
-						std::unique_ptr<ASTNode> upper;
-						while (check(TokenType::OPERATOR, "^") || check(TokenType::OPERATOR, "_")) {
-							if (match(TokenType::OPERATOR, "^")) upper = parseArg(true);
-							else if (match(TokenType::OPERATOR, "_")) lower = parseArg(true);
-						}
-						if (!lower || !upper) throw std::runtime_error("\\int needs a lower and an upper limit.");
-						std::string variable = "x";
-						if (auto* bound = dynamic_cast<BinaryExpressionNode*>(lower.get()); bound && bound->op == "=") {
-							if (auto* name = dynamic_cast<IdentifierNode*>(bound->left.get())) {
-								variable = name->value;
-								lower = std::move(bound->right);
-							}
-						}
-						auto integrand = std::make_unique<LambdaExpressionNode>();
-						integrand->capturesByReference = true;
-						integrand->arguments.push_back(std::make_unique<ParameterNode>(variable, std::make_unique<BasicType>("Double")));
-						auto result = std::make_unique<ReturnStatementNode>();
-						result->expression = parseMultiplicative();
-						auto body = std::make_unique<BlockNode>();
-						body->statements.push_back(std::move(result));
-						integrand->body = std::move(body);
-						auto call = std::make_unique<FunctionCallNode>();
-						call->functionName = "integral";
-						call->arguments.push_back(std::move(integrand));
-						call->arguments.push_back(std::move(lower));
-						call->arguments.push_back(std::move(upper));
-						return call;
+					std::string variable = "x";
+					if (auto* bound = dynamic_cast<BinaryExpressionNode*>(lower.get()); bound && bound->op == "==") {
+						auto* name = dynamic_cast<IdentifierNode*>(bound->left.get());
+						if (!name) throw std::runtime_error("Expected identifier in integral lower limit.");
+						variable = name->value;
+						auto start = std::move(bound->right);
+						lower = std::move(start);
 					}
-					else if (command != "sum" && command != "prod") {
-						throw std::runtime_error("\\" + command + " is not supported in formulas yet.");
-					}
-					else {
-						auto node = std::make_unique<FunctionCallNode>();
-
-						node->functionName = command;
-
-						// upper / lower limit 처리
-						std::unordered_map<std::string, std::unique_ptr<ASTNode>> argsMap;
-						argsMap["upper"] = nullptr;
-						argsMap["lower"] = nullptr;
-
-						while (check(TokenType::OPERATOR, "^") || check(TokenType::OPERATOR, "_")) {
-							if (match(TokenType::OPERATOR, "^")) {
-								argsMap["upper"] = parseArg(true);
-							}
-							else if (match(TokenType::OPERATOR, "_")) {
-								argsMap["lower"] = parseArg(true);
-							}
-						}
-
-						if (argsMap["lower"]) {
-							node->arguments.push_back(std::move(argsMap["lower"]));
-						}
-						else {
-							node->arguments.push_back(std::make_unique<UnitNode>());
-						}
-
-						if (argsMap["upper"]) {
-							node->arguments.push_back(std::move(argsMap["upper"]));
-						}
-						else {
-							node->arguments.push_back(std::make_unique<UnitNode>());
-						}
-
-						node->arguments.push_back(parseSimpleExpr());
-
-						return node;
-					}
+					auto integrand = std::make_unique<LambdaExpressionNode>();
+					integrand->capturesByReference = true;
+					integrand->arguments.push_back(std::make_unique<ParameterNode>(variable, std::make_unique<BasicType>("Double")));
+					auto result = std::make_unique<ReturnStatementNode>();
+					result->expression = parseMultiplicative();
+					auto body = std::make_unique<BlockNode>();
+					body->statements.push_back(std::move(result));
+					integrand->body = std::move(body);
+					auto call = std::make_unique<FunctionCallNode>();
+					call->functionName = "integral";
+					call->arguments.push_back(std::move(integrand));
+					call->arguments.push_back(std::move(lower));
+					call->arguments.push_back(std::move(upper));
+					return call;
 				}
 			}
 
@@ -819,33 +732,18 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 		match(TokenType::EXPONENTIAL_LITERAL) || match(TokenType::HEX_LITERAL) ||
 		match(TokenType::BINARY_LITERAL) || match(TokenType::OCTAL_LITERAL)) {
 		// 숫자 리터럴 처리
-		double v = 0.0;
-
-		switch (previous().type) {
-		case TokenType::INTEGER_LITERAL:
-			v = (double)std::stoi(previous().value);
-			break;
-		case TokenType::FLOAT_LITERAL:
-			v = std::stod(previous().value);
-			break;
-		case TokenType::EXPONENTIAL_LITERAL:
-			v = std::stod(previous().value);
-			break;
-		case TokenType::HEX_LITERAL:
-			v = (double)std::stoul(previous().value, nullptr, 16);
-			break;
-		case TokenType::BINARY_LITERAL:
-			v = (double)std::stoul(previous().value, nullptr, 2);
-			break;
-		case TokenType::OCTAL_LITERAL:
-			v = (double)std::stoul(previous().value, nullptr, 8);
-			break;
-		default:
-			break;
+		const auto& token = previous();
+		if (token.type == TokenType::FLOAT_LITERAL || token.type == TokenType::EXPONENTIAL_LITERAL) {
+			return std::make_unique<ValueNode>(token.value, TokenType::FLOAT_LITERAL);
 		}
-
-		std::string value = std::to_string(v);
-		return std::make_unique<ValueNode>(value, TokenType::FLOAT_LITERAL);
+		const IntegerLiteral literal(token.type, token.value);
+		const int base = literal.base ? literal.base : (literal.digits[0] == '0' ? 8 : 10);
+		const auto end = token.value.data() + token.value.size();
+		unsigned long long value = 0;
+		auto parsed = std::from_chars(literal.digits, end, value, base);
+		if (parsed.ec == std::errc::result_out_of_range) throw std::runtime_error("Integer literal out of range in LaTeX expression.");
+		if (parsed.ec != std::errc{} || parsed.ptr != end) throw std::runtime_error("Invalid integer literal in LaTeX expression.");
+		return std::make_unique<ValueNode>(std::to_string(value), TokenType::FLOAT_LITERAL);
 	}
 	else if (match(TokenType::IDENTIFIER)) {
 		// 식별자 처리
@@ -858,13 +756,13 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseSimpleExpr() {
 	// 괄호 그룹: ( expr )
 	if (match(TokenType::OPERATOR, "(")) {
 		auto expr = parseExpr();
-		match(TokenType::OPERATOR, ")");
+		if (!match(TokenType::OPERATOR, ")")) throw std::runtime_error("Expected ')' in LaTeX expression.");
 		return expr;
 	}
 	// 중괄호 그룹: { expr }
 	else if (match(TokenType::OPERATOR, "{")) {
 		auto expr = parseExpr();
-		match(TokenType::OPERATOR, "}");
+		if (!match(TokenType::OPERATOR, "}")) throw std::runtime_error("Expected '}' in LaTeX expression.");
 		return expr;
 	}
 	// 단항 연산자: -, +
@@ -889,12 +787,12 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseArg(bool isBrace) {
 
 	if (match(TokenType::OPERATOR, "{")) {
 		auto expr = parseExpr();
-		match(TokenType::OPERATOR, "}");
+		if (!match(TokenType::OPERATOR, "}")) throw std::runtime_error("Expected '}' in LaTeX expression.");
 		return expr;
 	}
 	else if (match(TokenType::OPERATOR, "(")) {
 		auto expr = parseExpr();
-		match(TokenType::OPERATOR, ")");
+		if (!match(TokenType::OPERATOR, ")")) throw std::runtime_error("Expected ')' in LaTeX expression.");
 		return expr;
 	}
 	else {

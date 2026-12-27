@@ -11,22 +11,23 @@ Build the compiler with Clang source coverage enabled for the files below.
 Use `-fprofile-instr-generate -fcoverage-mapping` for compilation and link
 the profile runtime. Keep the native runtime beside the executable. Run from
 the project root. The report covers 17 translation units and the shared
-number scanner header.
+number and UTF-8 scanner headers.
 
 ```sh
-sources="lexer number_literal parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
+sources="lexer number_literal identifier_utf8 parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
 python tests/collect_branch_coverage.py path/to/tess .worklog/baseline.profdata --emit-ir --extended --baseline
 python tests/check_branch_coverage.py path/to/tess .worklog/baseline.profdata --report .worklog/baseline.json --sources $sources
 python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata --emit-ir --extended
 python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/branches.json --sources $sources
 ```
 
-The collector includes [17 positive programs](../tests/coverage/positive),
-[42 syntax errors](../tests/coverage/syntax.json) and
+The collector includes [29 positive programs](../tests/coverage/positive),
+[218 syntax errors](../tests/coverage/syntax.json),
+[9 malformed UTF-8 inputs and 4 truncated strings](../tests/collect_branch_coverage.py) and
 [14 semantic errors](../tests/coverage/semantic.json). It also verifies
 the expansion of the macro fixture against its expected output.
-In syntax-only mode, semantic errors must pass parsing. In IR mode, both
-negative groups require exit code 1, the specified diagnostic fragment and
+In syntax-only mode, semantic errors must pass parsing. In IR mode, all
+negative cases require exit code 1, the specified diagnostic fragment and
 no IR output. Positive fixtures must emit nonempty IR that exits with code
 zero. The execution profiles are kept separate from compilation counters.
 The console alias fixture compiles the input functions without reading stdin.
@@ -34,29 +35,41 @@ Memory-region probes contain invalid declarations only.
 
 ## Measurement
 
-The Windows clang-cl 22 probe used LLVM 23 libraries. The baseline of
-2,193 inputs included the extended generator suite. On the same binary,
-73 additional inputs brought the total to 2,266 and raised the rejection
-count from 565 to 621. Macro expansion was counted separately. The aggregate
-rejection count includes deliberate errors. The dedicated diagnostic tests
-check the reasons for rejection.
+The Windows clang-cl 22 probe used LLVM 23 libraries. Both columns use
+the same updated binary. The first used the collector and fixtures from
+`0da4bcf` (2,266 inputs, 621 rejected). The second used the expanded suite
+(2,467 inputs, 810 rejected). Each also checked one macro expansion.
+The `--baseline` option above omits all targeted fixtures, including those
+in the first column. The previous build's 4,624 front-end outcomes changed
+when the lexer and parser changed.
 
-| Area | Before | After | Remaining |
+| Area | Previous suite | Expanded suite | Remaining |
 | --- | ---: | ---: | ---: |
-| Lexer, number scanner and parser | 3,565 / 4,624 | 3,764 / 4,624 | 860 |
-| Type checker and seven IR generation files | 6,244 / 9,132 | 6,260 / 9,132 | 2,872 |
-| Total | 9,809 / 13,756 (71.31%) | 10,024 / 13,756 (72.87%) | 3,732 |
+| Front end | 3,795 / 4,678 (81.12%) | 4,096 / 4,678 (87.56%) | 582 |
+| Type checker and seven IR generation files | 6,260 / 9,132 (68.55%) | 6,264 / 9,132 (68.59%) | 2,868 |
+| Total | 10,055 / 13,810 (72.81%) | 10,360 / 13,810 (75.02%) | 3,450 |
 
-The 215 additional outcomes were in macro expansion (93), expression
-parsing (36), the main parser (31), LaTeX formulas (15), type checking
-(12), statements (11), the lexer (8), the number scanner (5) and
-`IfStatementNode` (4). The number scanner reached 114 of 114 outcomes.
-The new cases include invalid nested returns and match guards, duplicate
-typed macro parameters, a repeated metavariable used at the wrong depth,
-missing limit points, invalid lattice dimensions and overflow just beyond
-the maximum unsigned 1,024-bit value. The
-[constant branch fixture](../tests/coverage/positive/constexpr_branches.t)
-exercises both selected branches and a skipped branch with no `else`.
+| Front-end source | Previously missed | Still missed | Newly observed |
+| --- | ---: | ---: | ---: |
+| `macro_expander` | 183 | 126 | 57 |
+| `Expression` | 128 | 119 | 9 |
+| `parser` | 103 | 82 | 21 |
+| `macro_proc` | 78 | 68 | 10 |
+| `LatexMathEqParser` | 164 | 65 | 99 |
+| `Statement` | 100 | 45 | 55 |
+| `macro_parser` | 44 | 43 | 1 |
+| `Declaration` | 28 | 24 | 4 |
+| `lexer` | 39 | 10 | 29 |
+| `identifier_utf8` | 16 | 0 | 16 |
+| `number_literal` | 0 | 0 | 0 |
+
+The [identifier tests](../tests/coverage/positive/identifier_limits.t) cover
+valid scalar boundaries and characters next to the mathematical operator
+ranges. Byte fixtures exercise invalid encodings without a text decoder.
+The [formula tests](../tests/coverage/positive/latex_front_numbers.t) check
+numeric values and both directions of comparisons. The results of `\pm`
+and `\mp` still need a separate language design decision. Their existing
+behavior is unchanged.
 
 ## Review the remaining outcomes
 
@@ -68,9 +81,15 @@ their sum can differ from LLVM's official total.
 
 | Review label | Entries | Interpretation |
 | --- | ---: | --- |
-| `condition_not_observed` | 1,206 | The condition was never evaluated. Its reachability is unknown. |
-| `outcome_not_observed` | 2,329 | Another outcome ran. Check the missing direction and earlier guards. |
-| `shared_location` | 230 | Multiple branch records share a line and column. Inspect the instantiations before attributing a gap. |
+| `condition_not_observed` | 1,138 | The condition was never evaluated. Its reachability is unknown. |
+| `outcome_not_observed` | 2,133 | Another outcome ran. Check the missing direction and earlier guards. |
+| `shared_location` | 212 | Multiple branch records share a line and column. Inspect the instantiations before attributing a gap. |
+
+For example, `parseAnnotationStatement` in [Declaration.cpp](../src/Declaration.cpp)
+checks for an identifier or keyword before calling `parseAnnotationExpression`.
+This prevents the literal alternatives in [parser.cpp](../src/parser.cpp) from
+running through that caller. Keep these branches in the count until the
+grammar and the implementation are reconciled.
 
 The [type checker](../src/type_checker.cpp) rejects a resolved integer
 `match` guard before LLVM generation. The `match_guard` negative case

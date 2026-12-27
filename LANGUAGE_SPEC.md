@@ -1047,7 +1047,10 @@ Scalar integer literals accept binary, octal and hexadecimal prefixes in
 either case. Prefixes require digits of their base. A leading zero alone
 selects legacy octal when all digits are octal (`052 == 42`). Unprefixed
 digits including 8 or 9 are read in decimal (`08 == 8`). Non-type integer
-template arguments and constant evaluation follow these rules. Exponents
+template arguments, constant evaluation, lattice dimensions and integer
+literals in LaTeX expressions follow these rules. Integer template arguments
+must fit in a signed `Long`. Each lattice dimension and the accumulated atom
+and bond counts must fit in a nonnegative `Int`. Exponents
 must have at least one digit after the optional sign.
 
 A dot before a member name starts a separate token. For example, the
@@ -1484,8 +1487,10 @@ In a plain string literal, `${expr}` is replaced by `+ (expr) +`, and the litera
 first fragment (possibly `""`), so the result is a `String` whatever the type of `expr`.
 `${expr:spec}` stands for `+ __fmt(expr, "spec") +`, where `__fmt` is defined for `Int`, `Long`,
 `Double`, `Float`, `String`, `Bool` and `Char` by the runtime functions `csec_format_i64`,
-`csec_format_double` and `csec_format_string`. The spec is the first `:` outside brackets and string
-literals that is followed by a valid spec (see `docs/grammar.md` 1.2). Width and precision count
+`csec_format_double` and `csec_format_string`. Character literals and block comments inside an interpolation
+can contain braces and quotes without ending the expression. For example,
+`"${42 /* } */:>4d}"` produces `"  42"`. The spec starts at the first `:`
+outside brackets, quoted literals and block comments that is followed by a valid spec (see `docs/grammar.md` 1.2). Width and precision count
 Unicode code points.
 
 ### 19.8 Struct `copy`
@@ -1540,6 +1545,9 @@ program after expansion; identifiers written in a macro body show their expansio
 Built-ins: `stringify!(tokens)` (a string), `concat!(literals)` (a string), `line!()`, `column!()`
 (position of the outermost call), `file!()`, `compile_error!("message")`, `ident_concat!(a, b, ...)`
 (one identifier, with the hygiene of its first part), and `quote!(...)` (§20.3).
+
+`concat!` accepts an empty list or comma-separated literals with an optional
+trailing comma. Only numeric literals may have a leading minus sign.
 
 ### 20.2 Hygiene
 

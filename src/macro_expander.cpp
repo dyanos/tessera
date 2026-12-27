@@ -91,6 +91,19 @@ bool isTok(const Token& token, const char* value) {
     return token.type == TokenType::OPERATOR && token.value == value;
 }
 
+bool isNumericLiteral(TokenType type) {
+    return type == TokenType::INTEGER_LITERAL || type == TokenType::FLOAT_LITERAL ||
+           type == TokenType::EXPONENTIAL_LITERAL || type == TokenType::HEX_LITERAL ||
+           type == TokenType::BINARY_LITERAL || type == TokenType::OCTAL_LITERAL;
+}
+
+bool isMacroLiteral(const Token& t) {
+    return isNumericLiteral(t.type) || t.type == TokenType::STRING_LITERAL ||
+           t.type == TokenType::CHAR_LITERAL || t.type == TokenType::BOOLEAN_LITERAL ||
+           t.type == TokenType::REGEX_LITERAL ||
+           (t.type == TokenType::KEYWORD && (t.value == "true" || t.value == "false"));
+}
+
 bool sameToken(const Token& a, const Token& b) {
     if (a.type != b.type) return false;
     if (a.type == TokenType::IDENTIFIER) return baseName(a.value) == baseName(b.value);
@@ -541,13 +554,7 @@ private:
         case FragmentKind::Literal: {
             size_t k = pos;
             if (isTok(input[k], "-") && k + 1 < end) ++k;
-            TokenType ty = input[k].type;
-            bool literal = ty == TokenType::INTEGER_LITERAL || ty == TokenType::FLOAT_LITERAL ||
-                ty == TokenType::EXPONENTIAL_LITERAL || ty == TokenType::HEX_LITERAL || ty == TokenType::BINARY_LITERAL ||
-                ty == TokenType::OCTAL_LITERAL || ty == TokenType::STRING_LITERAL || ty == TokenType::CHAR_LITERAL ||
-                ty == TokenType::BOOLEAN_LITERAL || ty == TokenType::REGEX_LITERAL ||
-                (ty == TokenType::KEYWORD && (input[k].value == "true" || input[k].value == "false"));
-            if (!literal) return fail(pos, "expected a literal for '$" + n.name + "'");
+            if (!isMacroLiteral(input[k])) return fail(pos, "expected a literal for '$" + n.name + "'");
             taken = k - pos + 1;
             break;
         }
@@ -795,18 +802,20 @@ bool expandBuiltin(const std::string& name, const std::vector<Token>& input, con
     }
     if (name == "concat") {
         std::string text;
-        for (const auto& part : splitTopLevel(input, ",")) {
-            if (part.empty()) continue;
-            if (part.size() == 2 && isTok(part[0], "-")) {
-                text += "-" + part[1].value;
-                continue;
+        for (size_t i = 0; i < input.size();) {
+            const bool negative = isTok(input[i], "-");
+            if (negative) {
+                text += "-";
+                if (++i == input.size()) throw MacroError("concat! takes literals", callSite.line, callSite.column);
             }
-            if (part.size() != 1) throw MacroError("concat! takes literals", callSite.line, callSite.column);
-            const Token& t = part[0];
-            if (t.type == TokenType::IDENTIFIER || isOpenDelimiter(t) || t.type == TokenType::OPERATOR) {
+            const Token& t = input[i++];
+            if (negative ? !isNumericLiteral(t.type) : !isMacroLiteral(t)) {
                 throw MacroError("concat! takes literals, found '" + baseName(t.value) + "'", t.line, t.column);
             }
             text += t.value;
+            if (i < input.size() && !isTok(input[i++], ",")) {
+                throw MacroError("concat! takes literals", callSite.line, callSite.column);
+            }
         }
         out.push_back(make(TokenType::STRING_LITERAL, text));
         return true;

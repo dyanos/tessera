@@ -1,6 +1,7 @@
 #include "NativeRuntime.h"
 #include "script_engine.h"
 #include "number_literal.h"
+#include "identifier_utf8.h"
 
 #include <cmath>
 #include <cctype>

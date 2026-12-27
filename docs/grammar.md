@@ -514,6 +514,12 @@ value (after `=`, `(`, `,`, `:`, `[`, `<-`, or `return`); otherwise it is a bloc
 type is `Dict<K, V>`, with `K` and `V` the common types of its keys and values, or the declared
 type when it initializes an annotated declaration.
 
+In LaTeX expressions, `=` denotes equality. The commands `\leq`, `\geq`
+and `\neq` denote `<=`, `>=` and `!=`. Groups must close with a matching
+delimiter. Both limits of `\sum`, `\prod` and `\int` are required and may
+appear in either order. The lower limit of a sum or product binds a name
+as in `$\sum_{i=1}^{3} i$`.
+
 In `[n .. m]` the separator `..` takes precedence over a decimal point, so `[0..2]`
 produces `[0, 1, 2]`. Both bounds must be `Int` expressions. The array is empty when `n > m`.
 
