@@ -139,6 +139,10 @@
     "diagnostic": "Expected ')', but found ':'",
     "source": "def main(): Int { val msg = \"${1:}\"; return 0; }"
   },
+  "format_nested_colon": {
+    "diagnostic": "Expected ')', but found ':'",
+    "source": "val a = \"${(1:2)}\""
+  },
   "function_bad": {
     "diagnostic": "Expected type after ':'",
     "source": "def read(x: (Int,Int) => ): Int = 1"
@@ -182,6 +186,10 @@
   "interp_quotes": {
     "diagnostic": "Lexing failed: unknown token",
     "source": "def main(): Int { val s = \"a${\"oops\n\"; return 1; }"
+  },
+  "interpolation_bad_char": {
+    "diagnostic": "Expected expression",
+    "source": "val a = \"${'xx'}\""
   },
   "lambda_block": {
     "diagnostic": "Expected '{' after '->' in lambda expression",

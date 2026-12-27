@@ -22,8 +22,8 @@ python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --
 ```
 
 The collector includes [29 positive programs](../tests/coverage/positive),
-[218 syntax errors](../tests/coverage/syntax.json),
-[9 malformed UTF-8 inputs and 4 truncated strings](../tests/collect_branch_coverage.py) and
+[220 syntax errors](../tests/coverage/syntax.json),
+[9 malformed UTF-8 inputs and 7 truncated strings and a final line comment](../tests/collect_branch_coverage.py) and
 [14 semantic errors](../tests/coverage/semantic.json). It also verifies
 the expansion of the macro fixture against its expected output.
 In syntax-only mode, semantic errors must pass parsing. In IR mode, all
@@ -38,16 +38,16 @@ Memory-region probes contain invalid declarations only.
 The Windows clang-cl 22 probe used LLVM 23 libraries. Both columns use
 the same updated binary. The first used the collector and fixtures from
 `0da4bcf` (2,266 inputs, 621 rejected). The second used the expanded suite
-(2,467 inputs, 810 rejected). Each also checked one macro expansion.
+(2,473 inputs, 815 rejected). Each also checked one macro expansion.
 The `--baseline` option above omits all targeted fixtures, including those
 in the first column. The previous build's 4,624 front-end outcomes changed
 when the lexer and parser changed.
 
 | Area | Previous suite | Expanded suite | Remaining |
 | --- | ---: | ---: | ---: |
-| Front end | 3,795 / 4,678 (81.12%) | 4,096 / 4,678 (87.56%) | 582 |
+| Front end | 3,778 / 4,660 (81.07%) | 4,086 / 4,660 (87.68%) | 574 |
 | Type checker and seven IR generation files | 6,260 / 9,132 (68.55%) | 6,264 / 9,132 (68.59%) | 2,868 |
-| Total | 10,055 / 13,810 (72.81%) | 10,360 / 13,810 (75.02%) | 3,450 |
+| Total | 10,038 / 13,792 (72.78%) | 10,350 / 13,792 (75.04%) | 3,442 |
 
 | Front-end source | Previously missed | Still missed | Newly observed |
 | --- | ---: | ---: | ---: |
@@ -59,7 +59,7 @@ when the lexer and parser changed.
 | `Statement` | 100 | 45 | 55 |
 | `macro_parser` | 44 | 43 | 1 |
 | `Declaration` | 28 | 24 | 4 |
-| `lexer` | 39 | 10 | 29 |
+| `lexer` | 38 | 2 | 36 |
 | `identifier_utf8` | 16 | 0 | 16 |
 | `number_literal` | 0 | 0 | 0 |
 
@@ -82,7 +82,7 @@ their sum can differ from LLVM's official total.
 | Review label | Entries | Interpretation |
 | --- | ---: | --- |
 | `condition_not_observed` | 1,138 | The condition was never evaluated. Its reachability is unknown. |
-| `outcome_not_observed` | 2,133 | Another outcome ran. Check the missing direction and earlier guards. |
+| `outcome_not_observed` | 2,125 | Another outcome ran. Check the missing direction and earlier guards. |
 | `shared_location` | 212 | Multiple branch records share a line and column. Inspect the instantiations before attributing a gap. |
 
 For example, `parseAnnotationStatement` in [Declaration.cpp](../src/Declaration.cpp)

@@ -1491,7 +1491,9 @@ first fragment (possibly `""`), so the result is a `String` whatever the type of
 can contain braces and quotes without ending the expression. For example,
 `"${42 /* } */:>4d}"` produces `"  42"`. The spec starts at the first `:`
 outside brackets, quoted literals and block comments that is followed by a valid spec (see `docs/grammar.md` 1.2). Width and precision count
-Unicode code points.
+Unicode code points. A fill character followed by an alignment marker belongs
+to the format spec even when it is a brace or a quote. For example,
+`"${42:{>4d}"` produces `"{{42"` and `"${42:}<4d}"` produces `"42}}"`.
 
 ### 19.8 Struct `copy`
 

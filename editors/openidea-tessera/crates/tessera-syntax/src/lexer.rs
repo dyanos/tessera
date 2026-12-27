@@ -152,6 +152,33 @@ fn scan_number(bytes: &[u8]) -> (TokKind, usize) {
     (TokKind::Float, p)
 }
 
+fn has_format_fill(bytes: &[u8]) -> bool {
+    if !matches!(bytes.get(1), Some(b'<' | b'>' | b'^')) {
+        return false;
+    }
+    let mut i = 2;
+    if matches!(bytes.get(i), Some(b'+' | b' ')) {
+        i += 1;
+    }
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+    }
+    if bytes.get(i).is_some_and(|b| b"dxXobfFeEgGs%".contains(b)) {
+        i += 1;
+    }
+    bytes.get(i) == Some(&b'}')
+}
+
 fn interpolation_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
     let mut stack = vec![b'}'];
     while let Some(&b) = bytes.get(pos) {
@@ -174,6 +201,12 @@ fn interpolation_end(bytes: &[u8], mut pos: usize) -> Option<usize> {
             match b {
                 b'"' => stack.push(b'"'),
                 b'{' => stack.push(b'}'),
+                b'(' => stack.push(b')'),
+                b'[' => stack.push(b']'),
+                b':' if (stack.len() == 1 || stack[stack.len() - 2] == b'"')
+                    && has_format_fill(&bytes[pos + 1..]) => {
+                    pos += 1;
+                }
                 b'\'' => {
                     let end = pos + if bytes.get(pos + 1) == Some(&b'\\') { 3 } else { 2 };
                     if bytes.get(end) == Some(&b'\'') {
@@ -444,7 +477,8 @@ mod tests {
 
     #[test]
     fn quoted_interpolation_tokens() {
-        for src in [r#""${'"'}""#, r#""${42 /* " } */:d}""#, r#""${"a${1}"}""#] {
+        for src in [r#""${'"'}""#, r#""${42 /* " } */:d}""#, r#""${"a${1}"}""#,
+                    r#""${42:{>4d}""#, r#""${42:}<4d}""#, r#""${42:">4d}""#] {
             assert_eq!(kinds(src), vec![(TokKind::Str, src)]);
         }
     }
