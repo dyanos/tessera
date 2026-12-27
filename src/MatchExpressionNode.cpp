@@ -1,6 +1,7 @@
 #include "codegen.h"
 
 #include "MatchExpressionNode.h"
+#include "match_codegen_internal.h"
 #include "ASTVisitor.h"
 #include "UnitNode.h"
 #include "ValueNode.h"
@@ -40,18 +41,14 @@ llvm::Function* getOrCreateStringMatchRuntime(
         cg.module.get());
 }
 
-llvm::Value* asCStringPointer(CodeGenerator& cg, llvm::Value* value) {
+void emitNoMatch(CodeGenerator& cg) {
+    cg.requireSystemNative();
     auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    if (!value) {
-        return llvm::ConstantPointerNull::get(i8PtrTy);
-    }
-    if (value->getType() == i8PtrTy) {
-        return value;
-    }
-    if (value->getType()->isPointerTy()) {
-        return cg.builder.CreateBitCast(value, i8PtrTy, "match.str.ptr");
-    }
-    return llvm::ConstantPointerNull::get(i8PtrTy);
+    auto failFn = cg.module->getOrInsertFunction("csec_assert_fail",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(cg.context), {i8PtrTy, i8PtrTy}, false));
+    cg.builder.CreateCall(failFn, {llvm::ConstantPointerNull::get(i8PtrTy),
+                                   cg.builder.CreateGlobalString("no case of the match matched the value")});
+    cg.builder.CreateUnreachable();
 }
 }
 
@@ -59,8 +56,7 @@ void MatchExpressionNode::accept(ASTVisitor& visitor) {
     visitor.visit(*this);
 }
 
-namespace {
-using ValueRef = std::function<std::unique_ptr<ASTNode>()>;
+namespace match_detail {
 
 llvm::Value* toCondition(CodeGenerator& cg, llvm::Value* value) {
     if (!value) return nullptr;
@@ -91,13 +87,20 @@ bool emitPatternTest(CodeGenerator& cg, PatternNode& pattern, const ValueRef& re
         case PatternNode::Kind::Binding:
             return true;
         case PatternNode::Kind::Literal: {
+            if (!pattern.literal) {
+                cg.error("missing match literal");
+                return false;
+            }
             auto* literal = dynamic_cast<ValueNode*>(pattern.literal.get());
             if (literal && literal->valueType == TokenType::REGEX_LITERAL) {
                 auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
                 auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
                 llvm::Value* subject = ref()->codegen();
                 llvm::Value* regex = literal->codegen();
-                if (!subject || !regex) return false;
+                if (!subject || !regex || !subject->getType()->isPointerTy() || !regex->getType()->isPointerTy()) {
+                    cg.error("regex patterns require a string subject and pattern");
+                    return false;
+                }
                 cg.requireSystemNative();
                 auto fn = cg.module->getOrInsertFunction("csec_string_regex_match", llvm::FunctionType::get(i32Ty, {i8PtrTy, i8PtrTy}, false));
                 llvm::Value* raw = cg.builder.CreateCall(fn, {subject, regex}, "match.regex");
@@ -118,34 +121,42 @@ bool emitPatternTest(CodeGenerator& cg, PatternNode& pattern, const ValueRef& re
             llvm::Value* tag = tagAccess.codegen();
             if (!tag) return false;
             branchOn(cg.builder.CreateICmpEQ(tag, llvm::ConstantInt::get(tag->getType(), pattern.tag), "match.variant"));
-            for (size_t k = 0; k < pattern.subpatterns.size() && k < pattern.fieldNames.size(); ++k) {
-                if (!pattern.subpatterns[k] || pattern.subpatterns[k]->isIrrefutable()) continue;
-                if (!emitPatternTest(cg, *pattern.subpatterns[k], fieldOf(ref, pattern.fieldNames[k]), fail)) return false;
-            }
-            return true;
+            return emitPayloadTests(cg, pattern, ref, fail);
         }
+        default:
+            cg.error("invalid match pattern kind");
+            return false;
+    }
+}
+
+bool emitPayloadTests(CodeGenerator& cg, PatternNode& pattern, const ValueRef& ref, llvm::BasicBlock* fail) {
+    if (pattern.subpatterns.size() > pattern.fieldNames.size()) {
+        cg.error("match pattern has more payloads than fields");
+        return false;
+    }
+    for (size_t k = 0; k < pattern.subpatterns.size(); ++k) {
+        if (!pattern.subpatterns[k] || pattern.subpatterns[k]->isIrrefutable()) continue;
+        if (!emitPatternTest(cg, *pattern.subpatterns[k], fieldOf(ref, pattern.fieldNames[k]), fail)) return false;
     }
     return true;
 }
 
 // Declares the variables `pattern` binds, reading them from the value `ref` denotes.
-bool emitPatternBindings(PatternNode& pattern, const ValueRef& ref) {
+void emitPatternBindings(PatternNode& pattern, const ValueRef& ref) {
     if (pattern.kind == PatternNode::Kind::Binding) {
         VariableDeclarationNode binding(pattern.name, pattern.valueType ? pattern.valueType->clone() : std::make_unique<UnknownType>(),
                                         ref(), false);
         binding.hasExplicitType = pattern.valueType && pattern.valueType->getKind() != Type::Kind::UNKNOWN;
         binding.borrowsValue = true;
         binding.codegen();
-        return true;
+        return;
     }
     if (pattern.kind == PatternNode::Kind::Variant) {
-        for (size_t k = 0; k < pattern.subpatterns.size() && k < pattern.fieldNames.size(); ++k) {
-            if (pattern.subpatterns[k] && !emitPatternBindings(*pattern.subpatterns[k], fieldOf(ref, pattern.fieldNames[k]))) {
-                return false;
-            }
+        const auto count = std::min(pattern.subpatterns.size(), pattern.fieldNames.size());
+        for (size_t k = 0; k < count; ++k) {
+            if (pattern.subpatterns[k]) emitPatternBindings(*pattern.subpatterns[k], fieldOf(ref, pattern.fieldNames[k]));
         }
     }
-    return true;
 }
 }  // namespace
 
@@ -154,6 +165,7 @@ bool emitPatternBindings(PatternNode& pattern, const ValueRef& ref) {
 // and evaluates its result. A value no case matches stops the program.
 llvm::Value* MatchExpressionNode::codegenResolved() {
     auto& cg = CodeGenerator::getInstance();
+    using namespace match_detail;
     static int counter = 0;
     auto valueType = expression ? stripBorrow(expression->getType()) : nullptr;
     if (!valueType || valueType->getKind() == Type::Kind::UNKNOWN) {
@@ -172,7 +184,10 @@ llvm::Value* MatchExpressionNode::codegenResolved() {
     llvm::Type* resultLLVMType = nullptr;
     if (type && type->getKind() != Type::Kind::UNKNOWN && !type->isVoidTy() && type->getName() != "Unit") {
         resultLLVMType = getABIStorageType(type.get());
-        if (resultLLVMType && resultLLVMType->isVoidTy()) resultLLVMType = nullptr;
+        if (!resultLLVMType) {
+            cg.error("cannot determine the LLVM type of the match result");
+            return nullptr;
+        }
     }
     std::vector<std::pair<llvm::Value*, llvm::BasicBlock*>> incoming;
 
@@ -195,7 +210,7 @@ llvm::Value* MatchExpressionNode::codegenResolved() {
         cg.symbolTable.enterScope();
         // Bindings alias parts of the matched value, which keeps ownership of them: no drops here.
         cg.enterCleanupScope();
-        if (!emitPatternBindings(*first, ref)) return nullptr;
+        emitPatternBindings(*first, ref);
         cg.exitCleanupScope();
         if (guards[i]) {
             llvm::Value* condition = toCondition(cg, guards[i]->codegen());
@@ -229,13 +244,7 @@ llvm::Value* MatchExpressionNode::codegenResolved() {
     }
 
     // No case matched.
-    cg.requireSystemNative();
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto failFn = cg.module->getOrInsertFunction("csec_assert_fail",
-        llvm::FunctionType::get(llvm::Type::getVoidTy(cg.context), {i8PtrTy, i8PtrTy}, false));
-    cg.builder.CreateCall(failFn, {llvm::ConstantPointerNull::get(i8PtrTy),
-                                   cg.builder.CreateGlobalString("no case of the match matched the value")});
-    cg.builder.CreateUnreachable();
+    emitNoMatch(cg);
 
     cg.builder.SetInsertPoint(mergeBB);
     if (mergeBB->hasNPredecessors(0)) {
@@ -260,7 +269,7 @@ llvm::Value* MatchExpressionNode::codegen() {
     }
 
     auto* currentBlock = cg.builder.GetInsertBlock();
-    if (!currentBlock) {
+    if (!currentBlock || csec_llvm::terminatorOrNull(currentBlock)) {
         return nullptr;
     }
 
@@ -277,60 +286,78 @@ llvm::Value* MatchExpressionNode::codegen() {
         phi = llvm::PHINode::Create(resultLLVMType, static_cast<unsigned>(cases.size()), "match.result", mergeBB);
     }
 
+    llvm::BasicBlock* unmatched = mergeBB;
+    if (phi) {
+        unmatched = llvm::BasicBlock::Create(cg.context, "match.unmatched", function);
+        cg.builder.SetInsertPoint(unmatched);
+        emitNoMatch(cg);
+    }
     llvm::BasicBlock* nextTestBB = currentBlock;
 
+    if (cases.empty()) {
+        cg.builder.SetInsertPoint(currentBlock);
+        cg.builder.CreateBr(unmatched);
+    }
     for (size_t i = 0; i < cases.size(); ++i) {
         auto& casePair = cases[i];
         auto* caseBB = llvm::BasicBlock::Create(cg.context, "match.case", function);
         const bool isWildcard = dynamic_cast<UnitNode*>(casePair.first.get()) != nullptr;
         llvm::BasicBlock* nextBB = (i + 1 < cases.size())
             ? llvm::BasicBlock::Create(cg.context, "match.next", function)
-            : mergeBB;
+            : unmatched;
 
         cg.builder.SetInsertPoint(nextTestBB);
-        if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
-            if (isWildcard) {
-                cg.builder.CreateBr(caseBB);
+        if (isWildcard) {
+            cg.builder.CreateBr(caseBB);
+        }
+        else {
+            llvm::Value* caseValue = casePair.first ? casePair.first->codegen() : nullptr;
+            if (!caseValue) {
+                return nullptr;
             }
-            else {
-                llvm::Value* caseValue = casePair.first ? casePair.first->codegen() : nullptr;
-                if (!caseValue) {
+
+            llvm::Value* condition = nullptr;
+            auto* patternValue = dynamic_cast<ValueNode*>(casePair.first.get());
+            const bool isStringPattern = patternValue &&
+                (patternValue->valueType == TokenType::STRING_LITERAL ||
+                 patternValue->valueType == TokenType::REGEX_LITERAL);
+            if (isStringPattern) {
+                auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
+                auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
+                const char* runtimeName = patternValue->valueType == TokenType::REGEX_LITERAL
+                    ? "csec_string_regex_match"
+                    : "csec_string_equals";
+                if (matchValue->getType() != i8PtrTy || caseValue->getType() != i8PtrTy) {
+                    cg.error("string patterns require a string subject and pattern");
                     return nullptr;
                 }
-
-                llvm::Value* condition = nullptr;
-                auto* patternValue = dynamic_cast<ValueNode*>(casePair.first.get());
-                const bool isStringPattern = patternValue &&
-                    (patternValue->valueType == TokenType::STRING_LITERAL ||
-                     patternValue->valueType == TokenType::REGEX_LITERAL);
-                if (isStringPattern) {
-                    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-                    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-                    const char* runtimeName = patternValue->valueType == TokenType::REGEX_LITERAL
-                        ? "csec_string_regex_match"
-                        : "csec_string_equals";
-                    llvm::Value* raw = cg.builder.CreateCall(
-                        getOrCreateStringMatchRuntime(cg, runtimeName, i32Ty, i8PtrTy),
-                        { asCStringPointer(cg, matchValue), asCStringPointer(cg, caseValue) },
-                        "match.str.raw");
-                    condition = cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32Ty, 0), "match.cond");
-                }
-                else {
-                    condition = cg.builder.CreateICmpEQ(matchValue, caseValue, "match.cond");
-                }
-                cg.builder.CreateCondBr(condition, caseBB, nextBB);
+                llvm::Value* raw = cg.builder.CreateCall(
+                    getOrCreateStringMatchRuntime(cg, runtimeName, i32Ty, i8PtrTy),
+                    { matchValue, caseValue },
+                    "match.str.raw");
+                condition = cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32Ty, 0), "match.cond");
             }
+            else {
+                if (matchValue->getType() != caseValue->getType() ||
+                    !matchValue->getType()->isIntOrPtrTy()) {
+                    cg.error("cannot compare the matched value with a pattern");
+                    return nullptr;
+                }
+                condition = cg.builder.CreateICmpEQ(matchValue, caseValue, "match.cond");
+            }
+            cg.builder.CreateCondBr(condition, caseBB, nextBB);
         }
 
         cg.builder.SetInsertPoint(caseBB);
         llvm::Value* caseResult = casePair.second ? casePair.second->codegen() : nullptr;
-        if (!caseResult && phi) {
-            return nullptr;
-        }
-
         auto* finishedCaseBB = cg.builder.GetInsertBlock();
         if (!csec_llvm::terminatorOrNull(finishedCaseBB)) {
             if (phi) {
+                caseResult = coerceValueToLLVMType(caseResult, resultLLVMType);
+                if (!caseResult || caseResult->getType() != resultLLVMType) {
+                    cg.error("match case result has an unexpected type");
+                    return nullptr;
+                }
                 phi->addIncoming(caseResult, finishedCaseBB);
             }
             cg.builder.CreateBr(mergeBB);
@@ -340,5 +367,10 @@ llvm::Value* MatchExpressionNode::codegen() {
     }
 
     cg.builder.SetInsertPoint(mergeBB);
+    if (mergeBB->hasNPredecessors(0)) {
+        if (phi) phi->eraseFromParent();
+        cg.builder.CreateUnreachable();
+        return nullptr;
+    }
     return phi;
 }

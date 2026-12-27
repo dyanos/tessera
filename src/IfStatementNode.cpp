@@ -46,7 +46,7 @@ llvm::Value* IfStatementNode::codegen() {
             conditionValue, llvm::ConstantPointerNull::get(static_cast<llvm::PointerType*>(conditionValue->getType())), "ifcond");
     }
     else if (!conditionValue->getType()->isIntegerTy(1)) {
-        std::cerr << "Error: Condition is not a boolean expression." << std::endl;
+        cg.error("Condition is not a boolean expression.");
         return nullptr;
     }
 

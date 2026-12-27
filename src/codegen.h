@@ -220,6 +220,7 @@ private:
     std::vector<std::string> dictProducerNames;
     bool dictProducersMarked = false;
     bool transferTemporary(llvm::Value* value);
+    friend struct CleanupTestAccess;
     void onInstructionInserted(llvm::Instruction* inst);
     llvm::FunctionCallee rcFunction(const char* name);
     void emitStringSlotRelease(llvm::AllocaInst* slot);

@@ -13,7 +13,7 @@ from run_selfhost_parity import ROOT, TESTS, check_expansion, grammar_cases
 def coverage_cases(folder, emit_ir):
     suite = TESTS / "coverage"
     expected = {source: None for source in (suite / "positive").glob("*.t")}
-    for phase in ("syntax", "semantic"):
+    for phase in ("syntax", "semantic", "diagnostics"):
         records = json.loads((suite / f"{phase}.json").read_text(encoding="utf8"))
         for name, record in records.items():
             source = folder / f"{phase}_{name}.t"

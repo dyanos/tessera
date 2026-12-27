@@ -60,12 +60,6 @@ bool onlyOwningUses(const std::string& name, const std::string& className,
         ast_walk::forEachChild(node, [&](ASTNode* child, std::unique_ptr<ASTNode>*) { visit(child, node); });
     };
     for (size_t i = from; i < statements.size() && safe; ++i) visit(statements[i].get(), nullptr);
-    // The block's value is its last statement: a bare `x` there hands the object out.
-    if (safe && !statements.empty()) {
-        if (auto* id = dynamic_cast<IdentifierNode*>(statements.back().get())) {
-            if (id->value == name) safe = false;
-        }
-    }
     return safe;
 }
 bool isTensorBorrowingBuiltin(const std::string& functionName) {

@@ -28,7 +28,7 @@ llvm::Value* ReturnStatementNode::codegen() {
     }
     else {
         if (!returnValue) {
-            std::cerr << "Error: Return statement with no value in function returning non-void type" << std::endl;
+            cg.error("Return statement with no value in function returning non-void type");
             return nullptr;
         }
 
@@ -41,8 +41,8 @@ llvm::Value* ReturnStatementNode::codegen() {
         }
 
         returnValue = coerceValueToLLVMType(returnValue, returnType);
-        if (!returnValue || returnValue->getType() != returnType) {
-            std::cerr << "Error: Return value type does not match function return type" << std::endl;
+        if (returnValue->getType() != returnType) {
+            cg.error("Return value type does not match function return type");
             return nullptr;
         }
 

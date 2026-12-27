@@ -6,7 +6,7 @@
 #include "verifier.h"
 #include "dict_support.h"
 
-#include "FunctionCallNode.h"
+#include "call_ir_internal.h"
 #include "FunctionDeclarationNode.h"
 #include "ParameterNode.h"
 #include "ASTVisitor.h"
@@ -31,7 +31,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/DataLayout.h>
 
-namespace {
+namespace call_ir {
 bool isMathFallbackFunction(const std::string& name) {
     static const char* names[] = {
         "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
@@ -150,10 +150,6 @@ bool isNativeScalarMathFunction(const std::string& name) {
     return false;
 }
 
-llvm::Value* cString(CodeGenerator& cg, const std::string& value, const std::string& name = "cstr") {
-    return cg.builder.CreateGlobalString(value, name);
-}
-
 llvm::Function* getOrCreateRuntimeFunction(
     CodeGenerator& cg,
     const std::string& name,
@@ -165,67 +161,6 @@ llvm::Function* getOrCreateRuntimeFunction(
     }
     auto* functionTy = llvm::FunctionType::get(returnType, paramTypes, false);
     return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, name, cg.module.get());
-}
-
-llvm::Function* getOrCreateUnaryDoubleFunction(CodeGenerator& cg, const std::string& cName) {
-    if (auto* function = cg.module->getFunction(cName)) {
-        return function;
-    }
-    auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
-    auto* functionTy = llvm::FunctionType::get(f64Ty, {f64Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, cName, cg.module.get());
-}
-
-llvm::Function* getOrCreateBinaryDoubleFunction(CodeGenerator& cg, const std::string& cName) {
-    if (auto* function = cg.module->getFunction(cName)) {
-        return function;
-    }
-    auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
-    auto* functionTy = llvm::FunctionType::get(f64Ty, {f64Ty, f64Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, cName, cg.module.get());
-}
-
-llvm::Function* getOrCreateGcdI64(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("__csec_gcd_i64")) {
-        return function;
-    }
-
-    auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
-    auto* functionTy = llvm::FunctionType::get(i64Ty, {i64Ty, i64Ty}, false);
-    auto* function = llvm::Function::Create(functionTy, llvm::Function::InternalLinkage, "__csec_gcd_i64", cg.module.get());
-    auto* entryBB = llvm::BasicBlock::Create(cg.context, "entry", function);
-    auto* loopBB = llvm::BasicBlock::Create(cg.context, "loop", function);
-    auto* bodyBB = llvm::BasicBlock::Create(cg.context, "body", function);
-    auto* exitBB = llvm::BasicBlock::Create(cg.context, "exit", function);
-
-    llvm::IRBuilder<> builder(cg.context);
-    auto args = function->arg_begin();
-    llvm::Value* aArg = &*args++;
-    llvm::Value* bArg = &*args++;
-
-    builder.SetInsertPoint(entryBB);
-    llvm::Value* zero = llvm::ConstantInt::get(i64Ty, 0);
-    llvm::Value* aAbs = builder.CreateSelect(builder.CreateICmpSLT(aArg, zero), builder.CreateNeg(aArg), aArg, "a.abs");
-    llvm::Value* bAbs = builder.CreateSelect(builder.CreateICmpSLT(bArg, zero), builder.CreateNeg(bArg), bArg, "b.abs");
-    builder.CreateBr(loopBB);
-
-    builder.SetInsertPoint(loopBB);
-    auto* xPhi = builder.CreatePHI(i64Ty, 2, "x");
-    auto* yPhi = builder.CreatePHI(i64Ty, 2, "y");
-    builder.CreateCondBr(builder.CreateICmpEQ(yPhi, zero), exitBB, bodyBB);
-
-    builder.SetInsertPoint(bodyBB);
-    llvm::Value* rem = builder.CreateSRem(xPhi, yPhi, "rem");
-    builder.CreateBr(loopBB);
-
-    xPhi->addIncoming(aAbs, entryBB);
-    xPhi->addIncoming(yPhi, bodyBB);
-    yPhi->addIncoming(bAbs, entryBB);
-    yPhi->addIncoming(rem, bodyBB);
-
-    builder.SetInsertPoint(exitBB);
-    builder.CreateRet(xPhi);
-    return function;
 }
 
 llvm::Value* coerceMathValueToDouble(CodeGenerator& cg, llvm::Value* value) {
@@ -240,7 +175,6 @@ llvm::Value* coerceMathValueToDouble(CodeGenerator& cg, llvm::Value* value) {
 llvm::Value* coerceMathValueToI64(CodeGenerator& cg, llvm::Value* value) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     if (!value) return llvm::ConstantInt::get(i64Ty, 0);
-    if (value->getType() == i64Ty) return value;
     if (value->getType()->isIntegerTy()) {
         unsigned bits = value->getType()->getIntegerBitWidth();
         if (bits < 64) return cg.builder.CreateSExt(value, i64Ty, "math.sext");
@@ -249,120 +183,6 @@ llvm::Value* coerceMathValueToI64(CodeGenerator& cg, llvm::Value* value) {
     }
     if (value->getType()->isFloatingPointTy()) return cg.builder.CreateFPToSI(value, i64Ty, "math.fptosi");
     return llvm::ConstantInt::get(i64Ty, 0);
-}
-
-llvm::Function* getOrCreatePrintf(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("printf")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt32Ty(cg.context), {i8PtrTy}, true);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "printf", cg.module.get());
-}
-
-llvm::Function* getOrCreateScanf(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("scanf")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt32Ty(cg.context), {i8PtrTy}, true);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "scanf", cg.module.get());
-}
-
-llvm::Function* getOrCreateGetchar(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("getchar")) {
-        return function;
-    }
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt32Ty(cg.context), {}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "getchar", cg.module.get());
-}
-
-llvm::Function* getOrCreateStrlen(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("strlen")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt64Ty(cg.context), {i8PtrTy}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "strlen", cg.module.get());
-}
-
-llvm::Function* getOrCreateWSAStartup(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("WSAStartup")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(
-        llvm::Type::getInt32Ty(cg.context),
-        {llvm::Type::getInt16Ty(cg.context), i8PtrTy},
-        false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "WSAStartup", cg.module.get());
-}
-
-llvm::Function* getOrCreateSocket(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("socket")) {
-        return function;
-    }
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt64Ty(cg.context), {i32Ty, i32Ty, i32Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "socket", cg.module.get());
-}
-
-llvm::Function* getOrCreateInetAddr(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("inet_addr")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt32Ty(cg.context), {i8PtrTy}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "inet_addr", cg.module.get());
-}
-
-llvm::Function* getOrCreateHtons(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("htons")) {
-        return function;
-    }
-    auto* i16Ty = llvm::Type::getInt16Ty(cg.context);
-    auto* functionTy = llvm::FunctionType::get(i16Ty, {i16Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "htons", cg.module.get());
-}
-
-llvm::Function* getOrCreateConnect(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("connect")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* functionTy = llvm::FunctionType::get(
-        llvm::Type::getInt32Ty(cg.context),
-        {llvm::Type::getInt64Ty(cg.context), i8PtrTy, llvm::Type::getInt32Ty(cg.context)},
-        false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "connect", cg.module.get());
-}
-
-llvm::Function* getOrCreateSend(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("send")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* functionTy = llvm::FunctionType::get(i32Ty, {llvm::Type::getInt64Ty(cg.context), i8PtrTy, i32Ty, i32Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "send", cg.module.get());
-}
-
-llvm::Function* getOrCreateRecv(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("recv")) {
-        return function;
-    }
-    auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* functionTy = llvm::FunctionType::get(i32Ty, {llvm::Type::getInt64Ty(cg.context), i8PtrTy, i32Ty, i32Ty}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "recv", cg.module.get());
-}
-
-llvm::Function* getOrCreateCloseSocket(CodeGenerator& cg) {
-    if (auto* function = cg.module->getFunction("closesocket")) {
-        return function;
-    }
-    auto* functionTy = llvm::FunctionType::get(llvm::Type::getInt32Ty(cg.context), {llvm::Type::getInt64Ty(cg.context)}, false);
-    return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, "closesocket", cg.module.get());
 }
 
 llvm::Value* asCStringPointer(CodeGenerator& cg, llvm::Value* value) {
@@ -375,43 +195,9 @@ llvm::Value* asCStringPointer(CodeGenerator& cg, llvm::Value* value) {
         return value;
     }
     if (value->getType()->isPointerTy()) {
-        return cg.builder.CreateBitCast(value, i8PtrTy, "str.ptr");
+        return cg.builder.CreateAddrSpaceCast(value, i8PtrTy, "str.ptr");
     }
     return llvm::ConstantPointerNull::get(i8PtrTy);
-}
-
-llvm::Value* coercePrintfValue(CodeGenerator& cg, llvm::Value* value, const Type* type) {
-    if (!value || !type) return value;
-    if (type->isStringTy()) {
-        return asCStringPointer(cg, value);
-    }
-    if (type->isCharTy()) {
-        return value->getType()->isIntegerTy(32) ? value : cg.builder.CreateSExt(value, llvm::Type::getInt32Ty(cg.context), "char.printf");
-    }
-    if (type->getName() == "Boolean" || type->getName() == "Bool") {
-        return value->getType()->isIntegerTy(32) ? value : cg.builder.CreateZExt(value, llvm::Type::getInt32Ty(cg.context), "bool.printf");
-    }
-    if (type->isIntegerTy()) {
-        if (!value->getType()->isIntegerTy()) return value;
-        unsigned bits = value->getType()->getIntegerBitWidth();
-        if (bits < 32) return cg.builder.CreateSExt(value, llvm::Type::getInt32Ty(cg.context), "int.printf");
-        return value;
-    }
-    if (type->isFloatTy()) {
-        return cg.builder.CreateFPExt(value, llvm::Type::getDoubleTy(cg.context), "float.printf");
-    }
-    return value;
-}
-
-std::string printfFormatForType(const Type* type) {
-    if (!type) return "%p";
-    if (type->isStringTy()) return "%s";
-    if (type->isCharTy()) return "%c";
-    if (type->getName() == "Boolean" || type->getName() == "Bool") return "%d";
-    if (type->getName() == "Long" || type->getName() == "Natural" || type->getName() == "Integer") return "%lld";
-    if (type->isIntegerTy()) return "%d";
-    if (type->isFloatTy() || type->isDoubleTy()) return "%f";
-    return "%p";
 }
 
 llvm::Value* codegenNativeIOCall(
@@ -520,7 +306,6 @@ llvm::Value* codegenNativeNetworkCall(
     const std::vector<std::unique_ptr<Type>>& argTypes) {
     auto& cg = CodeGenerator::getInstance();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i16Ty = llvm::Type::getInt16Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
@@ -593,101 +378,6 @@ llvm::Value* codegenNativeNetworkCall(
             getOrCreateRuntimeFunction(cg, "csec_tcp_close", i32Ty, {i64Ty}),
             {coerceMathValueToI64(cg, argValues[0])},
             "net.close");
-    }
-
-    auto asSocket = [&](llvm::Value* value) -> llvm::Value* {
-        return coerceMathValueToI64(cg, value);
-    };
-    auto asI32 = [&](llvm::Value* value) -> llvm::Value* {
-        if (!value) return llvm::ConstantInt::get(i32Ty, 0);
-        if (value->getType() == i32Ty) return value;
-        if (value->getType()->isIntegerTy()) {
-            unsigned bits = value->getType()->getIntegerBitWidth();
-            if (bits < 32) return cg.builder.CreateSExt(value, i32Ty, "net.sext");
-            if (bits > 32) return cg.builder.CreateTrunc(value, i32Ty, "net.trunc");
-        }
-        if (value->getType()->isFloatingPointTy()) return cg.builder.CreateFPToSI(value, i32Ty, "net.fptosi");
-        return llvm::ConstantInt::get(i32Ty, 0);
-    };
-
-    if (functionName == "tcpConnect") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpConnect(host, port) requires two arguments" << std::endl;
-            return nullptr;
-        }
-
-        auto* wsadataTy = llvm::ArrayType::get(i8Ty, 512);
-        llvm::Value* wsadata = cg.createEntryAlloca(wsadataTy, "net.wsadata");
-        llvm::Value* wsadataPtr = cg.builder.CreateBitCast(wsadata, i8PtrTy, "net.wsadata.ptr");
-        cg.builder.CreateCall(getOrCreateWSAStartup(cg), {llvm::ConstantInt::get(i16Ty, 0x0202), wsadataPtr});
-
-        llvm::Value* sock = cg.builder.CreateCall(
-            getOrCreateSocket(cg),
-            {llvm::ConstantInt::get(i32Ty, 2), llvm::ConstantInt::get(i32Ty, 1), llvm::ConstantInt::get(i32Ty, 6)},
-            "net.socket");
-
-        auto* zero8Ty = llvm::ArrayType::get(i8Ty, 8);
-        auto* sockaddrTy = llvm::StructType::get(cg.context, {i16Ty, i16Ty, i32Ty, zero8Ty});
-        llvm::Value* addr = cg.createEntryAlloca(sockaddrTy, "net.sockaddr");
-        cg.builder.CreateStore(
-            llvm::ConstantInt::get(i16Ty, 2),
-            cg.builder.CreateStructGEP(sockaddrTy, addr, 0, "net.family"));
-        llvm::Value* port16 = cg.builder.CreateTrunc(asI32(argValues[1]), i16Ty, "net.port16");
-        cg.builder.CreateStore(
-            cg.builder.CreateCall(getOrCreateHtons(cg), {port16}, "net.port.be"),
-            cg.builder.CreateStructGEP(sockaddrTy, addr, 1, "net.port"));
-        llvm::Value* host = asCStringPointer(cg, argValues[0]);
-        cg.builder.CreateStore(
-            cg.builder.CreateCall(getOrCreateInetAddr(cg), {host}, "net.addr"),
-            cg.builder.CreateStructGEP(sockaddrTy, addr, 2, "net.addr.slot"));
-        cg.builder.CreateStore(
-            llvm::Constant::getNullValue(zero8Ty),
-            cg.builder.CreateStructGEP(sockaddrTy, addr, 3, "net.zero"));
-        cg.builder.CreateCall(
-            getOrCreateConnect(cg),
-            {sock, cg.builder.CreateBitCast(addr, i8PtrTy, "net.sockaddr.ptr"), llvm::ConstantInt::get(i32Ty, 16)});
-        return sock;
-    }
-
-    if (functionName == "tcpSend") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpSend(socket, data) requires two arguments" << std::endl;
-            return nullptr;
-        }
-        llvm::Value* data = asCStringPointer(cg, argValues[1]);
-        llvm::Value* length = cg.builder.CreateCall(getOrCreateStrlen(cg), {data}, "net.send.len64");
-        llvm::Value* length32 = cg.builder.CreateTrunc(length, i32Ty, "net.send.len");
-        return cg.builder.CreateCall(
-            getOrCreateSend(cg),
-            {asSocket(argValues[0]), data, length32, llvm::ConstantInt::get(i32Ty, 0)},
-            "net.send");
-    }
-
-    if (functionName == "tcpRecv") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpRecv(socket, maxBytes) requires two arguments" << std::endl;
-            return nullptr;
-        }
-        llvm::Value* maxBytes = asI32(argValues[1]);
-        llvm::Value* allocBytes = cg.builder.CreateZExt(cg.builder.CreateAdd(maxBytes, llvm::ConstantInt::get(i32Ty, 1)), i64Ty, "net.recv.alloc");
-        llvm::Value* buffer = cg.builder.CreateCall(cg.mallocFunction, allocBytes, "net.recv.buffer");
-        llvm::Value* read = cg.builder.CreateCall(
-            getOrCreateRecv(cg),
-            {asSocket(argValues[0]), buffer, maxBytes, llvm::ConstantInt::get(i32Ty, 0)},
-            "net.recv");
-        llvm::Value* readOk = cg.builder.CreateICmpSGE(read, llvm::ConstantInt::get(i32Ty, 0), "net.recv.ok");
-        llvm::Value* terminatorIndex = cg.builder.CreateSelect(readOk, read, llvm::ConstantInt::get(i32Ty, 0), "net.recv.end");
-        llvm::Value* termPtr = cg.builder.CreateGEP(i8Ty, buffer, terminatorIndex, "net.recv.term");
-        cg.builder.CreateStore(llvm::ConstantInt::get(i8Ty, 0), termPtr);
-        return buffer;
-    }
-
-    if (functionName == "tcpClose") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: tcpClose(socket) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(getOrCreateCloseSocket(cg), {asSocket(argValues[0])}, "net.close");
     }
 
     return nullptr;
@@ -1211,7 +901,7 @@ llvm::Value* codegenNativeScalarMathCall(
     std::vector<llvm::Value*> argValues = rawArgValues;
     for (size_t i = 0; i < argValues.size() && i < argTypes.size(); ++i) {
         if (!argValues[i] || !argValues[i]->getType()->isPointerTy()) continue;
-        if (argTypes[i] && TensorRuntime::isTensorTypeName(argTypes[i]->getName())) continue;
+        if (!argTypes[i] || TensorRuntime::isTensorTypeName(argTypes[i]->getName())) continue;
         llvm::Type* valueType = cg.getLLVMType(argTypes[i].get());
         if (valueType) {
             argValues[i] = cg.builder.CreateLoad(valueType, argValues[i], "math.arg.load");
@@ -1377,125 +1067,7 @@ llvm::Value* codegenNativeScalarMathCall(
         return result;
     }
 
-    auto unary = [&](const std::string& cName) -> llvm::Value* {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: Math function '" << functionName << "' requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(getOrCreateUnaryDoubleFunction(cg, cName), {coerceMathValueToDouble(cg, argValues[0])}, "math.call");
-    };
-    auto binary = [&](const std::string& cName) -> llvm::Value* {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: Math function '" << functionName << "' requires two arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateBinaryDoubleFunction(cg, cName),
-            {coerceMathValueToDouble(cg, argValues[0]), coerceMathValueToDouble(cg, argValues[1])},
-            "math.call");
-    };
-
-    if (functionName == "sin") return unary("sin");
-    if (functionName == "cos") return unary("cos");
-    if (functionName == "tan") return unary("tan");
-    if (functionName == "arcsin") return unary("asin");
-    if (functionName == "arccos") return unary("acos");
-    if (functionName == "arctan") return unary("atan");
-    if (functionName == "sinh") return unary("sinh");
-    if (functionName == "cosh") return unary("cosh");
-    if (functionName == "tanh") return unary("tanh");
-    if (functionName == "sqrt") return unary("sqrt");
-    if (functionName == "ln") return unary("log");
-    if (functionName == "lg") return unary("log10");
-    if (functionName == "exp") return unary("exp");
-    if (functionName == "pow") return binary("pow");
-
-    if (functionName == "log") {
-        if (argValues.size() == 1) return unary("log");
-        if (argValues.size() == 2) {
-            llvm::Value* valueLog = cg.builder.CreateCall(
-                getOrCreateUnaryDoubleFunction(cg, "log"),
-                {coerceMathValueToDouble(cg, argValues[1])},
-                "math.log.value");
-            llvm::Value* baseLog = cg.builder.CreateCall(
-                getOrCreateUnaryDoubleFunction(cg, "log"),
-                {coerceMathValueToDouble(cg, argValues[0])},
-                "math.log.base");
-            return cg.builder.CreateFDiv(valueLog, baseLog, "math.log");
-        }
-        std::cerr << "Error: Math function 'log' requires one or two arguments" << std::endl;
-        return nullptr;
-    }
-
-    if (functionName == "cot" || functionName == "sec" || functionName == "csc" || functionName == "coth") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: Math function '" << functionName << "' requires one argument" << std::endl;
-            return nullptr;
-        }
-        std::string cName = functionName == "cot" ? "tan" :
-                            functionName == "sec" ? "cos" :
-                            functionName == "csc" ? "sin" : "tanh";
-        llvm::Value* denominator = cg.builder.CreateCall(
-            getOrCreateUnaryDoubleFunction(cg, cName),
-            {coerceMathValueToDouble(cg, argValues[0])},
-            "math.trig.den");
-        return cg.builder.CreateFDiv(llvm::ConstantFP::get(f64Ty, 1.0), denominator, "math.recip");
-    }
-
-    if (functionName == "frac") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: Math function 'frac' requires two arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateFDiv(coerceMathValueToDouble(cg, argValues[0]), coerceMathValueToDouble(cg, argValues[1]), "math.frac");
-    }
-
-    if (functionName == "min" || functionName == "max") {
-        if (argValues.empty()) {
-            std::cerr << "Error: Math function '" << functionName << "' requires at least one argument" << std::endl;
-            return nullptr;
-        }
-        llvm::Value* result = coerceMathValueToDouble(cg, argValues[0]);
-        for (size_t i = 1; i < argValues.size(); ++i) {
-            llvm::Value* next = coerceMathValueToDouble(cg, argValues[i]);
-            llvm::Value* cmp = functionName == "min"
-                ? cg.builder.CreateFCmpOLT(next, result, "math.min.cmp")
-                : cg.builder.CreateFCmpOGT(next, result, "math.max.cmp");
-            result = cg.builder.CreateSelect(cmp, next, result, "math.select");
-        }
-        return result;
-    }
-
-    if (functionName == "gcd") {
-        if (argValues.size() < 2) {
-            std::cerr << "Error: Math function 'gcd' requires at least two arguments" << std::endl;
-            return nullptr;
-        }
-        llvm::Value* result = coerceMathValueToI64(cg, argValues[0]);
-        auto* gcdFn = getOrCreateGcdI64(cg);
-        for (size_t i = 1; i < argValues.size(); ++i) {
-            result = cg.builder.CreateCall(gcdFn, {result, coerceMathValueToI64(cg, argValues[i])}, "math.gcd");
-        }
-        return cg.builder.CreateSIToFP(result, f64Ty, "math.gcd.real");
-    }
-
-    if (functionName == "binom") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: Math function 'binom' requires two arguments" << std::endl;
-            return nullptr;
-        }
-        auto* tgammaFn = getOrCreateUnaryDoubleFunction(cg, "tgamma");
-        llvm::Value* n = coerceMathValueToDouble(cg, argValues[0]);
-        llvm::Value* k = coerceMathValueToDouble(cg, argValues[1]);
-        llvm::Value* one = llvm::ConstantFP::get(f64Ty, 1.0);
-        llvm::Value* numerator = cg.builder.CreateCall(tgammaFn, {cg.builder.CreateFAdd(n, one)}, "math.binom.n");
-        llvm::Value* kFact = cg.builder.CreateCall(tgammaFn, {cg.builder.CreateFAdd(k, one)}, "math.binom.k");
-        llvm::Value* nkFact = cg.builder.CreateCall(tgammaFn, {cg.builder.CreateFAdd(cg.builder.CreateFSub(n, k), one)}, "math.binom.nk");
-        return cg.builder.CreateFDiv(numerator, cg.builder.CreateFMul(kFact, nkFact), "math.binom");
-    }
-
     return nullptr;
-}
 }
 
 llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const std::vector<llvm::Value*>& argValues) {
@@ -1746,12 +1318,15 @@ llvm::Value* codegenBuiltinOdeCall(const std::string& functionName, const std::v
     return cg.builder.CreateLoad(f64Ty, yPtr, "ode.result");
 }
 
+}
+
 void FunctionCallNode::accept(ASTVisitor& visitor) {
     visitor.visit(*this);
 }
 
 // Helper: substitute TypeVariableType in a FunctionDeclarationNode clone
-static void substituteTypeReference(std::unique_ptr<Type>& t,
+namespace call_ir {
+void substituteTypeReference(std::unique_ptr<Type>& t,
                                     const std::vector<std::string>& typeParams,
                                     const std::vector<std::unique_ptr<Type>>& concreteTypes) {
     if (!t) {
@@ -1767,11 +1342,7 @@ static void substituteTypeReference(std::unique_ptr<Type>& t,
         }
     }
 
-    if (t->getKind() == Type::Kind::GENERIC) {
-        auto* generic = dynamic_cast<GenericType*>(t.get());
-        if (!generic) {
-            return;
-        }
+    if (auto* generic = dynamic_cast<GenericType*>(t.get())) {
         substituteTypeReference(generic->baseType, typeParams, concreteTypes);
         for (auto& arg : generic->typeArguments) {
             substituteTypeReference(arg, typeParams, concreteTypes);
@@ -1838,7 +1409,7 @@ static void substituteTypesInAst(ASTNode* node,
     }
 }
 
-static void substituteTypes(FunctionDeclarationNode* funcDecl,
+void substituteTypes(FunctionDeclarationNode* funcDecl,
                            const std::vector<std::string>& typeParams,
                            const std::vector<std::unique_ptr<Type>>& concreteTypes) {
     // Substitute parameter types
@@ -1907,7 +1478,7 @@ static void substituteTemplateConstants(ASTNode* node,
 }
 
 // Helper: infer concrete type from llvm::Value
-static std::unique_ptr<Type> inferTypeFromLLVM(llvm::Value* val) {
+std::unique_ptr<Type> inferTypeFromLLVM(llvm::Value* val) {
     if (!val) return std::make_unique<UnknownType>();
     llvm::Type* t = val->getType();
     if (t->isIntegerTy(32)) return std::make_unique<BasicType>("Int");
@@ -1921,7 +1492,7 @@ static std::unique_ptr<Type> inferTypeFromLLVM(llvm::Value* val) {
     return std::make_unique<UnknownType>();
 }
 
-static llvm::Value* coerceArgumentToParameterType(llvm::Value* value, llvm::Type* targetType) {
+llvm::Value* coerceArgumentToParameterType(llvm::Value* value, llvm::Type* targetType) {
     // An integer argument passed where a pointer parameter is expected means a Nat parameter
     // (`gcd(12, 18)` with `def gcd(a: Nat, b: Nat)`): promote it to an arbitrary-precision handle.
     // Any other integer->pointer argument would be a type error regardless, so this is safe.
@@ -1975,7 +1546,7 @@ llvm::Value* codegenNativeProcessCall(
     return nullptr;
 }
 
-static llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
+llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
     auto& cg = CodeGenerator::getInstance();
     if (!returnType || returnType->isVoidTy()) {
         return nullptr;
@@ -1992,7 +1563,7 @@ static llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
     return llvm::Constant::getNullValue(returnType);
 }
 
-static llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues) {
+llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues) {
     auto& cg = CodeGenerator::getInstance();
     if (!function || argValues.size() != function->arg_size()) {
         return function ? defaultValueForReturnType(function->getReturnType()) : nullptr;
@@ -2016,7 +1587,7 @@ static llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const s
     return cg.builder.CreateCall(function, adjustedArgs, function->getReturnType()->isVoidTy() ? "" : "calltmp");
 }
 
-static llvm::Value* createTypedCallWithAdjustedArgs(
+llvm::Value* createTypedCallWithAdjustedArgs(
     llvm::FunctionType* functionType,
     llvm::Value* callee,
     const std::vector<llvm::Value*>& argValues) {
@@ -2043,7 +1614,7 @@ static llvm::Value* createTypedCallWithAdjustedArgs(
         functionType->getReturnType()->isVoidTy() ? "" : "calltmp");
 }
 
-static void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
+void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
                           const TensorShape::AxisCheck& check, const std::vector<llvm::Value*>& args) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
@@ -2076,7 +1647,10 @@ static void emitAxisCheck(CodeGenerator& cg, const std::string& functionName,
     cg.builder.SetInsertPoint(ok);
 }
 
+}
+
 llvm::Value* FunctionCallNode::codegen() {
+    using namespace call_ir;
     if (viewReduction) {
         auto* left = arguments[0]->codegen();
         auto* right = arguments.size() == 2 ? arguments[1]->codegen() : nullptr;
@@ -2111,9 +1685,6 @@ llvm::Value* FunctionCallNode::codegen() {
             auto argType = arg->getType();
             if (argType && argType->isVoidTy()) {
                 argValue = llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), 0);
-            }
-            else if (argType && (argType->isFloatTy() || argType->isDoubleTy())) {
-                argValue = llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0);
             }
             else {
                 argValue = llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0);
@@ -2168,7 +1739,7 @@ llvm::Value* FunctionCallNode::codegen() {
     }
 
     if (functionName == "free") {
-        if (!argValues.empty() && argValues[0] && argValues[0]->getType()->isPointerTy()) {
+        if (!argValues.empty() && argValues[0]->getType()->isPointerTy()) {
             llvm::Value* owner = argValues[0];
             if (auto* name = dynamic_cast<IdentifierNode*>(arguments[0].get())) {
                 if (auto* symbol = cg.symbolTable.lookup(name->value); symbol && cg.hasDropFlag(symbol->value)) {
@@ -2189,17 +1760,17 @@ llvm::Value* FunctionCallNode::codegen() {
     // is read (not moved), so `b = clone(a)` leaves `a` usable — this is the explicit-clone escape
     // hatch from the ownership model. MVP semantics are a shallow copy of the boxed payload; a deep
     // clone of nested heap references is a future refinement.
-    if (functionName == "clone" && !argTypes.empty() && argTypes[0] && !argValues.empty() && argValues[0] &&
+    if (functionName == "clone" && !argTypes.empty() &&
         TensorRuntime::isTensorTypeName(stripBorrow(argTypes[0])->getName())) {
         return TensorRuntime::elementwiseTensorScalar(
             cg, argValues[0], llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0), "+", true);
     }
     if (functionName == "clone") {
-        BoxType* boxType = (!argTypes.empty() && argTypes[0])
+        BoxType* boxType = !argTypes.empty()
             ? dynamic_cast<BoxType*>(argTypes[0].get()) : nullptr;
         llvm::Type* payloadType = (boxType && boxType->baseType)
             ? cg.getLLVMType(boxType->baseType.get()) : nullptr;
-        if (!payloadType || argValues.empty() || !argValues[0] || !argValues[0]->getType()->isPointerTy()) {
+        if (!payloadType || !argValues[0]->getType()->isPointerTy()) {
             std::cerr << "Error: clone() expects an owned 'box T' value" << std::endl;
             return argValues.empty() ? nullptr : argValues[0];
         }
@@ -2218,22 +1789,21 @@ llvm::Value* FunctionCallNode::codegen() {
     // strong = 1, store the payload, and return the block pointer (the Shared<T> value). Duplicate
     // it with `.clone()` (retain); it is released at each owner's scope exit and freed at zero.
     if (functionName == "Shared") {
-        if (argValues.empty() || !argValues[0]) {
+        if (argValues.empty()) {
             std::cerr << "Error: Shared() expects one value" << std::endl;
             return nullptr;
         }
         llvm::Value* payload = argValues[0];
-        if (!argTypes.empty() && argTypes[0] && isStructClassType(argTypes[0].get()) && payload->getType()->isPointerTy()) {
+        if (isStructClassType(argTypes[0].get()) && payload->getType()->isPointerTy()) {
             payload = cg.builder.CreateLoad(cg.getLLVMType(argTypes[0].get()), payload, "shared.struct");
         }
-        if (!argTypes.empty() && argTypes[0]) payload = cg.takeOwned(payload, argTypes[0].get());
+        payload = cg.takeOwned(payload, argTypes[0].get());
         auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
         // Control block { strong, weak, payload drop, payload }. strong keeps the payload alive; weak keeps only
         // the block alive (for Weak<T> handles), so a cycle with a Weak edge is still reclaimed.
         auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
         llvm::StructType* blockType = llvm::StructType::get(cg.context, { i64Ty, i64Ty, ptrTy, payload->getType() });
-        llvm::Function* payloadDrop = !argTypes.empty() && argTypes[0]
-            ? cg.sharedPayloadDropFunction(argTypes[0].get(), payload->getType()) : nullptr;
+        llvm::Function* payloadDrop = cg.sharedPayloadDropFunction(argTypes[0].get(), payload->getType());
         const llvm::DataLayout& dl = cg.module->getDataLayout();
         llvm::Value* size = llvm::ConstantInt::get(i64Ty, dl.getTypeAllocSize(blockType));
         llvm::Value* raw = cg.builder.CreateCall(cg.mallocFunction, size, "shared.malloc");
@@ -2252,7 +1822,7 @@ llvm::Value* FunctionCallNode::codegen() {
     // Weak(s): a non-owning handle into a Shared<T> control block. Bumps the weak count (which does
     // not keep the payload alive) and returns the same block pointer as a Weak<T> value.
     if (functionName == "Weak") {
-        if (argValues.empty() || !argValues[0] || !argValues[0]->getType()->isPointerTy()) {
+        if (argValues.empty() || !argValues[0]->getType()->isPointerTy()) {
             std::cerr << "Error: Weak() expects a Shared value" << std::endl;
             return argValues.empty() ? nullptr : argValues[0];
         }
@@ -2369,7 +1939,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     for (size_t ti = 0; ti < tmplSymbol->typeParameters.size(); ++ti) {
                         if (paramNode->type->getName() == tmplSymbol->typeParameters[ti] && !concreteTypes[ti]) {
                             // Prefer AST-level type, fall back to LLVM inference
-                            if (argTypes[pi] && argTypes[pi]->getKind() != Type::Kind::UNKNOWN) {
+                            if (argTypes[pi]->getKind() != Type::Kind::UNKNOWN) {
                                 concreteTypes[ti] = argTypes[pi]->clone();
                             } else {
                                 concreteTypes[ti] = inferTypeFromLLVM(argValues[pi]);
@@ -2401,9 +1971,8 @@ llvm::Value* FunctionCallNode::codegen() {
             llvm::Value* result = createCallWithAdjustedArgs(function, adjustedArgs);
 
             // Set type from the function return
-            auto* funcType = dynamic_cast<FunctionType*>(
-                cg.symbolTable.lookupFunction(mangledName, concreteTypes) ?
-                cg.symbolTable.lookupFunction(mangledName, concreteTypes)->type.get() : nullptr);
+            auto* instance = cg.symbolTable.lookupFunction(mangledName, concreteTypes);
+            auto* funcType = instance ? dynamic_cast<FunctionType*>(instance->type.get()) : nullptr;
             if (funcType && funcType->returnType) {
                 type = funcType->returnType->clone();
             }
@@ -2425,7 +1994,7 @@ llvm::Value* FunctionCallNode::codegen() {
         substituteTypes(clonedFunc, tmplSymbol->typeParameters, concreteTypes);
         if (hasFullTemplateParams) {
             std::unordered_map<std::string, std::string> constantValues;
-            for (size_t i = 0; i < tmplSymbol->templateParams.size() && i < concreteTypes.size(); ++i) {
+            for (size_t i = 0; i < concreteTypes.size(); ++i) {
                 if (!tmplSymbol->templateParams[i].isType && concreteTypes[i]) {
                     constantValues[tmplSymbol->templateParams[i].name] = concreteTypes[i]->getName();
                 }
@@ -2550,6 +2119,10 @@ llvm::Value* FunctionCallNode::codegen() {
             // A capturing lambda is a { code, env } closure pointer rather than a bare function.
             // Load its code and environment and call code(env, args).
             if (!llvm::isa<llvm::Function>(callableSymbol->value)) {
+                if (argValues.size() != paramLLVMTypes.size()) {
+                    cg.error("Invalid argument count for closure '" + functionName + "'");
+                    return nullptr;
+                }
                 auto* opaquePtr = llvm::PointerType::getUnqual(cg.context);
                 auto* closureType = llvm::StructType::get(cg.context, { opaquePtr, opaquePtr });
                 llvm::Value* closure = callableSymbol->value;
@@ -2576,22 +2149,18 @@ llvm::Value* FunctionCallNode::codegen() {
                     // scalar type — e.g. a Float literal passed where the parameter is Double — and
                     // the raw value would otherwise trip LLVM's call-signature check. The direct-call
                     // path adjusts args the same way.
-                    llvm::Value* argValue = argValues[i];
-                    if (i < paramLLVMTypes.size()) {
-                        argValue = coerceValueToLLVMType(argValue, paramLLVMTypes[i]);
-                    }
-                    closureArgs.push_back(argValue);
+                    closureArgs.push_back(coerceValueToLLVMType(argValues[i], paramLLVMTypes[i]));
                 }
                 llvm::CallInst* result = cg.builder.CreateCall(closureFuncType, code, closureArgs,
                     llvmReturnType->isVoidTy() ? "" : "closure.call");
-                if (funcType->returnType && cg.isRefcountedType(funcType->returnType.get())) cg.registerStringTemporary(result);
-                type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
+                if (cg.isRefcountedType(funcType->returnType.get())) cg.registerStringTemporary(result);
+                type = funcType->returnType->clone();
                 return result;
             }
 
             auto* llvmFuncType = llvm::FunctionType::get(llvmReturnType, paramLLVMTypes, false);
             llvm::Value* result = createTypedCallWithAdjustedArgs(llvmFuncType, callableSymbol->value, argValues);
-            type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
+            type = funcType->returnType->clone();
             return result;
         }
     }
@@ -2605,7 +2174,7 @@ llvm::Value* FunctionCallNode::codegen() {
             if (isMathFallbackFunction(functionName)) {
                 auto borrowTensorArgs = [&](llvm::Value* result) { return cg.borrowTensors(argValues, result); };
                 if (functionName == "transpose" || functionName == "conjugate" || functionName == "adjoint") {
-                    if (argValues.size() != 1 || argTypes.empty() || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
+                    if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
                         std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
@@ -2615,7 +2184,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     return borrowTensorArgs(TensorRuntime::cloneTensor(cg, argValues[0]));
                 }
                 if (functionName == "relu" || functionName == "softmax") {
-                    if (argValues.size() != 1 || argTypes.empty() || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
+                    if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
                         std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
@@ -2625,7 +2194,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     return borrowTensorArgs(TensorRuntime::softmaxTensor(cg, argValues[0]));
                 }
                 if (functionName == "sum" || functionName == "mean" || functionName == "norm") {
-                    if (argValues.size() != 1 || argTypes.empty() || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
+                    if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
                         std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
@@ -2635,7 +2204,6 @@ llvm::Value* FunctionCallNode::codegen() {
                 }
                 if (functionName == "mse") {
                     if (argValues.size() != 2 ||
-                        argTypes.size() != 2 ||
                         !TensorRuntime::isTensorTypeName(argTypes[0]->getName()) ||
                         !TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
                         std::cerr << "Error: Tensor fallback 'mse' requires two tensor arguments" << std::endl;
@@ -2645,7 +2213,6 @@ llvm::Value* FunctionCallNode::codegen() {
                 }
                 if (functionName == "innerProduct" || functionName == "outerProduct" || functionName == "tensorProduct") {
                     if (argValues.size() != 2 ||
-                        argTypes.size() != 2 ||
                         !TensorRuntime::isTensorTypeName(argTypes[0]->getName()) ||
                         !TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
                         std::cerr << "Error: Tensor fallback '" << functionName << "' requires two tensor arguments" << std::endl;
@@ -2670,6 +2237,7 @@ llvm::Value* FunctionCallNode::codegen() {
 }
 
 std::unique_ptr<Type> FunctionCallNode::getType() {
+    using namespace call_ir;
     if (fixedIntegerWidth(functionName)) return std::make_unique<BasicType>(functionName);
     if (functionName == "$constexpr") return arguments.at(0)->getType();
     if (type) return type->clone();
@@ -2755,9 +2323,7 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
         if (functionName == "readInt") {
             return std::make_unique<BasicType>("Int");
         }
-        if (functionName == "readDouble") {
-            return std::make_unique<BasicType>("Double");
-        }
+        return std::make_unique<BasicType>("Double");
     }
     if (isNativeProcessFunction(functionName)) {
         if (functionName == "commandLineArgCount") {
@@ -2827,39 +2393,6 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
             return std::make_unique<UnknownType>();
         }
 
-        const bool hasFullTemplateParams = !tmplSymbol->templateParams.empty();
-        const size_t templateParamCount = hasFullTemplateParams
-            ? tmplSymbol->templateParams.size()
-            : tmplSymbol->typeParameters.size();
-        std::vector<std::unique_ptr<Type>> concreteTypes(templateParamCount);
-
-        if (!explicitTypeArgs.empty()) {
-            for (size_t i = 0; i < explicitTypeArgs.size() && i < concreteTypes.size(); ++i) {
-                concreteTypes[i] = explicitTypeArgs[i]->clone();
-            }
-        } else {
-            for (size_t pi = 0; pi < funcDecl->parameters.size() && pi < argTypes.size(); ++pi) {
-                auto* paramNode = dynamic_cast<ParameterNode*>(funcDecl->parameters[pi].get());
-                if (!paramNode || !paramNode->type || paramNode->type->getKind() != Type::Kind::VARIABLE) {
-                    continue;
-                }
-                for (size_t ti = 0; ti < tmplSymbol->typeParameters.size(); ++ti) {
-                    if (paramNode->type->getName() == tmplSymbol->typeParameters[ti] && ti < concreteTypes.size() && !concreteTypes[ti]) {
-                        concreteTypes[ti] = argTypes[pi] ? argTypes[pi]->clone() : std::make_unique<UnknownType>();
-                    }
-                }
-            }
-        }
-
-        if (funcDecl->returnType->getKind() == Type::Kind::VARIABLE) {
-            for (size_t i = 0; i < tmplSymbol->typeParameters.size(); ++i) {
-                if (funcDecl->returnType->getName() == tmplSymbol->typeParameters[i] &&
-                    i < concreteTypes.size() && concreteTypes[i]) {
-                    return concreteTypes[i]->clone();
-                }
-            }
-        }
-
         return funcDecl->returnType->clone();
     }
 
@@ -2876,17 +2409,6 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
                 return argTypes[0]->clone();
             }
-            if ((functionName == "sum" || functionName == "mean" || functionName == "norm") &&
-                argTypes.size() == 1 &&
-                TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
-                return std::make_unique<BasicType>("Real");
-            }
-            if (functionName == "mse" &&
-                argTypes.size() == 2 &&
-                TensorRuntime::isTensorTypeName(argTypes[0]->getName()) &&
-                TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
-                return std::make_unique<BasicType>("Real");
-            }
             if (functionName == "approxEq" || functionName == "between" || functionName == "disjoint") {
                 return std::make_unique<BasicType>("Boolean");
             }
@@ -2899,12 +2421,6 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName()) &&
                 TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
                 return argTypes[0]->clone();
-            }
-            if (functionName == "innerProduct" &&
-                argTypes.size() == 2 &&
-                TensorRuntime::isTensorTypeName(argTypes[0]->getName()) &&
-                TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
-                return std::make_unique<BasicType>("Real");
             }
             return std::make_unique<BasicType>("Real");
         }
@@ -2929,5 +2445,5 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
 }
 
 bool isNativeMicrothreadFunction(const std::string& name) {
-    return resolvesToMicrothreadBuiltin(name);
+    return call_ir::resolvesToMicrothreadBuiltin(name);
 }

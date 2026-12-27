@@ -58,14 +58,14 @@ llvm::Value* coerceNumericValue(llvm::Value* value, llvm::Type* targetType) {
         unsigned srcBits = value->getType()->getIntegerBitWidth();
         unsigned dstBits = targetType->getIntegerBitWidth();
         if (srcBits < dstBits) return cg.builder.CreateSExt(value, targetType, "num.sext");
-        if (srcBits > dstBits) return cg.builder.CreateTrunc(value, targetType, "num.trunc");
+        return cg.builder.CreateTrunc(value, targetType, "num.trunc");
     }
     return value;
 }
 
-llvm::Value* coerceToBool(llvm::Value* value) {
+llvm::Value* coerceToBool(llvm::Value& input) {
+    auto* value = &input;
     auto& cg = CodeGenerator::getInstance();
-    if (!value) return nullptr;
     if (value->getType()->isIntegerTy(1)) return value;
     if (value->getType()->isIntegerTy()) {
         return cg.builder.CreateICmpNE(value, llvm::ConstantInt::get(value->getType(), 0), "tobool");
@@ -76,10 +76,10 @@ llvm::Value* coerceToBool(llvm::Value* value) {
     return nullptr;
 }
 
-llvm::Value* coerceToI64(llvm::Value* value) {
+llvm::Value* coerceToI64(llvm::Value& input) {
+    auto* value = &input;
     auto& cg = CodeGenerator::getInstance();
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
-    if (!value) return nullptr;
     if (value->getType()->isIntegerTy()) {
         return coerceNumericValue(value, i64Ty);
     }
@@ -207,8 +207,7 @@ llvm::Value* codegenStringConcat(CodeGenerator& cg, llvm::Value* leftValue, cons
 
 void collectStringConcatOperands(ASTNode* node, std::vector<ASTNode*>& operands) {
     auto* binary = dynamic_cast<BinaryExpressionNode*>(node);
-    auto nodeType = node ? node->getType() : nullptr;
-    if (binary && !binary->globalOperator && binary->op == "+" && nodeType && nodeType->isStringTy()) {
+    if (binary && !binary->globalOperator && binary->op == "+" && binary->getType()->isStringTy()) {
         collectStringConcatOperands(binary->left.get(), operands);
         collectStringConcatOperands(binary->right.get(), operands);
         return;
@@ -245,9 +244,9 @@ llvm::Value* codegenStringConcatChain(CodeGenerator& cg, ASTNode* root) {
         {first, llvm::ConstantInt::get(i64Ty, strings.size())}, "str.concat.chain");
 }
 
-llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue, ASTNode* leftNode, ASTNode* rightNode) {
+llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue, ASTNode& leftNode, ASTNode& rightNode) {
     auto& cg = CodeGenerator::getInstance();
-    auto leftType = leftNode ? leftNode->getType() : nullptr;
+    auto leftType = leftNode.getType();
     if (!leftType || leftType->getKind() != Type::Kind::CLASS) {
         return nullptr;
     }
@@ -257,14 +256,15 @@ llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue,
         return nullptr;
     }
 
-    llvm::Value* rightValue = rightNode ? rightNode->codegen() : nullptr;
+    llvm::Value* rightValue = rightNode.codegen();
     if (!rightValue) {
         return nullptr;
     }
 
-    auto rightType = rightNode->getType();
+    auto rightType = rightNode.getType();
+    if (!rightType) return nullptr;
     std::vector<std::unique_ptr<Type>> argTypes;
-    argTypes.push_back(rightType ? rightType->clone() : std::make_unique<UnknownType>());
+    argTypes.push_back(rightType->clone());
 
     std::string methodName = "operator" + op;
     auto* methodSymbol = cg.symbolTable.lookupMethod(*classSymbol, methodName, argTypes);
@@ -272,24 +272,10 @@ llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue,
         return nullptr;
     }
 
-    auto* funcType = dynamic_cast<FunctionType*>(methodSymbol->type.get());
+    auto* funcType = static_cast<FunctionType*>(methodSymbol->type.get());
     auto* function = llvm::dyn_cast_or_null<llvm::Function>(methodSymbol->value);
-    if (!funcType || !function || funcType->parameterTypes.size() != 2) {
-        return nullptr;
-    }
-
-    if (!rightType) {
-        return nullptr;
-    }
-    if (!rightType->equals(funcType->parameterTypes[1]) && !rightType->isSubtypeOf(funcType->parameterTypes[1]) &&
-        !isNumericWidening(*rightType, *funcType->parameterTypes[1])) {
-        return nullptr;
-    }
-    if (funcType->parameterTypes[1] && !typeIsCopy(funcType->parameterTypes[1].get()) &&
-        funcType->parameterTypes[1]->getKind() != Type::Kind::BORROW &&
-        funcType->parameterTypes[1]->getKind() != Type::Kind::MUTABLE_BORROW) {
-        cg.noteMoved(rightValue);
-    }
+    if (!function || function->arg_size() != 2) return nullptr;
+    auto* originalRight = rightValue;
     // The overload may have been chosen through numeric widening (an Int literal for a Long or Double
     // parameter); Type::equals treats numeric types loosely, so convert by the LLVM types.
     llvm::Type* paramType = function->getFunctionType()->getParamType(1);
@@ -299,7 +285,7 @@ llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue,
     // Value structs: `this` is passed by address, other struct parameters by value. A struct operand
     // may arrive as a value (a call result) or as the address of a variable.
     auto adapt = [&](llvm::Value* value, llvm::Type* wanted, const char* name) -> llvm::Value* {
-        if (!value || value->getType() == wanted) return value;
+        if (value->getType() == wanted) return value;
         if (wanted->isPointerTy() && value->getType()->isStructTy()) {
             llvm::Value* slot = cg.createEntryAlloca(value->getType(), name);
             cg.builder.CreateStore(value, slot);
@@ -308,11 +294,13 @@ llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue,
         if (wanted->isStructTy() && value->getType()->isPointerTy()) {
             return cg.builder.CreateLoad(wanted, value, name);
         }
-        return value;
+        return nullptr;
     };
     leftValue = adapt(leftValue, function->getFunctionType()->getParamType(0), "op.self");
     rightValue = adapt(rightValue, paramType, "op.arg");
 
+    if (!leftValue || !rightValue) return nullptr;
+    if (!typeIsCopy(funcType->parameterTypes[1].get())) cg.noteMoved(originalRight);
     return cg.builder.CreateCall(function, {leftValue, rightValue}, function->getReturnType()->isVoidTy() ? "" : "op.call");
 }
 }
@@ -353,7 +341,7 @@ static llvm::Value* codegenComplexOp(const std::string& op, llvm::Value* leftVal
         llvm::Value* bc = builder.CreateFMul(aIm, bRe, "bc");
         result = builder.CreateInsertValue(result, builder.CreateFSub(ac, bd, "re_mul"), {0});
         result = builder.CreateInsertValue(result, builder.CreateFAdd(ad, bc, "im_mul"), {1});
-    } else if (op == "/") {
+    } else {
         // ((ac+bd)/(c^2+d^2), (bc-ad)/(c^2+d^2))
         llvm::Value* cc = builder.CreateFMul(bRe, bRe, "cc");
         llvm::Value* dd = builder.CreateFMul(bIm, bIm, "dd");
@@ -383,9 +371,9 @@ static llvm::Value* natBinary(CodeGenerator& cg, const char* fn, llvm::Value* a,
 
 // Coerce a Nat operand for arithmetic/comparison. A Nat is already a ptr handle; an integer literal or
 // value (e.g. the 1 in `n + 1`, or 1000 in `n < 1000`) is promoted to a handle via the runtime.
-static llvm::Value* asNatHandle(CodeGenerator& cg, llvm::Value* v, const Type* t) {
+static llvm::Value* asNatHandle(CodeGenerator& cg, llvm::Value& input, const Type* t) {
     auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
-    if (!v) return nullptr;
+    auto* v = &input;
     // An actual Nat: the value is already a handle.
     if (t && t->getName() == "Nat" && v->getType()->isPointerTy()) return v;
     // An integer (literal or variable) is promoted to a handle. Only integers are promoted -- a String
@@ -408,8 +396,8 @@ static llvm::Value* codegenNatScalarOp(const std::string& op, llvm::Value* leftV
     const bool rightNat = rightType && rightType->getName() == "Nat";
     if (!leftNat && !rightNat) return nullptr;
     auto& cg = CodeGenerator::getInstance();
-    llvm::Value* a = asNatHandle(cg, leftValue, leftType);
-    llvm::Value* b = asNatHandle(cg, rightValue, rightType);
+    llvm::Value* a = asNatHandle(cg, *leftValue, leftType);
+    llvm::Value* b = asNatHandle(cg, *rightValue, rightType);
     if (!a || !b) return nullptr;
 
     if (op == "+") return natBinary(cg, "csec_bigint_add", a, b);
@@ -512,15 +500,10 @@ static llvm::Value* codegenRationalOp(const std::string& op, llvm::Value* leftVa
         // (ac, bd)
         num = builder.CreateMul(aN, bN, "num_mul");
         den = builder.CreateMul(aD, bD, "den_mul");
-    } else if (op == "/") {
+    } else {
         // (ad, bc)
         num = builder.CreateMul(aN, bD, "num_div");
         den = builder.CreateMul(aD, bN, "den_div");
-    }
-
-    if (!num || !den) {
-        std::cerr << "Type error: unsupported Rational operator '" << op << "'" << std::endl;
-        return nullptr;
     }
 
     // GCD normalization
@@ -570,7 +553,7 @@ static llvm::Value* codegenQuaternionOp(const std::string& op, llvm::Value* left
         result = builder.CreateInsertValue(result, builder.CreateFSub(ax, bx, "x_res"), {1});
         result = builder.CreateInsertValue(result, builder.CreateFSub(ay, by, "y_res"), {2});
         result = builder.CreateInsertValue(result, builder.CreateFSub(az, bz, "z_res"), {3});
-    } else if (op == "*") {
+    } else {
         // Hamilton product
         // w = aw*bw - ax*bx - ay*by - az*bz
         llvm::Value* rw = builder.CreateFSub(
@@ -637,7 +620,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
     if (op == "+") {
         auto resultType = getType();
-        if (resultType && resultType->isStringTy()) {
+        if (resultType->isStringTy()) {
             if (auto* concatenated = codegenStringConcatChain(CodeGenerator::getInstance(), this)) {
                 return concatenated;
             }
@@ -646,13 +629,13 @@ llvm::Value* BinaryExpressionNode::codegen() {
     llvm::Value* leftValue = left->codegen();
     if (!leftValue) return nullptr;
 
-    if (auto* overloaded = codegenClassOperator(op, leftValue, left.get(), right.get())) {
+    if (auto* overloaded = codegenClassOperator(op, leftValue, *left, *right)) {
         return overloaded;
     }
 
+    auto leftType = left->getType();
     if (leftValue->getType()->isPointerTy()) {
         auto& cg = CodeGenerator::getInstance();
-        auto leftType = left->getType();
         if (!leftType) {
             std::cerr << "Type error: Cannot determine type of left operand" << std::endl;
             return nullptr;
@@ -665,122 +648,53 @@ llvm::Value* BinaryExpressionNode::codegen() {
         }
     }
 
-    // Short-circuit logical AND
-    if (op == "and") {
+    if (op == "and" || op == "or") {
         auto& cg = CodeGenerator::getInstance();
-        llvm::Function* func = cg.builder.GetInsertBlock()->getParent();
-
-        llvm::Value* leftBool = leftValue;
-        if (!leftBool->getType()->isIntegerTy(1)) {
-            if (leftBool->getType()->isIntegerTy()) {
-                leftBool = cg.builder.CreateICmpNE(leftBool, llvm::ConstantInt::get(leftBool->getType(), 0), "tobool");
-            }
-            else if (leftBool->getType()->isFloatingPointTy()) {
-                leftBool = cg.builder.CreateFCmpONE(leftBool, llvm::ConstantFP::get(leftBool->getType(), 0.0), "tobool");
-            }
-            else {
-                std::cerr << "Type error: Operator 'and' requires numeric or boolean operands" << std::endl;
-                return nullptr;
-            }
+        auto* func = cg.builder.GetInsertBlock()->getParent();
+        auto* leftBool = coerceToBool(*leftValue);
+        if (!leftBool) {
+            std::cerr << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
+            return nullptr;
         }
 
-        llvm::Value* resultPtr = createEntryAlloca(func, llvm::Type::getInt1Ty(cg.context), "and_result");
-        cg.builder.CreateStore(llvm::ConstantInt::getFalse(cg.context), resultPtr);
-
-        llvm::BasicBlock* rhsBB = llvm::BasicBlock::Create(cg.context, "and_rhs", func);
-        llvm::BasicBlock* mergeBB = llvm::BasicBlock::Create(cg.context, "and_end", func);
-
-        cg.builder.CreateCondBr(leftBool, rhsBB, mergeBB);
+        const bool isAnd = op == "and";
+        auto* resultPtr = createEntryAlloca(func, cg.builder.getInt1Ty(), op + "_result");
+        cg.builder.CreateStore(cg.builder.getInt1(!isAnd), resultPtr);
+        auto* rhsBB = llvm::BasicBlock::Create(cg.context, op + "_rhs", func);
+        auto* mergeBB = llvm::BasicBlock::Create(cg.context, op + "_end", func);
+        if (isAnd) cg.builder.CreateCondBr(leftBool, rhsBB, mergeBB);
+        else cg.builder.CreateCondBr(leftBool, mergeBB, rhsBB);
 
         cg.builder.SetInsertPoint(rhsBB);
-        llvm::Value* rv = right->codegen();
-        if (!rv) return nullptr;
-        if (rv->getType()->isPointerTy()) {
-            rv = cg.builder.CreateLoad(cg.getLLVMType(right->getType().get()), rv, "loadtmp");
-        }
-        llvm::Value* rightBool = rv;
-        if (!rightBool->getType()->isIntegerTy(1)) {
-            if (rightBool->getType()->isIntegerTy()) {
-                rightBool = cg.builder.CreateICmpNE(rightBool, llvm::ConstantInt::get(rightBool->getType(), 0), "tobool");
+        auto* rv = right->codegen();
+        if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
+            if (!rv) return nullptr;
+            if (rv->getType()->isPointerTy()) {
+                auto rhsType = right->getType();
+                if (!rhsType) {
+                    std::cerr << "Type error: Cannot determine type of right operand" << std::endl;
+                    return nullptr;
+                }
+                rv = cg.builder.CreateLoad(cg.getLLVMType(rhsType.get()), rv, "loadtmp");
             }
-            else if (rightBool->getType()->isFloatingPointTy()) {
-                rightBool = cg.builder.CreateFCmpONE(rightBool, llvm::ConstantFP::get(rightBool->getType(), 0.0), "tobool");
-            }
-            else {
-                std::cerr << "Type error: Operator 'and' requires numeric or boolean operands" << std::endl;
+            auto* rightBool = coerceToBool(*rv);
+            if (!rightBool) {
+                std::cerr << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
                 return nullptr;
             }
-        }
-        cg.builder.CreateStore(rightBool, resultPtr);
-        if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
+            cg.builder.CreateStore(rightBool, resultPtr);
             cg.builder.CreateBr(mergeBB);
         }
-
         cg.builder.SetInsertPoint(mergeBB);
-        return cg.builder.CreateLoad(llvm::Type::getInt1Ty(cg.context), resultPtr, "and_val");
-    }
-
-    // Short-circuit logical OR
-    if (op == "or") {
-        auto& cg = CodeGenerator::getInstance();
-        llvm::Function* func = cg.builder.GetInsertBlock()->getParent();
-
-        llvm::Value* leftBool = leftValue;
-        if (!leftBool->getType()->isIntegerTy(1)) {
-            if (leftBool->getType()->isIntegerTy()) {
-                leftBool = cg.builder.CreateICmpNE(leftBool, llvm::ConstantInt::get(leftBool->getType(), 0), "tobool");
-            }
-            else if (leftBool->getType()->isFloatingPointTy()) {
-                leftBool = cg.builder.CreateFCmpONE(leftBool, llvm::ConstantFP::get(leftBool->getType(), 0.0), "tobool");
-            }
-            else {
-                std::cerr << "Type error: Operator 'or' requires numeric or boolean operands" << std::endl;
-                return nullptr;
-            }
-        }
-
-        llvm::Value* resultPtr = createEntryAlloca(func, llvm::Type::getInt1Ty(cg.context), "or_result");
-        cg.builder.CreateStore(llvm::ConstantInt::getTrue(cg.context), resultPtr);
-
-        llvm::BasicBlock* rhsBB = llvm::BasicBlock::Create(cg.context, "or_rhs", func);
-        llvm::BasicBlock* mergeBB = llvm::BasicBlock::Create(cg.context, "or_end", func);
-
-        cg.builder.CreateCondBr(leftBool, mergeBB, rhsBB);
-
-        cg.builder.SetInsertPoint(rhsBB);
-        llvm::Value* rv = right->codegen();
-        if (!rv) return nullptr;
-        if (rv->getType()->isPointerTy()) {
-            rv = cg.builder.CreateLoad(cg.getLLVMType(right->getType().get()), rv, "loadtmp");
-        }
-        llvm::Value* rightBool = rv;
-        if (!rightBool->getType()->isIntegerTy(1)) {
-            if (rightBool->getType()->isIntegerTy()) {
-                rightBool = cg.builder.CreateICmpNE(rightBool, llvm::ConstantInt::get(rightBool->getType(), 0), "tobool");
-            }
-            else if (rightBool->getType()->isFloatingPointTy()) {
-                rightBool = cg.builder.CreateFCmpONE(rightBool, llvm::ConstantFP::get(rightBool->getType(), 0.0), "tobool");
-            }
-            else {
-                std::cerr << "Type error: Operator 'or' requires numeric or boolean operands" << std::endl;
-                return nullptr;
-            }
-        }
-        cg.builder.CreateStore(rightBool, resultPtr);
-        if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
-            cg.builder.CreateBr(mergeBB);
-        }
-
-        cg.builder.SetInsertPoint(mergeBB);
-        return cg.builder.CreateLoad(llvm::Type::getInt1Ty(cg.context), resultPtr, "or_val");
+        return cg.builder.CreateLoad(cg.builder.getInt1Ty(), resultPtr, op + "_val");
     }
 
     llvm::Value* rightValue = right->codegen();
     if (!rightValue) return nullptr;
 
+    auto rightType = right->getType();
     if (rightValue->getType()->isPointerTy()) {
         auto& cg = CodeGenerator::getInstance();
-        auto rightType = right->getType();
         if (!rightType) {
             std::cerr << "Type error: Cannot determine type of right operand" << std::endl;
             return nullptr;
@@ -794,8 +708,8 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
 
     // Struct type arithmetic (Complex, Rational, Quaternion)
-    std::string leftTypeName = left->getType() ? left->getType()->getName() : "";
-    std::string rightTypeName = right->getType() ? right->getType()->getName() : "";
+    std::string leftTypeName = leftType ? leftType->getName() : "";
+    std::string rightTypeName = rightType ? rightType->getName() : "";
     if (leftTypeName == rightTypeName) {
         if (leftTypeName == "Complex" && (op == "+" || op == "-" || op == "*" || op == "/")) {
             return codegenComplexOp(op, leftValue, rightValue);
@@ -831,10 +745,9 @@ llvm::Value* BinaryExpressionNode::codegen() {
     // "string" pointer segfaults the next tensor op that reads it. Tensor `+` must fall through to
     // the tensor-arithmetic dispatch below.
     const bool pointerStringConcat =
-        leftValue && rightValue &&
         leftValue->getType()->isPointerTy() && rightValue->getType()->isPointerTy() &&
-        (!left->getType() || left->getType()->getKind() != Type::Kind::CLASS) &&
-        (!right->getType() || right->getType()->getKind() != Type::Kind::CLASS) &&
+        leftType->getKind() != Type::Kind::CLASS &&
+        rightType->getKind() != Type::Kind::CLASS &&
         !TensorRuntime::isTensorTypeName(leftTypeName) &&
         !TensorRuntime::isTensorTypeName(rightTypeName);
     if (op == "+" && (leftTypeName == "String" || rightTypeName == "String" || pointerStringConcat)) {
@@ -865,8 +778,8 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
 
     if (isLogicalOperator(op)) {
-        llvm::Value* leftBool = coerceToBool(leftValue);
-        llvm::Value* rightBool = coerceToBool(rightValue);
+        llvm::Value* leftBool = coerceToBool(*leftValue);
+        llvm::Value* rightBool = coerceToBool(*rightValue);
         if (!leftBool || !rightBool) {
             std::cerr << "Type error: Operator '" << op << "' requires boolean or numeric operands" << std::endl;
             return nullptr;
@@ -878,8 +791,8 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
 
     if (isSetOperator(op)) {
-        llvm::Value* leftSet = coerceToI64(leftValue);
-        llvm::Value* rightSet = coerceToI64(rightValue);
+        llvm::Value* leftSet = coerceToI64(*leftValue);
+        llvm::Value* rightSet = coerceToI64(*rightValue);
         if (!leftSet || !rightSet) {
             std::cerr << "Type error: Set operator '" << op << "' requires numeric bitset operands" << std::endl;
             return nullptr;
@@ -891,8 +804,8 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
 
     if (isSetPredicateOperator(op)) {
-        llvm::Value* leftSet = coerceToI64(leftValue);
-        llvm::Value* rightSet = coerceToI64(rightValue);
+        llvm::Value* leftSet = coerceToI64(*leftValue);
+        llvm::Value* rightSet = coerceToI64(*rightValue);
         if (!leftSet || !rightSet) {
             std::cerr << "Type error: Set predicate '" << op << "' requires numeric bitset operands" << std::endl;
             return nullptr;
@@ -947,9 +860,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (op == "outer" || op == "tensor") {
             return borrowTensorOperands(TensorRuntime::outerProduct(cg, leftValue, rightValue));
         }
-        if (op == "@") {
-            return borrowTensorOperands(TensorRuntime::matrixProduct(cg, leftValue, rightValue));
-        }
+        return borrowTensorOperands(TensorRuntime::matrixProduct(cg, leftValue, rightValue));
     }
 
     if (fixedIntegerWidth(leftTypeName) && leftTypeName == rightTypeName) {
@@ -988,14 +899,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (op == "*") return targetType->isFloatingPointTy() ? cg.builder.CreateFMul(leftValue, rightValue, "fmultmp") : cg.builder.CreateMul(leftValue, rightValue, "multmp");
         if (op == "/") return targetType->isFloatingPointTy() ? cg.builder.CreateFDiv(leftValue, rightValue, "fdivtmp") : cg.builder.CreateSDiv(leftValue, rightValue, "divtmp");
         if (op == "%") return targetType->isFloatingPointTy() ? cg.builder.CreateFRem(leftValue, rightValue, "fmodtmp") : cg.builder.CreateSRem(leftValue, rightValue, "modtmp");
-        if (op == "mod") return cg.builder.CreateSRem(coerceToI64(leftValue), coerceToI64(rightValue), "imodtmp");
-        if (op == "div") return cg.builder.CreateSDiv(coerceToI64(leftValue), coerceToI64(rightValue), "idivtmp");
-        if (op == "**") {
-            auto* doubleTy = llvm::Type::getDoubleTy(cg.context);
-            llvm::Value* leftDouble = coerceNumericValue(leftValue, doubleTy);
-            llvm::Value* rightDouble = coerceNumericValue(rightValue, doubleTy);
-            return cg.builder.CreateCall(getOrCreateRuntimeDoubleBinary("csec_math_pow"), { leftDouble, rightDouble }, "powtmp");
-        }
+        if (op == "mod") return cg.builder.CreateSRem(coerceToI64(*leftValue), coerceToI64(*rightValue), "imodtmp");
+        if (op == "div") return cg.builder.CreateSDiv(coerceToI64(*leftValue), coerceToI64(*rightValue), "idivtmp");
+        auto* doubleTy = llvm::Type::getDoubleTy(cg.context);
+        llvm::Value* leftDouble = coerceNumericValue(leftValue, doubleTy);
+        llvm::Value* rightDouble = coerceNumericValue(rightValue, doubleTy);
+        return cg.builder.CreateCall(getOrCreateRuntimeDoubleBinary("csec_math_pow"), { leftDouble, rightDouble }, "powtmp");
     }
 
     if (op == "+") {
@@ -1072,7 +981,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
     else if (op == "div") {
         if (leftTypeName == rightTypeName && isNumericTypeName(leftTypeName)) {
-            return cg.builder.CreateSDiv(coerceToI64(leftValue), coerceToI64(rightValue), "idivtmp");
+            return cg.builder.CreateSDiv(coerceToI64(*leftValue), coerceToI64(*rightValue), "idivtmp");
         }
         std::cerr << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
         return nullptr;
@@ -1089,7 +998,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
     else if (op == "mod") {
         if (leftTypeName == rightTypeName && isNumericTypeName(leftTypeName)) {
-            return cg.builder.CreateSRem(coerceToI64(leftValue), coerceToI64(rightValue), "imodtmp");
+            return cg.builder.CreateSRem(coerceToI64(*leftValue), coerceToI64(*rightValue), "imodtmp");
         }
         std::cerr << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
         return nullptr;
@@ -1218,7 +1127,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
             if (op == "==") return cg.builder.CreateFCmpOEQ(leftValue, rightValue, "eqtmp");
             if (op == "!=") return cg.builder.CreateFCmpONE(leftValue, rightValue, "netmp");
             if (op == ">=") return cg.builder.CreateFCmpOGE(leftValue, rightValue, "getmp");
-            if (op == "<=") return cg.builder.CreateFCmpOLE(leftValue, rightValue, "letmp");
+            return cg.builder.CreateFCmpOLE(leftValue, rightValue, "letmp");
         }
         else {
             if (op == ">") return cg.builder.CreateICmpSGT(leftValue, rightValue, "gttmp");
@@ -1226,10 +1135,8 @@ llvm::Value* BinaryExpressionNode::codegen() {
             if (op == "==") return cg.builder.CreateICmpEQ(leftValue, rightValue, "eqtmp");
             if (op == "!=") return cg.builder.CreateICmpNE(leftValue, rightValue, "netmp");
             if (op == ">=") return cg.builder.CreateICmpSGE(leftValue, rightValue, "getmp");
-            if (op == "<=") return cg.builder.CreateICmpSLE(leftValue, rightValue, "letmp");
+            return cg.builder.CreateICmpSLE(leftValue, rightValue, "letmp");
         }
-        std::cerr << "Unsupported comparison operator: " << op << std::endl;
-        return nullptr;
     }
 
     if (isNumericTypeName(leftTypeName) && isNumericTypeName(rightTypeName)) {
@@ -1242,6 +1149,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
 
 std::unique_ptr<Type> BinaryExpressionNode::getType() {
     if (type) return type->clone();
+    if (!left || !right) return std::make_unique<UnknownType>();
 
     auto leftType = left->getType();
     auto rightType = right->getType();
@@ -1320,15 +1228,13 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
             if (leftIsTensor) {
                 return leftType->clone();
             }
-            if (rightIsTensor) {
-                return rightType->clone();
-            }
+            return rightType->clone();
         }
         if (isTensorOperator(op)) {
             if (op == "inner") {
                 return std::make_unique<BasicType>("Real");
             }
-            return leftType ? leftType->clone() : std::make_unique<UnknownType>();
+            return leftType->clone();
         }
         if (op == ">" || op == "<" || op == "==" || op == "!=" || op == ">=" || op == "<=" ||
             op == "and" || op == "or") {
@@ -1431,7 +1337,7 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
         return left->getType();
     }
 
-    if (isNumericTypeName(leftType->getName()) && isNumericTypeName(rightType->getName())) {
+    if (isNumericTypeName(leftType->getName())) {
         return std::make_unique<BasicType>("Real");
     }
 

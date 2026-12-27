@@ -1,6 +1,7 @@
 // type_checker.cpp
 
 #include "type_checker.h"
+#include <optional>
 #include "absolute_memory.h"
 #include "codegen.h"
 #include "symbol.h"
@@ -23,8 +24,10 @@
 #include "sugar.h"
 #include "interfaces.h"
 #include "default_arguments.h"
+#include "checker_rules.h"
+#include <map>
 
-namespace {
+namespace checker_rules {
 bool isResolvedType(const std::unique_ptr<Type>& type) {
     return type && type->getKind() != Type::Kind::UNKNOWN;
 }
@@ -69,12 +72,12 @@ bool isIntegerTypeName(const std::unique_ptr<Type>& type) {
 
 std::unique_ptr<Type> collectionElementType(const std::unique_ptr<Type>& rawType) {
     // Auto-deref: iterating a borrowed collection (`&Vector[T]`) yields elements of T.
-    auto type = stripBorrow(rawType);
-    if (!type) return std::make_unique<UnknownType>();
-    if (auto* arrType = dynamic_cast<ArrayType*>(type.get())) {
+    auto* type = rawType.get();
+    if (auto* borrow = dynamic_cast<BorrowType*>(type)) type = borrow->baseType.get();
+    if (auto* arrType = dynamic_cast<ArrayType*>(type)) {
         return arrType->elementType ? arrType->elementType->clone() : std::make_unique<UnknownType>();
     }
-    if (auto* genType = dynamic_cast<GenericType*>(type.get())) {
+    if (auto* genType = dynamic_cast<GenericType*>(type)) {
         const std::string base = genType->baseType ? genType->baseType->getName() : "";
         if ((base == "Array" || base == "Vector") && !genType->typeArguments.empty()) {
             return genType->typeArguments[0] ? genType->typeArguments[0]->clone() : std::make_unique<UnknownType>();
@@ -109,12 +112,8 @@ FunctionSymbol* ensureFunctionSymbol(FunctionDeclarationNode& node) {
     auto& cg = CodeGenerator::getInstance();
     // One symbol per overload: look the function up by its exact parameter types.
     auto nodeType = node.getType();
-    FunctionSymbol* existing = nullptr;
-    if (auto* functionType = dynamic_cast<FunctionType*>(nodeType.get())) {
-        existing = cg.symbolTable.lookupFunctionExact(node.name, functionType->parameterTypes);
-    } else {
-        existing = cg.symbolTable.lookupFunction(node.name, {});
-    }
+    const auto& signature = dynamic_cast<const FunctionType&>(*nodeType);
+    auto* existing = cg.symbolTable.lookupFunctionExact(node.name, signature.parameterTypes);
     if (existing) {
         return existing;
     }
@@ -150,7 +149,7 @@ TemplateSymbol* ensureTemplateSymbol(TemplateDeclarationNode& node) {
             for (const auto& param : node.templateParams) {
                 templateSymbol->templateParams.push_back(TemplateParam(param));
             }
-            templateSymbol->declaration = node.declaration ? node.declaration->clone() : nullptr;
+            templateSymbol->declaration = node.declaration->clone();
         }
         return templateSymbol;
     }
@@ -161,7 +160,7 @@ TemplateSymbol* ensureTemplateSymbol(TemplateDeclarationNode& node) {
     for (const auto& param : node.templateParams) {
         symbol->templateParams.push_back(TemplateParam(param));
     }
-    symbol->declaration = node.declaration ? node.declaration->clone() : nullptr;
+    symbol->declaration = node.declaration->clone();
 
     auto* raw = symbol.get();
     if (!cg.symbolTable.addSymbol(symbolName, std::move(symbol))) {
@@ -214,8 +213,7 @@ bool isCopyType(const Type* type) {
         case Type::Kind::CLASS:
             if (isStructClassType(type)) return !isMoveOnlyStruct(type->getName());
             return enumOfType(type) != nullptr || isInterfaceType(type) ||
-                   type->getName() == "Nat" || type->getName() == "Complex" ||
-                   type->getName() == "Rational" || type->getName() == "Quaternion";
+                   type->getName() == "Nat";
         case Type::Kind::ARRAY:
         case Type::Kind::BOX:
             return false;
@@ -317,7 +315,7 @@ bool returnTypeMatches(const std::unique_ptr<Type>& target, const std::unique_pt
            ((target->isDoubleTy() || target->getName() == "Real") &&
             (value->isFloatTy() || value->isDoubleTy() ||
              (value->isIntegerTy() && !fixedIntegerWidth(value->getName())))) ||
-           (target->isFloatTy() && value->isFloatTy()) || isArrayVectorAlias(target, value);
+           isArrayVectorAlias(target, value);
 }
 
 bool isBorrowExpression(ASTNode* node, bool* isMutableBorrow = nullptr) {
@@ -338,6 +336,8 @@ std::string movedOrBorrowedIdentifier(ASTNode* node) {
 }
 
 }
+
+using namespace checker_rules;
 
 // A statement "diverges" when control can never fall through past it — every path returns. Moves
 // performed on a diverging path never reach the code after it, so the ownership checker must not let
@@ -366,7 +366,7 @@ bool statementDiverges(const ASTNode* stmt) {
 }
 
 // True when `node` contains a `break` that leaves the loop whose body it is (not one of a nested loop).
-static bool containsLoopExit(ASTNode* node) {
+bool checker_rules::containsLoopExit(ASTNode* node) {
     if (!node) return false;
     if (auto* control = dynamic_cast<LoopControlNode*>(node)) return control->isBreak;
     if (dynamic_cast<WhileStatementNode*>(node) || dynamic_cast<ForStatementNode*>(node) ||
@@ -380,7 +380,7 @@ static bool containsLoopExit(ASTNode* node) {
     return found;
 }
 
-static bool statementLeavesLoop(const ASTNode* stmt, bool includeContinue = false) {
+bool checker_rules::statementLeavesLoop(const ASTNode* stmt, bool includeContinue = false) {
     if (!stmt) return false;
     if (dynamic_cast<const ReturnStatementNode*>(stmt)) return true;
     if (auto* control = dynamic_cast<const LoopControlNode*>(stmt)) return control->isBreak || includeContinue;
@@ -402,7 +402,7 @@ static bool statementLeavesLoop(const ASTNode* stmt, bool includeContinue = fals
 // + - * /, and operands that are already Float) is evaluated as a Float instead, so `val x: Float = 0.5`
 // and `x * 2.5` keep Float precision without an `f` suffix. Returns whether `node` is such an
 // expression; with `apply`, retypes its Double literals to Float.
-static bool narrowDoubleLiteralsToFloat(ASTNode* node, bool apply) {
+bool checker_rules::narrowDoubleLiteralsToFloat(ASTNode* node, bool apply) {
     if (!node) return false;
     if (auto* value = dynamic_cast<ValueNode*>(node)) {
         if (value->valueType == TokenType::EXPONENTIAL_LITERAL) {
@@ -442,16 +442,12 @@ static bool narrowDoubleLiteralsToFloat(ASTNode* node, bool apply) {
     return false;
 }
 
-static std::vector<std::vector<const Type*>> methodParameterLists(const std::string& className,
-                                                                   const std::string& name, size_t arity);
-static std::vector<std::vector<const Type*>> constructorParameterLists(const std::string& className, size_t arity);
-
 // A value of a class with a `toString()` method, shown as text (printed, or joined to a String):
 // replaced by the call of that method.
-static bool wrapInToString(std::unique_ptr<ASTNode>& slot, TypeChecker& checker) {
+bool checker_rules::wrapInToString(std::unique_ptr<ASTNode>& slot, TypeChecker& checker) {
     if (!slot) return false;
     auto valueType = stripBorrow(slot->getType());
-    if (!valueType || valueType->getKind() != Type::Kind::CLASS) return false;
+    if (valueType->getKind() != Type::Kind::CLASS) return false;
     if (methodParameterLists(valueType->getName(), "toString", 0).empty()) return false;
     auto call = std::make_unique<MethodCallNode>();
     call->line = slot->line;
@@ -471,7 +467,7 @@ static void narrowToFloatTarget(const Type* target, ASTNode* expr) {
 }
 
 // Narrows literal arguments at positions where every candidate signature takes a Float.
-static void narrowArgumentsToFloat(std::vector<std::unique_ptr<ASTNode>>& arguments,
+void checker_rules::narrowArgumentsToFloat(std::vector<std::unique_ptr<ASTNode>>& arguments,
                                    const std::vector<std::vector<const Type*>>& candidates) {
     if (candidates.empty()) return;
     BasicType floatType("Float");
@@ -486,7 +482,7 @@ static void narrowArgumentsToFloat(std::vector<std::unique_ptr<ASTNode>>& argume
 
 // Parameter types (receiver excluded) of the methods `name` of `className` and its parents that take
 // `arity` arguments.
-static std::vector<std::vector<const Type*>> methodParameterLists(const std::string& className,
+std::vector<std::vector<const Type*>> checker_rules::methodParameterLists(const std::string& className,
                                                                    const std::string& name, size_t arity) {
     std::vector<std::vector<const Type*>> result;
     auto& table = CodeGenerator::getInstance().symbolTable;
@@ -506,7 +502,7 @@ static std::vector<std::vector<const Type*>> methodParameterLists(const std::str
 }
 
 // Constructor parameter types of `className` when it takes `arity` arguments.
-static std::vector<std::vector<const Type*>> constructorParameterLists(const std::string& className, size_t arity) {
+std::vector<std::vector<const Type*>> checker_rules::constructorParameterLists(const std::string& className, size_t arity) {
     std::vector<std::vector<const Type*>> result;
     auto* cls = CodeGenerator::getInstance().symbolTable.lookupClass(className);
     if (!cls || cls->constructorParamOrder.size() != arity) return result;
@@ -533,10 +529,13 @@ struct DiagnosticScope {
 
     template<class Location>
     DiagnosticScope(int& line, int& column, const Location& location)
+        : DiagnosticScope(line, column, location.line, location.column) {}
+
+    DiagnosticScope(int& line, int& column, int nextLine, int nextColumn)
         : line(line), column(column), savedLine(line), savedColumn(column) {
-        if (location.line > 0) {
-            line = location.line;
-            column = location.column;
+        if (nextLine > 0) {
+            line = nextLine;
+            column = nextColumn;
         }
     }
 
@@ -721,7 +720,6 @@ void TypeChecker::releaseBorrow(ASTNode* expression) {
         [expression](const Borrow& borrow) { return borrow.expression == expression; }), borrows.end());
 }
 
-static bool isAssignableType(const Type* target, const Type* source);
 
 void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNode>>& arguments,
                                          const std::vector<std::unique_ptr<Type>>& parameterTypes,
@@ -775,7 +773,7 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
             else if (!argIsMove && (isFieldPath(arg) || dynamic_cast<ArrayAccessNode*>(arg) || dictionaryRead(arg))) {
                 checkOwnedValueUse(arg, "the call to '" + callName + "'");
             }
-            else if (!argIsMove && !argIsBorrow && argIsNamedValue) {
+            else if (!argIsMove && argIsNamedValue) {
                 reportError("Type error: ownership transfer to '" + callName + "' requires '<-'");
             }
         }
@@ -827,7 +825,6 @@ void TypeChecker::checkTensorLifetimes(ASTNode& root) {
 
     std::vector<std::pair<const ASTNode*, const ASTNode*>> forwards;
     const auto walk = [&](const auto& self, ASTNode* node, ASTNode* parent, ASTNode* grandparent) -> void {
-        if (!node) return;
         if (const auto reference = tensorLifetimeUses.find(node); reference != tensorLifetimeUses.end()) {
             const auto* id = static_cast<const IdentifierNode*>(node);
             const auto* source = reference->second;
@@ -862,7 +859,8 @@ void TypeChecker::checkTensorLifetimes(ASTNode& root) {
                         else if (const auto declaration = tensorBorrowTargets.find(target->second);
                                  declaration != tensorBorrowTargets.end()) {
                             const auto& parameters = declaration->second->parameters;
-                            for (size_t i = 0; i < call->arguments.size() && i < parameters.size(); ++i) {
+                            const auto paired = std::min(call->arguments.size(), parameters.size());
+                            for (size_t i = 0; i < paired; ++i) {
                                 if (call->arguments[i].get() != (temporaryBorrow ? parent : node)) continue;
                                 const auto* parameter = dynamic_cast<const ParameterNode*>(parameters[i].get());
                                 if (parameter && dynamic_cast<const BorrowType*>(parameter->type.get()) &&
@@ -1041,7 +1039,7 @@ void TypeChecker::foldRequired(std::unique_ptr<ASTNode>& expression, const std::
 
 static bool isRefcountHandleType(const Type* type);
 
-static bool invalidInitializer(const std::unique_ptr<Type>& declared, const std::unique_ptr<Type>& initType) {
+bool checker_rules::invalidInitializer(const std::unique_ptr<Type>& declared, const std::unique_ptr<Type>& initType) {
     if (isResolvedType(declared) && isResolvedType(initType) &&
         (fixedIntegerWidth(declared->getName()) || fixedIntegerWidth(initType->getName())))
         return !declared->equals(initType);
@@ -1053,7 +1051,6 @@ static bool invalidInitializer(const std::unique_ptr<Type>& declared, const std:
           (declared->getName() == "Boolean" && initType->getName() == "Bool")) &&
         !(declared->isIntegerTy() && initType->isIntegerTy()) &&
         !(isI64IntegerAlias(declared) && isIntegerTypeName(initType)) &&
-        !(declared->isDoubleTy() && initType->isFloatTy()) &&
         !((declared->isDoubleTy() || declared->getName() == "Real") &&
           (initType->isIntegerTy() || initType->isFloatTy() || initType->isDoubleTy())) &&
         !(declared->getName() == "Nat" &&
@@ -1131,23 +1128,20 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
                     }
                     auto caseType = casePair.second->getType();
                     if (isResolvedType(caseType)) {
-                        initType = caseType ? caseType->clone() : std::make_unique<UnknownType>();
+                        initType = caseType->clone();
                         break;
                     }
                 }
             }
         }
 
-        if (node.type && node.hasExplicitType && node.initializer) {
+        if (node.type && node.hasExplicitType) {
             narrowToFloatTarget(node.type.get(), node.initializer.get());
             initType = node.initializer->getType();
         }
         if (node.type) {
-            if (!node.hasExplicitType && isResolvedType(initType)) {
-                node.type = initType ? initType->clone() : std::make_unique<UnknownType>();
-            }
-            else if (!isResolvedType(node.type) && isResolvedType(initType)) {
-                node.type = initType ? initType->clone() : std::make_unique<UnknownType>();
+            if ((!node.hasExplicitType || !isResolvedType(node.type)) && isResolvedType(initType)) {
+                node.type = initType->clone();
             }
             else if (invalidInitializer(node.type, initType)) {
                 reportError(
@@ -1170,8 +1164,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     // diagnostic instead of hanging or silently mis-lowering. Scalar globals (Int, Bool, …) are fine
     // and unaffected; owned values kept in function scope keep their deterministic destruction. No
     // fixture declares an owned global, so this is a pure hang-to-error improvement.
-    if (CodeGenerator::getInstance().symbolTable.getCurrentSymbol() == nullptr && !node.isField &&
-        node.type) {
+    if (CodeGenerator::getInstance().symbolTable.getCurrentSymbol() == nullptr && !node.isField) {
         const bool ownedWrapperGlobal =
             node.type->getKind() == Type::Kind::BOX ||
             (node.type->getKind() == Type::Kind::GENERIC &&
@@ -1212,7 +1205,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
         constants.erase(node.name);
         if (node.isField || node.isMutable || !node.hasExplicitType || !shapeScopeStart || node.isConstexpr) {
             reportError("Type error: only explicitly typed local val bindings may defer initialization: '" + node.name + "'");
-        } else if (!node.type || isBorrowType(node.type.get()) || isRefcountHandleType(node.type.get()) ||
+        } else if (isBorrowType(node.type.get()) || isRefcountHandleType(node.type.get()) ||
                    node.type->getKind() == Type::Kind::BOX) {
             reportError("Type error: '" + node.name + "' requires an initializer at declaration for its ownership type");
         }
@@ -1273,9 +1266,9 @@ std::unique_ptr<Type> constructedEnumType(ASTNode* value, const EnumInfo& info) 
     if (!variant || variant->fieldTypes.size() != construct->arguments.size()) return nullptr;
     std::vector<std::unique_ptr<Type>> bound(info.typeParameters.size());
     for (size_t i = 0; i < construct->arguments.size(); ++i) {
-        const Type* field = variant->fieldTypes[i].get();
+        const auto fieldName = variant->fieldTypes[i]->getName();
         for (size_t k = 0; k < info.typeParameters.size(); ++k) {
-            if (field && field->getName() == info.typeParameters[k] && !bound[k] && construct->arguments[i]) {
+            if (fieldName == info.typeParameters[k] && !bound[k] && construct->arguments[i]) {
                 auto argType = construct->arguments[i]->getType();
                 if (argType && argType->getKind() != Type::Kind::UNKNOWN && argType->getName() != "Real") {
                     bound[k] = std::move(argType);
@@ -1317,11 +1310,11 @@ std::unique_ptr<Type> constrainingType(ASTNode* node, const std::string& name, c
     return nullptr;
 }
 
-void inferPendingEnumDeclarations(ASTNode* body, const Type* returnType) {
+void inferPendingEnumDeclarations(ASTNode& body, const Type* returnType) {
     struct Pending { VariableDeclarationNode* declaration; const EnumInfo* info; };
     std::vector<Pending> pending;
     auto walk = [&](auto& self, ASTNode* node) -> void {
-        if (!node || dynamic_cast<LambdaExpressionNode*>(node)) return;
+        if (dynamic_cast<LambdaExpressionNode*>(node)) return;
         for (auto it = pending.begin(); it != pending.end();) {
             if (auto type = constrainingType(node, it->declaration->name, *it->info, returnType)) {
                 it->declaration->type = std::move(type);
@@ -1339,7 +1332,7 @@ void inferPendingEnumDeclarations(ASTNode* body, const Type* returnType) {
             pending.push_back({declaration, info});
         }
     };
-    walk(walk, body);
+    walk(walk, &body);
 }
 
 }
@@ -1439,7 +1432,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
     currentReturnType = node.returnType.get();
 
     if (node.body) {
-        inferPendingEnumDeclarations(node.body.get(), node.returnType.get());
+        inferPendingEnumDeclarations(*node.body, node.returnType.get());
         const int undefinedNamesBefore = undefinedNameErrors;
         blockResultExpected = node.returnType.get();
         node.body->accept(*this);
@@ -1808,7 +1801,6 @@ void TypeChecker::visit(ProgramNode& node) {
         }
     }
     forEachInterfaceMethod([&](const std::string&, FunctionDeclarationNode* method) {
-        if (!method) return;
         auto type = method->getType();
         if (containsNamedAxes(type.get())) reportError("Type error: interface methods cannot bind named tensor dimensions");
     });
@@ -1839,7 +1831,7 @@ void TypeChecker::visit(ProgramNode& node) {
         }
     }
     normalizeAppliedTemplateTypes(&node);
-    std::unordered_map<std::string, VariableDeclarationNode*> declarations;
+    std::map<std::string, VariableDeclarationNode*> declarations;
     for (auto& slot : node.statements) {
         auto* binding = dynamic_cast<VariableDeclarationNode*>(slot.get());
         if (binding && binding->isConstexpr && !binding->isMutable) declarations.emplace(binding->name, binding);
@@ -1869,9 +1861,6 @@ void TypeChecker::visit(ProgramNode& node) {
     };
     for (auto& entry : declarations) checkDependencies(checkDependencies, *entry.second);
     for (auto& slot : node.statements) {
-        if (!slot) {
-            continue;
-        }
         // `[@Attribute] def f(...)`: register the declaration under its attributes as well.
         ASTNode* stmtNode = slot.get();
         bool importedFunction = false;
@@ -1939,11 +1928,7 @@ void TypeChecker::visit(ProgramNode& node) {
         }
     }
 
-    for (auto& stmt : node.statements) {
-        if (stmt) {
-            stmt->accept(*this);
-        }
-    }
+    for (auto& stmt : node.statements) stmt->accept(*this);
     for (size_t i = 0; i < operatorInstances.size() && !hasErrors(); ++i) {
         auto& fn = static_cast<FunctionDeclarationNode&>(*operatorInstances[i]);
         for (auto& parameter : fn.parameters) {
@@ -1966,14 +1951,14 @@ void TypeChecker::visit(ProgramNode& node) {
     });
     if (nextMacroBinding && !hasErrors()) {
         ast_walk::walk(&node, nullptr, [](ASTNode*, std::unique_ptr<ASTNode>* slot) {
-            while (slot && *slot) {
+            while (slot) {
                 auto* call = dynamic_cast<FunctionCallNode*>(slot->get());
-                if (!call || call->functionName != "$expanded") break;
+                if (!call || call->functionName != "$expanded" || call->arguments.size() != 1) break;
                 auto* block = dynamic_cast<BlockNode*>(call->arguments.front().get());
                 if (!block || block->statements.size() != 2) break;
                 auto* binding = dynamic_cast<VariableDeclarationNode*>(block->statements.front().get());
                 auto* result = dynamic_cast<IdentifierNode*>(block->statements.back().get());
-                if (!binding || !result || binding->name != result->value) break;
+                if (!binding || !result || binding->name != result->value || !binding->initializer) break;
                 auto input = std::move(binding->initializer);
                 *slot = std::move(input);
             }
@@ -2039,7 +2024,7 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
                 continue;
             }
             auto* functionNode = dynamic_cast<FunctionDeclarationNode*>(method.get());
-            if (functionNode && classSymbol && classSymbol->methods.count(functionNode->name) == 0) {
+            if (functionNode && classSymbol->methods.count(functionNode->name) == 0) {
                 classSymbol->methods[functionNode->name] =
                     std::make_unique<FunctionSymbol>(functionNode->name, functionNode->getType(), nullptr, false, SymbolType::METHOD);
             }
@@ -2112,8 +2097,7 @@ void TypeChecker::visit(IfStatementNode& node) {
         node.thenBlock->accept(*this);
     }
     const bool thenDiverges = node.thenBlock && statementDiverges(node.thenBlock.get());
-    const bool thenBreaks = !thenDiverges && loopDepth > 0 && !loopExitStates.empty() &&
-                            node.thenBlock && statementLeavesLoop(node.thenBlock.get());
+    const bool thenBreaks = !thenDiverges && loopDepth > 0 && statementLeavesLoop(node.thenBlock.get());
     const auto afterThen = ownershipScopes;
     if (thenBreaks) loopExitStates.back().push_back(afterThen);
 
@@ -2123,8 +2107,7 @@ void TypeChecker::visit(IfStatementNode& node) {
         node.elseBlock->accept(*this);
     }
     const bool elseDiverges = node.elseBlock && statementDiverges(node.elseBlock.get());
-    const bool elseBreaks = !elseDiverges && loopDepth > 0 && !loopExitStates.empty() &&
-                            node.elseBlock && statementLeavesLoop(node.elseBlock.get());
+    const bool elseBreaks = !elseDiverges && loopDepth > 0 && statementLeavesLoop(node.elseBlock.get());
     const auto afterElse = ownershipScopes;
     if (elseBreaks) loopExitStates.back().push_back(afterElse);
 
@@ -2203,7 +2186,9 @@ void TypeChecker::visit(ForStatementNode& node) {
     }
     cg.symbolTable.enterScope();
     enterOwnershipScope();
-    auto iterableType = (node.iterableExpr && !node.isRange) ? stripBorrow(node.iterableExpr->getType()) : nullptr;
+    auto sourceType = (node.iterableExpr && !node.isRange) ? node.iterableExpr->getType() : nullptr;
+    const auto* borrow = dynamic_cast<const BorrowType*>(sourceType.get());
+    const auto& iterableType = borrow && borrow->baseType ? borrow->baseType : sourceType;
     if (isSetType(iterableType.get())) {
         // `for (x <- s)` binds each element in insertion order.
         if (!node.tokenValue.empty()) {
@@ -2237,8 +2222,7 @@ void TypeChecker::visit(ForStatementNode& node) {
                 elementType = genericType->typeArguments[0]->clone();
             }
         }
-        if (!elementType && !node.isRange && !node.tokenStream && iterableType &&
-            isResolvedType(iterableType) && iterableType->getKind() != Type::Kind::UNKNOWN) {
+        if (!elementType && !node.isRange && !node.tokenStream && isResolvedType(iterableType)) {
             reportError("Type error: cannot iterate over a value of type '" + typeDisplayName(iterableType.get()) +
                         "' in for (" + node.variable + " <- ...); iterate an array, a range (a to b, a until b), "
                         "a Dict or a Set");
@@ -2331,11 +2315,11 @@ void TypeChecker::visit(BlockNode& node) {
             else stmt->accept(*this);
             auto stmtType = stmt->getType();
             if (stmtType) {
-                lastType = stmtType->clone();
+                lastType = std::move(stmtType);
             }
         }
     }
-    node.type = lastType ? lastType->clone() : std::make_unique<UnknownType>();
+    node.type = std::move(lastType);
     rememberTensor(&node, node.statements.empty() ? nullptr : provenTensor(node.statements.back().get()));
     if (node.isUnsafeContext) {
         --unsafeContextDepth;
@@ -2391,7 +2375,7 @@ void TypeChecker::visit(ParameterNode& node) {
 
 // Whether a value of type `source` may be stored where `target` is expected (numeric conversions
 // are applied by code generation).
-static bool isAssignableType(const Type* target, const Type* source) {
+bool checker_rules::isAssignableType(const Type* target, const Type* source) {
     if (!target || !source || target->getKind() == Type::Kind::UNKNOWN || source->getKind() == Type::Kind::UNKNOWN) return true;
     if (target->getKind() == Type::Kind::VARIABLE || source->getKind() == Type::Kind::VARIABLE) return true;
     if (target->equals(*source) || source->isSubtypeOf(*target)) return true;
@@ -2405,7 +2389,7 @@ static bool isAssignableType(const Type* target, const Type* source) {
 }
 
 // Binds the enum's type parameters by matching a declared field type against an argument type.
-static void unifyEnumType(const Type* declared, const Type* actual, const EnumInfo& info,
+void checker_rules::unifyEnumType(const Type* declared, const Type* actual, const EnumInfo& info,
                           std::vector<std::unique_ptr<Type>>& bound) {
     if (!declared || !actual || actual->getKind() == Type::Kind::UNKNOWN) return;
     for (size_t i = 0; i < info.typeParameters.size(); ++i) {
@@ -2438,7 +2422,7 @@ static void unifyEnumType(const Type* declared, const Type* actual, const EnumIn
 void TypeChecker::coerceToInterface(std::unique_ptr<ASTNode>& slot, const Type* target) {
     if (!slot || !isInterfaceType(target)) return;
     auto valueType = stripBorrow(slot->getType());
-    if (!valueType || valueType->getKind() != Type::Kind::CLASS || valueType->getName() == target->getName()) return;
+    if (valueType->getKind() != Type::Kind::CLASS || valueType->getName() == target->getName()) return;
     if (isInterfaceType(valueType.get())) {
         reportError("Type error: a '" + typeDisplayName(valueType.get()) + "' value is not a '" + target->getName() + "'");
         return;
@@ -2617,7 +2601,7 @@ void TypeChecker::visit(EnumConstructNode& node) {
             unifyEnumType(variant->fieldTypes[i].get(), argType.get(), *info, bound);
         }
         bool allBound = true;
-        for (const auto& b : bound) if (!b || !isResolvedType(b)) allBound = false;
+        for (const auto& b : bound) if (!isResolvedType(b)) allBound = false;
         if (allBound) {
             node.typeArguments = std::move(bound);
             for (size_t i = 0; i < node.arguments.size(); ++i) if (deferred[i]) visitArgument(i);
@@ -2628,13 +2612,13 @@ void TypeChecker::visit(EnumConstructNode& node) {
             for (size_t i = 0; i < node.arguments.size(); ++i) {
                 if (!deferred[i]) continue;
                 visitArgument(i);
-                auto argType = node.arguments[i] ? node.arguments[i]->getType() : nullptr;
+                auto argType = node.arguments[i]->getType();
                 unifyEnumType(variant->fieldTypes[i].get(), argType.get(), *info, bound);
             }
         }
         if (!allBound) {
             for (size_t i = 0; i < bound.size(); ++i) {
-                if (!bound[i] || !isResolvedType(bound[i])) {
+                if (!isResolvedType(bound[i])) {
                     if (missingInputContext()) return;
                     reportError("Type error: cannot infer type argument '" + info->typeParameters[i] + "' of " +
                                 display + " here; declare the type (val x: " + info->name + "<...> = ...) or write " +
@@ -2787,7 +2771,7 @@ std::unique_ptr<PatternNode> TypeChecker::resolvePattern(ASTNode* raw, const Typ
         return pattern;
     }
     pattern->kind = PatternNode::Kind::Variant;
-    pattern->enumInstance = valueType ? valueType->getName() : info->name;
+    pattern->enumInstance = valueType->getName();
     pattern->variantName = variant->name;
     pattern->tag = variant->tag;
     pattern->fieldNames = variant->storageNames;
@@ -2817,13 +2801,22 @@ std::unique_ptr<PatternNode> TypeChecker::resolvePattern(ASTNode* raw, const Typ
 namespace {
 using PatternRow = std::vector<const PatternNode*>;
 
-std::string missingValue(const std::vector<PatternRow>& rows, const std::vector<const Type*>& types) {
-    if (types.empty()) return rows.empty() ? "_" : "";
+using Witness = std::vector<std::string>;
+
+std::optional<Witness> missingValue(const std::vector<PatternRow>& rows, const std::vector<const Type*>& types) {
+    if (types.empty()) {
+        if (rows.empty()) return Witness{};
+        return std::nullopt;
+    }
     std::vector<std::unique_ptr<Type>> enumArgs;
     const EnumInfo* info = enumOfType(types[0], &enumArgs);
     std::vector<const Type*> rest(types.begin() + 1, types.end());
-    auto restWitness = [&](const std::string& head, const std::string& tail) {
-        return tail.empty() ? std::string() : head + (types.size() > 1 ? ", " + tail : std::string());
+    auto defaultRows = [&] {
+        std::vector<PatternRow> remaining;
+        for (const auto& row : rows) {
+            if (row[0]->isIrrefutable()) remaining.emplace_back(row.begin() + 1, row.end());
+        }
+        return missingValue(remaining, rest);
     };
     std::set<int> present;  // variants named in the first column
     if (info) {
@@ -2832,31 +2825,24 @@ std::string missingValue(const std::vector<PatternRow>& rows, const std::vector<
     if (!info || present.empty()) {
         // No variant is named here (or the values are not an enum; literals never cover an infinite
         // domain): only rows that accept anything in this column count.
-        std::vector<PatternRow> remaining;
-        for (const auto& row : rows) {
-            if (row[0]->isIrrefutable()) remaining.push_back(PatternRow(row.begin() + 1, row.end()));
-        }
-        std::string tail = missingValue(remaining, rest);
-        if (tail.empty()) return "";
-        return types.size() > 1 ? "_, " + tail : "_";
+        auto tail = defaultRows();
+        if (tail) tail->insert(tail->begin(), "_");
+        return tail;
     }
     for (const auto& variant : info->variants) {
         const size_t arity = variant.fieldTypes.size();
         if (!present.count(variant.tag)) {
             // A variant no row names is covered only by the rows that accept anything here.
-            std::vector<PatternRow> remaining;
-            for (const auto& row : rows) {
-                if (row[0]->isIrrefutable()) remaining.push_back(PatternRow(row.begin() + 1, row.end()));
-            }
-            std::string tail = missingValue(remaining, rest);
-            if (tail.empty()) continue;
+            auto tail = defaultRows();
+            if (!tail) continue;
             std::string head = variant.name;
             if (arity > 0) {
                 head += "(";
                 for (size_t k = 0; k < arity; ++k) head += (k ? ", _" : "_");
                 head += ")";
             }
-            return types.size() > 1 ? head + ", " + tail : head;
+            tail->insert(tail->begin(), std::move(head));
+            return tail;
         }
         std::vector<std::unique_ptr<Type>> fieldTypes;
         for (const auto& t : variant.fieldTypes) fieldTypes.push_back(substituteEnumTypeParameters(t.get(), *info, enumArgs));
@@ -2882,30 +2868,19 @@ std::string missingValue(const std::vector<PatternRow>& rows, const std::vector<
             next.insert(next.end(), row.begin() + 1, row.end());
             specialized.push_back(std::move(next));
         }
-        std::string witness = missingValue(specialized, specializedTypes);
-        if (witness.empty()) continue;
-        // Split the witness back into this variant's fields and the remaining columns.
-        std::vector<std::string> parts;
-        int depth = 0;
-        std::string current;
-        for (char c : witness) {
-            if (c == '(') ++depth;
-            if (c == ')') --depth;
-            if (c == ',' && depth == 0) { parts.push_back(current); current.clear(); continue; }
-            if (!(c == ' ' && current.empty())) current += c;
-        }
-        parts.push_back(current);
+        auto witness = missingValue(specialized, specializedTypes);
+        if (!witness) continue;
         std::string head = variant.name;
         if (arity > 0) {
             head += "(";
-            for (size_t k = 0; k < arity && k < parts.size(); ++k) head += (k ? ", " : "") + parts[k];
+            for (size_t k = 0; k < arity; ++k) head += (k ? ", " : "") + witness->at(k);
             head += ")";
         }
-        std::string tail;
-        for (size_t k = arity; k < parts.size(); ++k) tail += (k > arity ? ", " : "") + parts[k];
-        return types.size() > 1 ? head + ", " + (tail.empty() ? "_" : tail) : head;
+        witness->erase(witness->begin(), witness->begin() + arity);
+        witness->insert(witness->begin(), std::move(head));
+        return witness;
     }
-    return "";
+    return std::nullopt;
 }
 }  // namespace
 
@@ -3043,9 +3018,8 @@ void TypeChecker::visit(MatchExpressionNode& node) {
     node.patternsResolved = true;
 
     if (info) {
-        const std::string missing = missingValue(rows, {matchType.get()});
-        if (!missing.empty()) {
-            reportError("Type error: match on '" + typeDisplayName(matchType.get()) + "' is not exhaustive: " + missing +
+        if (auto missing = missingValue(rows, {matchType.get()})) {
+            reportError("Type error: match on '" + typeDisplayName(matchType.get()) + "' is not exhaustive: " + missing->at(0) +
                         " is not handled (add a case for it or `case _ =>`)");
         }
     }
@@ -3200,7 +3174,7 @@ void TypeChecker::checkMethodCall(MethodCallNode& node) {
         else if (node.object) {
             auto receiverType = stripBorrow(node.object->getType());
             // A class, or an interface (calls through it take the interface's declaration).
-            if (receiverType && receiverType->getKind() == Type::Kind::CLASS) {
+            if (receiverType->getKind() == Type::Kind::CLASS) {
                 kind = CallTarget::Method;
                 owner = isInterfaceType(receiverType.get()) ? receiverType->getName() : declaredClassName(receiverType->getName());
             }
@@ -3264,7 +3238,7 @@ void TypeChecker::checkMethodCall(MethodCallNode& node) {
                 return;
             }
             const std::string& m = node.methodName;
-            if ((m == "add" || m == "remove" || m == "discard" || m == "contains" || m == "has") && !node.arguments.empty()) {
+            if (m == "add" || m == "remove" || m == "discard" || m == "contains" || m == "has") {
                 checkDictValue(setElementType(receiverType.get()), node.arguments[0].get(), "set element");
             }
             if (m == "union" || m == "intersection" || m == "difference" || m == "symmetricDifference" ||
@@ -3289,8 +3263,7 @@ void TypeChecker::checkMethodCall(MethodCallNode& node) {
                 return;
             }
             const std::string& m = node.methodName;
-            if ((m == "contains" || m == "has" || m == "containsKey" || m == "remove" || m == "get") &&
-                !node.arguments.empty()) {
+            if (m == "contains" || m == "has" || m == "containsKey" || m == "remove" || m == "get") {
                 checkDictKey(receiverType.get(), node.arguments[0].get());
             }
             if (m == "get" && node.arguments.size() == 2) {
@@ -3335,14 +3308,9 @@ void TypeChecker::visit(IdentifierNode& node) {
         }
     }
     auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(node.value);
-    const auto root = node.value.substr(0, node.value.find('.'));
-    if (const auto* state = findOwnership(root); state && state->tensorLifetime) {
-        const auto* binding = findShapeBinding(root);
-        if (binding == state) tensorLifetimeUses[&node] = state->tensorLifetime;
-        else if (!binding) {
-            unsafeTensorLifetimes.insert(state->tensorLifetime);
-            tensorLifetimeUses[&node] = state->tensorLifetime;
-        }
+    if (const auto* state = findOwnership(base); state && state->tensorLifetime) {
+        if (findShapeBinding(base) != state) unsafeTensorLifetimes.insert(state->tensorLifetime);
+        tensorLifetimeUses[&node] = state->tensorLifetime;
     }
     if (const auto* state = findShapeBinding(node.value)) rememberTensor(&node, state->tensorShape);
     if (!symbol) {
@@ -3562,13 +3530,13 @@ static bool matchesArguments(const FunctionType& signature, const std::vector<st
     return true;
 }
 
-static bool matchesFunction(const std::string& name, const std::vector<std::unique_ptr<ASTNode>>& args) {
+static bool matchesFunction(const FunctionSymbol& symbol, const std::string& name,
+                            const std::vector<std::unique_ptr<ASTNode>>& args) {
     auto& table = CodeGenerator::getInstance().symbolTable;
-    auto* symbol = table.lookup(name);
-    auto* first = symbol ? dynamic_cast<FunctionType*>(symbol->type.get()) : nullptr;
+    auto* first = dynamic_cast<const FunctionType*>(symbol.type.get());
     if (first && matchesArguments(*first, args)) return true;
     for (auto* candidate : table.functionOverloads(name)) {
-        if (candidate == symbol) continue;
+        if (candidate == &symbol) continue;
         auto* signature = dynamic_cast<FunctionType*>(candidate->type.get());
         if (signature && matchesArguments(*signature, args)) return true;
     }
@@ -3616,8 +3584,8 @@ void TypeChecker::visit(FunctionCallNode& node) {
         reportError("Type error: '" + node.functionName + "' is declared in '[% ... %]', so only specifications can call it");
     }
     rememberTensor(&node, nullptr);
-    static int callDepth = 0;
-    static bool callNestingExceeded = false;
+    static thread_local int callDepth = 0;
+    static thread_local bool callNestingExceeded = false;
     if (callNestingExceeded) return;
     if (callDepth >= 256) {
         callNestingExceeded = true;
@@ -3628,7 +3596,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
     struct DepthGuard {
         int& depth;
         explicit DepthGuard(int& d) : depth(d) { ++depth; }
-        ~DepthGuard() { --depth; }
+        ~DepthGuard() { if (--depth == 0) callNestingExceeded = false; }
     } depthGuard(callDepth);
     std::vector<std::unique_ptr<Type>> parameterTypes;
     auto& cg = CodeGenerator::getInstance();
@@ -3639,13 +3607,13 @@ void TypeChecker::visit(FunctionCallNode& node) {
         if (hasPipelineMethod(*stage)) {
             auto* symbol = cg.symbolTable.lookup(node.functionName);
             bool useFunction = symbol != nullptr;
-            if (dynamic_cast<FunctionSymbol*>(symbol)) {
+            if (auto* function = dynamic_cast<FunctionSymbol*>(symbol)) {
                 std::vector<std::unique_ptr<ASTNode>> args;
                 for (auto& arg : node.arguments) args.push_back(arg->clone());
                 auto report = callReport();
                 report.error = [](const std::string&) {};
                 useFunction = expandCallArguments(args, CallTarget::Function, "", node.functionName, node.line, report) &&
-                              matchesFunction(node.functionName, args);
+                              matchesFunction(*function, node.functionName, args);
             }
             if (!useFunction) {
                 auto method = std::make_unique<MethodCallNode>();
@@ -3692,7 +3660,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
             auto* state = id ? findShapeBinding(id->value) : nullptr;
             auto type = id ? id->getType() : nullptr;
             auto* tensor = TensorShape::tensor(type.get());
-            if (!state || state != findOwnership(id->value) || state->viewRank != 1 ||
+            if (!state || state->viewRank != 1 ||
                 !tensor || tensor->typeArguments.empty() || tensor->typeArguments.front()->getName() != "Double")
                 eligible = false;
         }
@@ -3719,14 +3687,16 @@ void TypeChecker::visit(FunctionCallNode& node) {
     }
     if (frameTargets) frameTargets->erase(&node);
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
-    if (dynamic_cast<const FunctionSymbol*>(calledSymbol) && !matchesFunction(node.functionName, node.arguments)) {
+    const auto* target = dynamic_cast<const FunctionSymbol*>(calledSymbol);
+    if (target && !matchesFunction(*target, node.functionName, node.arguments)) {
         reportError("Type error: no matching overload for '" + node.functionName + "' with " +
                     std::to_string(node.arguments.size()) + " argument(s)");
         return;
     }
-    if (fixedIntegerWidth(node.functionName) || node.functionName == "Int" || node.functionName == "Long") {
+    const bool fixedTarget = fixedIntegerWidth(node.functionName) != 0;
+    if (fixedTarget || node.functionName == "Int" || node.functionName == "Long") {
         auto actual = node.arguments.size() == 1 ? node.arguments[0]->getType() : nullptr;
-        if (fixedIntegerWidth(node.functionName) || (actual && fixedIntegerWidth(actual->getName()))) {
+        if (fixedTarget || (actual && fixedIntegerWidth(actual->getName()))) {
             node.type = std::make_unique<BasicType>(node.functionName);
             if (!actual || !actual->isIntegerTy()) reportError(node.functionName + " requires one integer argument");
             else contextualizeInteger(node.arguments[0].get(), node.type.get());
@@ -3773,13 +3743,15 @@ void TypeChecker::visit(FunctionCallNode& node) {
         const auto* prefix = dynamic_cast<const PrefixExpressionNode*>(arg.get());
         return prefix && tensorLifetimeUses.count(prefix->expression.get());
     });
-    if (const auto* target = dynamic_cast<const FunctionSymbol*>(calledSymbol)) {
+    if (target) {
         if (const auto* signature = dynamic_cast<const FunctionType*>(target->type.get())) checkTensorCall(node, *signature);
-        if (frameTargets && cg.symbolTable.functionOverloads(node.functionName).size() == 1) {
-            auto it = tensorBorrowTargets.find(target);
-            if (it != tensorBorrowTargets.end()) (*frameTargets)[&node] = it->second;
+        if ((frameTargets || hasLifetimeArg) && cg.symbolTable.functionOverloads(node.functionName).size() == 1) {
+            if (frameTargets) {
+                auto it = tensorBorrowTargets.find(target);
+                if (it != tensorBorrowTargets.end()) (*frameTargets)[&node] = it->second;
+            }
+            if (hasLifetimeArg) tensorBorrowCalls[&node] = target;
         }
-        if (hasLifetimeArg && cg.symbolTable.functionOverloads(node.functionName).size() == 1) tensorBorrowCalls[&node] = target;
     }
     else if (hasLifetimeArg && !calledSymbol &&
              (node.functionName == "clone" || node.functionName == "sum" || node.functionName == "mean" ||
@@ -3800,10 +3772,9 @@ void TypeChecker::visit(FunctionCallNode& node) {
         for (auto& arg : node.arguments) wrapInToString(arg, *this);
     }
     if (node.functionName == "Shared" && node.arguments.size() == 1 && node.arguments[0] &&
-        !dynamic_cast<FunctionType*>(cg.symbolTable.lookup("Shared") ? cg.symbolTable.lookup("Shared")->type.get() : nullptr)) {
-        auto payload = node.arguments[0]->getType();
-        if (payload) payload = stripBorrow(payload);
-        if (payload && !isCopyType(payload.get())) {
+        !dynamic_cast<FunctionType*>(calledSymbol ? calledSymbol->type.get() : nullptr)) {
+        auto payload = stripBorrow(node.arguments[0]->getType());
+        if (!isCopyType(payload.get())) {
             reportError("Type error: Shared<" + payload->getName() + "> cannot hold an owned value; a Shared payload "
                         "must be immutable (numbers, String, struct, enum, interface) so shared values cannot form cycles");
         }
@@ -3916,7 +3887,7 @@ void TypeChecker::visit(ArrayAccessNode& node) {
 void TypeChecker::checkDictKey(const Type* dictType, ASTNode* keyExpr) {
     const Type* keyType = dictKeyType(dictType);
     auto actual = keyExpr ? keyExpr->getType() : nullptr;
-    if (!keyType || !actual || !isResolvedType(actual)) {
+    if (!keyType || !isResolvedType(actual)) {
         return;
     }
     auto unified = unifyDictElementTypes(keyType, actual.get());
@@ -3928,7 +3899,7 @@ void TypeChecker::checkDictKey(const Type* dictType, ASTNode* keyExpr) {
 
 void TypeChecker::checkDictValue(const Type* valueType, ASTNode* valueExpr, const std::string& context) {
     auto actual = valueExpr ? valueExpr->getType() : nullptr;
-    if (!valueType || !actual || !isResolvedType(actual)) {
+    if (!valueType || !isResolvedType(actual)) {
         return;
     }
     auto unified = unifyDictElementTypes(valueType, actual.get());
@@ -3991,7 +3962,7 @@ void TypeChecker::visit(DictLiteralNode& node) {
         }
         return;
     }
-    if (node.isSet == false && node.type && !isDictType(node.type.get())) {
+    if (node.type && !isDictType(node.type.get())) {
         node.type.reset();
     }
     const bool expected = isDictType(node.type.get());
@@ -4176,6 +4147,13 @@ void TypeChecker::checkFieldWrite(ASTNode* target) {
     }
 }
 
+bool TypeChecker::tryCompleteInitialization(const std::string& name) {
+    auto* state = findOwnership(name);
+    if (!state || state->initialization != Initialization::Pending) return false;
+    state->initialization = Initialization::Complete;
+    return true;
+}
+
 void TypeChecker::visit(AssignmentExpressionNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto* previous = writeTarget;
@@ -4259,11 +4237,8 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
         }
     }
     if (initializing) {
-        auto* state = findOwnership(id->value);
-        if (!state || state->initialization != Initialization::Pending) {
+        if (!tryCompleteInitialization(id->value)) {
             reportError("Type error: cannot reassign immutable binding '" + id->value + "'");
-        } else {
-            state->initialization = Initialization::Complete;
         }
         auto declared = node.left->getType();
         auto* expectedFunction = dynamic_cast<FunctionType*>(declared.get());
@@ -4289,7 +4264,7 @@ void TypeChecker::visit(AssignmentExpressionNode& node) {
             reportError("Type error: cannot store a borrowed reference outside its current scope");
         }
     }
-    if (!leftName.empty() && dynamic_cast<IdentifierNode*>(node.left.get())) {
+    if (!leftName.empty()) {
         changeShapeBinding(leftName, (node.op == "=" || node.op == "<-") ? node.right.get() : nullptr);
         auto leftType = node.left->getType();
         if (isRefcountHandleType(leftType.get())) {
@@ -4548,22 +4523,22 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
         bindVariable(capture, symbol->type, node.capturesByReference && symbol->isMutable);
     }
     for (auto& arg : node.arguments) {
-        if (arg) {
-            auto* paramNode = dynamic_cast<ParameterNode*>(arg.get());
-            if (paramNode && !isResolvedType(paramNode->type)) {
-                paramNode->type = std::make_unique<BasicType>("Int");
-            }
+        if (!arg) continue;
+        auto* paramNode = dynamic_cast<ParameterNode*>(arg.get());
+        if (!paramNode) {
             arg->accept(*this);
-            if (paramNode) {
-                if (containsNamedAxes(paramNode->type.get())) {
-                    reportError("Type error: lambda parameters cannot bind named tensor dimensions");
-                }
-                bindVariable(paramNode->name, paramNode->type,
-                    paramNode->type && paramNode->type->getKind() == Type::Kind::MUTABLE_BORROW);
-                declareOwnership(paramNode->name, paramNode->type);
-                setShapeBinding(paramNode->name, paramNode->type.get(), nullptr, false);
-            }
+            continue;
         }
+        if (!isResolvedType(paramNode->type)) {
+            paramNode->type = std::make_unique<BasicType>("Int");
+        }
+        paramNode->accept(*this);
+        if (containsNamedAxes(paramNode->type.get())) {
+            reportError("Type error: lambda parameters cannot bind named tensor dimensions");
+        }
+        bindVariable(paramNode->name, paramNode->type, paramNode->type->getKind() == Type::Kind::MUTABLE_BORROW);
+        declareOwnership(paramNode->name, paramNode->type);
+        setShapeBinding(paramNode->name, paramNode->type.get(), nullptr, false);
     }
     if (node.body) {
         node.body->accept(*this);

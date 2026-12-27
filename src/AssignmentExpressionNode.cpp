@@ -312,5 +312,5 @@ llvm::Value* AssignmentExpressionNode::codegen() {
 
 std::unique_ptr<Type> AssignmentExpressionNode::getType() {
     if (rebindsStackTensor) return std::make_unique<BasicType>("Unit");
-    return left->getType();
+    return left ? left->getType() : std::make_unique<UnknownType>();
 }

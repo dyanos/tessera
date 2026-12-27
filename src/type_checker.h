@@ -163,6 +163,7 @@ public:
 	CallReport callReport();
 
 private:
+    friend struct BindingTestAccess;
     std::vector<std::unique_ptr<ASTNode>> operatorTemplates;
     std::vector<std::unique_ptr<ASTNode>> operatorInstances;
     FunctionDeclarationNode* matchOperatorTemplate(const std::string& name, Type& lhs, Type* rhs, bool& ambiguous);
@@ -255,6 +256,7 @@ private:
     void exitOwnershipScope();
     void declareOwnership(const std::string& name, const std::unique_ptr<Type>& type);
     OwnershipState* findOwnership(const std::string& name);
+    bool tryCompleteInitialization(const std::string& name);
     void checkIdentifierUse(const std::string& name);
     void markMoved(const std::string& name);
     bool isFieldPath(ASTNode* node);

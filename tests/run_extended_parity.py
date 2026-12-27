@@ -215,7 +215,7 @@ def main():
                 syntax_baseline = None
                 for compiler in compilers:
                     if source in coverage:
-                        expected_error = None if source.stem.startswith("semantic_") else error
+                        expected_error = None if source.stem.startswith(("semantic_", "diagnostics_")) else error
                         parsed = run(compiler, "--syntax-only", source, cwd=cwd)
                         diagnostic = diagnostics(parsed)
                         if parsed.returncode != int(expected_error is not None) or (

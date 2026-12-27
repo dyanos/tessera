@@ -166,40 +166,15 @@ CodeGenerator::CodeGenerator()
     for (const char* producer : { "csec_dict_new", "csec_set_new", "csec_dict_copy", "csec_dict_keys" }) {
         dictProducerNames.push_back(producer);
     }
-    this->mallocFunction = module->getFunction("malloc");
-    if (!mallocFunction) {
-        mallocFunction = llvm::Function::Create(
-            llvm::FunctionType::get(llvm::PointerType::getUnqual(context), { llvm::Type::getInt64Ty(context) }, false),
-            llvm::Function::ExternalLinkage,
-            "malloc",
-            module.get()
-        );
-    }
-
-    this->freeFunction = module->getFunction("free");
-    if (!freeFunction) {
-        freeFunction = llvm::Function::Create(
-            llvm::FunctionType::get(llvm::Type::getVoidTy(context), { llvm::PointerType::getUnqual(context) }, false),
-            llvm::Function::ExternalLinkage,
-            "free",
-            module.get()
-        );
-    }
+    auto* ptr = llvm::PointerType::getUnqual(context);
+    mallocFunction = llvm::cast<llvm::Function>(module->getOrInsertFunction(
+        "malloc", llvm::FunctionType::get(ptr, {builder.getInt64Ty()}, false)).getCallee());
+    freeFunction = llvm::cast<llvm::Function>(module->getOrInsertFunction(
+        "free", llvm::FunctionType::get(builder.getVoidTy(), {ptr}, false)).getCallee());
 
     this->symbolTable.initializeBuiltInTypes(context);
-
-	// int?대옒?ㅼ뿉 異붽???toString硫붿꽌?쒖쓽 llvm 肄붾뱶 ?앹꽦
-	auto initClassSymbolOpt = symbolTable.lookupClass("Int");
-    if (!initClassSymbolOpt) {
-        throw std::runtime_error("Fatal: 'Int' class not found in symbol table");
-	}
-    auto* initClassSymbol = initClassSymbolOpt;
-	llvm::Function::Create(
-		llvm::FunctionType::get(llvm::PointerType::getUnqual(context), { llvm::PointerType::getUnqual((initClassSymbol->classType)->getContext()) }, false),
-		llvm::Function::ExternalLinkage,
-		"toString",
-		module.get()
-	);
+    llvm::Function::Create(llvm::FunctionType::get(ptr, {ptr}, false),
+                           llvm::Function::ExternalLinkage, "toString", module.get());
 
     llvm::Function::Create(
 		llvm::FunctionType::get(llvm::PointerType::getUnqual(context), { llvm::PointerType::getUnqual(context), llvm::PointerType::getUnqual(context) }, false),
@@ -247,8 +222,8 @@ void CodeGenerator::exitCleanupScope() {
 llvm::Value* CodeGenerator::dropFlagInCurrentFunction(llvm::Value* pointer) const {
     auto it = dropFlags.find(pointer);
     if (it == dropFlags.end() || !builder.GetInsertBlock()) return nullptr;
-    auto* flag = llvm::dyn_cast<llvm::Instruction>(it->second);
-    if (!flag || flag->getFunction() != builder.GetInsertBlock()->getParent()) return nullptr;
+    auto* flag = llvm::cast<llvm::AllocaInst>(it->second);
+    if (flag->getFunction() != builder.GetInsertBlock()->getParent()) return nullptr;
     return flag;
 }
 
@@ -352,7 +327,7 @@ bool belongsToOtherFunction(llvm::Value* value, llvm::Function* fn) {
 
 void CodeGenerator::emitCleanupEntry(llvm::Value* pointer, CleanupKind kind,
                                      const std::unordered_set<llvm::Value*>& retained) {
-    if (!pointer || (kind != CleanupKind::StringSlotRelease && retained.count(pointer))) {
+    if (kind != CleanupKind::StringSlotRelease && retained.count(pointer)) {
         return;
     }
     llvm::BasicBlock* block = builder.GetInsertBlock();
@@ -377,9 +352,7 @@ void CodeGenerator::emitCleanupEntry(llvm::Value* pointer, CleanupKind kind,
 
 void CodeGenerator::emitCleanupBody(llvm::Value* pointer, CleanupKind kind) {
     auto* i8PtrTy = llvm::PointerType::getUnqual(context);
-    llvm::Value* raw = pointer->getType() == i8PtrTy
-        ? pointer
-        : builder.CreateBitCast(pointer, i8PtrTy, "cleanup.ptr");
+    llvm::Value* raw = builder.CreatePointerCast(pointer, i8PtrTy, "cleanup.ptr");
     if (kind == CleanupKind::TensorFree) {
         // TensorRuntime allocates its header, dimension buffer, and element buffer independently.
         // Dropping only the header leaks the latter two allocations.
@@ -746,7 +719,7 @@ void CodeGenerator::emitClassDropBody(llvm::Function* fn, const Type* type) {
         if (templateSymbol) {
             for (auto& slot : slots) {
                 for (size_t k = 0; k < templateSymbol->typeParameters.size() && k < templateArguments.size(); ++k) {
-                    if (slot.second && slot.second->getName() == templateSymbol->typeParameters[k] && templateArguments[k]) {
+                    if (slot.second->getName() == templateSymbol->typeParameters[k]) {
                         slot.second = templateArguments[k]->clone();
                     }
                 }
@@ -1075,7 +1048,7 @@ void CodeGenerator::emitStringSlotRelease(llvm::AllocaInst* slot) {
     auto* ptrTy = llvm::PointerType::getUnqual(context);
     llvm::Value* held = builder.CreateLoad(ptrTy, slot, "tmp.string.held");
     auto drop = temporaryDrops.find(slot);
-    if (drop != temporaryDrops.end() && drop->second) builder.CreateCall(drop->second, { held });
+    if (drop != temporaryDrops.end()) builder.CreateCall(drop->second, { held });
     else builder.CreateCall(rcFunction("csec_rc_release"), { held });
     builder.CreateStore(llvm::ConstantPointerNull::get(ptrTy), slot);
     --stringHookDepth;
@@ -1166,7 +1139,7 @@ std::vector<std::unique_ptr<Type>> CodeGenerator::structFieldTypes(const Type* t
     auto substitute = [&](const std::unique_ptr<Type>& fieldType) -> std::unique_ptr<Type> {
         if (!fieldType) return nullptr;
         for (size_t k = 0; k < templateSymbol->typeParameters.size() && k < arguments.size(); ++k) {
-            if (fieldType->getName() == templateSymbol->typeParameters[k] && arguments[k]) return arguments[k]->clone();
+            if (fieldType->getName() == templateSymbol->typeParameters[k]) return arguments[k]->clone();
         }
         return fieldType->clone();
     };
@@ -1630,12 +1603,8 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
             return llvm::PointerType::getUnqual(context);  // { object, vtable } on the heap
         }
         auto* classSymbol = symbolTable.lookupClass(type->getName());
-        if (classSymbol && !classSymbol->classType && materializeTemplateClass(type->getName())) {
-            classSymbol = symbolTable.lookupClass(type->getName());
-        }
-        // A template instance registered while type checking has an opaque struct until it is generated.
-        if (classSymbol && classSymbol->classType && llvm::isa<llvm::StructType>(classSymbol->classType) &&
-            llvm::cast<llvm::StructType>(classSymbol->classType)->isOpaque() && generatingCode &&
+        auto* layout = classSymbol ? llvm::dyn_cast_or_null<llvm::StructType>(classSymbol->classType) : nullptr;
+        if (classSymbol && generatingCode && (!classSymbol->classType || (layout && layout->isOpaque())) &&
             materializeTemplateClass(type->getName())) {
             classSymbol = symbolTable.lookupClass(type->getName());
         }

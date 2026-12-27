@@ -1,0 +1,886 @@
+{
+  "argument_borrow_to_owner": {
+    "diagnostic": "no matching overload for 'accept' with 1 argument(s)",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(&x); return 0; }"
+  },
+  "argument_immutable_ref": {
+    "diagnostic": "argument 1 to 'accept' requires '&'",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:&Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(&mut x); return 0; }"
+  },
+  "argument_mutable_ref": {
+    "diagnostic": "argument 1 to 'accept' requires '&mut'",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:&mut Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(&x); return 0; }"
+  },
+  "argument_pass_class": {
+    "diagnostic": "ownership transfer to 'accept' requires '<-'",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(x); return 0; }"
+  },
+  "argument_pass_dict": {
+    "diagnostic": "the call to 'accept' cannot take ownership of a dictionary entry",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:Obj): Int = 1\ndef main(): Int { val d = {1:new Obj(1)}; accept(d[1]); return 0; }"
+  },
+  "argument_pass_dict_get": {
+    "diagnostic": "the call to 'accept' cannot take ownership of a dictionary entry",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:Obj): Int = 1\ndef main(): Int { val d = {1:new Obj(1)}; accept(d.get(1)); return 0; }"
+  },
+  "argument_requires_own": {
+    "diagnostic": "'<-' argument to 'accept' requires an owning parameter",
+    "source": "def accept(o:Int): Int = 1\ndef main(): Int { var x = 1; accept(<- x); return 0; }"
+  },
+  "argument_wants_mut": {
+    "diagnostic": "argument 1 to 'accept' requires '&mut'",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:&mut Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(x); return 0; }"
+  },
+  "argument_wants_ref": {
+    "diagnostic": "argument 1 to 'accept' requires '&'",
+    "source": "class Obj(val n: Int) {}\ndef accept(o:&Obj): Int = 1\ndef main(): Int { var x = new Obj(1); accept(x); return 0; }"
+  },
+  "array_argument_borrow": {
+    "diagnostic": "no matching overload for 'consume' with 1 argument(s)",
+    "source": "def consume(x: Array<Int>): Int = 1\ndef main(): Int { val x = [1,2]; consume(&x); return 0; }"
+  },
+  "array_argument_field": {
+    "diagnostic": "argument 1 to 'consume' takes ownership of an array it does not own",
+    "source": "class Holder(val items:Array<Int>) {}\ndef consume(x: Array<Int>): Int = 1\ndef main(): Int { val x = new Holder([1,2]); consume(x.items); return 0; }"
+  },
+  "array_argument_move": {
+    "diagnostic": "argument 1 to 'consume' takes ownership of an array it does not own",
+    "source": "def consume(x: Array<Int>): Int = 1\ndef main(): Int { val x = [[1,2],[3,4]]; consume(x[0]); return 0; }"
+  },
+  "array_move_field": {
+    "diagnostic": "cannot move out of the field 'x.items'",
+    "source": "class Holder(val items:Array<Int>) {}\ndef main(): Int { val x = new Holder([1,2]); val y = <- x.items; return 0; }"
+  },
+  "array_nested_borrow": {
+    "diagnostic": "cannot move a value owned by a dictionary",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val d = {1:new Obj(1)}; val x = d[1]; free(x); return 0; }"
+  },
+  "array_nested_move": {
+    "diagnostic": "cannot move a value owned by a dictionary",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val d = {1:new Obj(1)}; val x = d[1]; val y = <-x; return 0; }"
+  },
+  "axis_arity": {
+    "diagnostic": "addAxis(matrix, bias, axis) requires literal axis 0 or 1",
+    "source": "def main(): Int { val bad = addAxis(1,2); return 0; }"
+  },
+  "axis_decl_arity": {
+    "diagnostic": "no matching overload for 'a' with 0 argument(s)",
+    "source": "def a(x:Tensor<Int, :_n>): Int = 1\ndef b(): Int = a()\ndef main(): Int = 0"
+  },
+  "axis_decl_array": {
+    "diagnostic": "named tensor dimensions require a direct Tensor parameter or result",
+    "source": "def a(x:Array<Tensor<Int, :_n>>): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_decl_async_fn": {
+    "diagnostic": "named tensor dimensions require a directly callable function with a body",
+    "source": "async def a(x:Tensor<Int, :_n>): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_decl_box": {
+    "diagnostic": "named tensor dimensions require a direct Tensor parameter or result",
+    "source": "def f(x: box Tensor<Int, :_n>): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_decl_closure": {
+    "diagnostic": "named tensor dimensions require a direct Tensor parameter or result",
+    "source": "def a(x: (Tensor<Int, :_n>) => Int): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_decl_external": {
+    "diagnostic": "named tensor dimensions require a directly callable function with a body",
+    "source": "external def a(x:Tensor<Int, :_n>): Int\ndef main(): Int = 0"
+  },
+  "axis_decl_iface": {
+    "diagnostic": "interface methods cannot bind named tensor dimensions",
+    "source": "interface Iface { def a(x:Tensor<Int, :_n>): Int; }\ndef main(): Int = 0"
+  },
+  "axis_decl_method": {
+    "diagnostic": "named tensor dimensions require a directly callable function with a body",
+    "source": "class C { def a(x:Tensor<Int, :_n>): Int = 1 }\ndef main(): Int = 0"
+  },
+  "axis_decl_nested": {
+    "diagnostic": "named tensor dimensions require a directly callable function with a body",
+    "source": "def b(): Int { def a(x:Tensor<Int, :_n>): Int = 1; return 1; }\ndef main(): Int = 0"
+  },
+  "axis_decl_output": {
+    "diagnostic": "tensor return dimension ':_n' is absent from the parameters of 'f'",
+    "source": "def f(x:Int): Tensor<Int, :_n> = new Tensor<Int,2>(0)\ndef main(): Int = 0"
+  },
+  "axis_decl_overload": {
+    "diagnostic": "function 'a' with named tensor dimensions cannot be overloaded",
+    "source": "def a(x:Tensor<Int, :_n>): Int = 1\ndef a(x:Int): Int = x\ndef main(): Int = 0"
+  },
+  "axis_decl_ret": {
+    "diagnostic": "named tensor dimensions require a direct Tensor parameter or result",
+    "source": "def a(): Array<Tensor<Int, :_n>> = []\ndef main(): Int = 0"
+  },
+  "axis_decl_template": {
+    "diagnostic": "named tensor dimensions are unsupported in template signatures",
+    "source": "template<typename T> def a(x:Tensor<Int, :_n>): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_decl_tuple": {
+    "diagnostic": "named tensor dimensions require a direct Tensor parameter or result",
+    "source": "def a(x:(Int,Tensor<Int, :_n>)): Int = 1\ndef main(): Int = 0"
+  },
+  "axis_elem": {
+    "diagnostic": "addAxis requires a matrix and vector of the same element type",
+    "source": "def main(): Int { val bad = addAxis(new Tensor<Double,2,2>(0.0), 1, 0); return 0; }"
+  },
+  "axis_invalid_var": {
+    "diagnostic": "addAxis(matrix, bias, axis) requires literal axis 0 or 1",
+    "source": "def main(): Int { val axis = 1; addAxis(1,1,axis); return 0; }"
+  },
+  "axis_main": {
+    "diagnostic": "named tensor dimensions require a directly callable function with a body",
+    "source": "def main(x:Tensor<Int, :_n>): Int = 1"
+  },
+  "axis_rank": {
+    "diagnostic": "addAxis requires a matrix and vector of the same element type",
+    "source": "def main(): Int { val bad = addAxis(new Tensor<Double,2,2>(0.0), new Tensor<Double,2,2>(0.0), 0); return 0; }"
+  },
+  "axis_short": {
+    "diagnostic": "addAxis bias length mismatch on axis 0",
+    "source": "def main(): Int { val bad = addAxis(new Tensor<Double,2,2>(0.0), new Tensor<Double,3>(0.0), 0); return 0; }"
+  },
+  "axis_wrong": {
+    "diagnostic": "addAxis requires a matrix and vector of the same element type",
+    "source": "def main(): Int { val bad = addAxis(new Tensor<Double,2,2>(0.0), new Tensor<Int,2>(0), 0); return 0; }"
+  },
+  "axis_wrong_arguments": {
+    "diagnostic": "addAxis requires a matrix and vector of the same element type",
+    "source": "def main(): Int { val bad = addAxis(1,2,1); return 0; }"
+  },
+  "axis_wrong_literal": {
+    "diagnostic": "addAxis(matrix, bias, axis) requires literal axis 0 or 1",
+    "source": "def main(): Int { val bad = addAxis(1,2,true); return 0; }"
+  },
+  "bad_destructure": {
+    "diagnostic": "the right-hand side of a destructuring assignment must return multiple values",
+    "source": "def main(): Int { var a = 1; var b = 2; a,b = 3; return 0; }"
+  },
+  "borrow_constructor": {
+    "diagnostic": "cannot store a borrow in an owning constructor field",
+    "source": "class Obj(val x: Int) {}\nclass Outer(val y: Obj) {}\ndef main(): Int { val a = new Obj(1); val b = new Outer(&a); return 0; }"
+  },
+  "borrow_out": {
+    "diagnostic": "cannot store a borrowed reference outside its current scope",
+    "source": "def main(): Int { var a = 1; var b = &a; { var c = 2; b = &c; }; return 0; }"
+  },
+  "cast_empty": {
+    "diagnostic": "Int requires one Char argument",
+    "source": "def main(): Int { val bad = Int(); return 0; }"
+  },
+  "char_array": {
+    "diagnostic": "Char requires one Int argument",
+    "source": "def main(): Int { val bad = Char([1]); return 0; }"
+  },
+  "char_float": {
+    "diagnostic": "Char requires one Int argument",
+    "source": "def main(): Int { val bad = Char(1.5); return 0; }"
+  },
+  "compare_enum_generic": {
+    "diagnostic": "cannot compare 'Foo<Int>' with 'Foo<String>'",
+    "source": "enum Foo<T> { Val(x:T) }\ndef main(): Int { val bad = Foo<Int>.Val(1) == Foo<String>.Val(\"s\"); return 0; }"
+  },
+  "compare_enum_lhs": {
+    "diagnostic": "cannot compare 'Int' with 'Two'",
+    "source": "enum Two { Y }\ndef main(): Int { val bad = 1 == Two.Y; return 0; }"
+  },
+  "compare_enum_other": {
+    "diagnostic": "cannot compare 'One' with 'Two'",
+    "source": "enum One { X }\nenum Two { Y }\ndef main(): Int { val bad = One.X == Two.Y; return 0; }"
+  },
+  "compare_enum_payload": {
+    "diagnostic": "values of enum 'Foo' carry data and cannot be compared with !=",
+    "source": "enum Foo<T> { Val(x:T) }\ndef main(): Int { val bad = Foo.Val(1) != Foo.Val(2); return 0; }"
+  },
+  "compare_enum_same": {
+    "diagnostic": "values of enum 'Foo' carry data and cannot be compared with ==",
+    "source": "enum Foo<T> { Val(x:T) }\ndef main(): Int { val bad = Foo.Val(1) == Foo.Val(2); return 0; }"
+  },
+  "compare_enum_wrong": {
+    "diagnostic": "cannot compare 'One' with 'Int'",
+    "source": "enum One { X }\ndef main(): Int { val bad = One.X != 1; return 0; }"
+  },
+  "ctor_coalesce": {
+    "diagnostic": "'??' needs an Option or Result value on its left, got 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 3 ?? 1; return 0; }"
+  },
+  "ctor_empty": {
+    "diagnostic": "Color.Pair takes 2 value(s), got 0",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = Color.Pair; return 0; }"
+  },
+  "ctor_extra": {
+    "diagnostic": "Color.Pair takes 2 value(s), got 3",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = Color.Pair(1, 2, 3); return 0; }"
+  },
+  "ctor_propagate": {
+    "diagnostic": "'?' needs an Option or Result value, got 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 3?; return 0; }"
+  },
+  "ctor_unit": {
+    "diagnostic": "Color.Red takes 0 value(s), got 1",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = Color.Red(1); return 0; }"
+  },
+  "ctor_wrong": {
+    "diagnostic": "Color.Pair field 'x' is 'Int', got 'String'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = Color.Pair(\"x\", 2); return 0; }"
+  },
+  "deferred_borrow": {
+    "diagnostic": "'o' requires an initializer at declaration for its ownership type",
+    "source": "def main(): Int { val o: &Int; return 0; }"
+  },
+  "deferred_box": {
+    "diagnostic": "'o' requires an initializer at declaration for its ownership type",
+    "source": "def main(): Int { val o: box Int; return 0; }"
+  },
+  "deferred_capture": {
+    "diagnostic": "cannot initialize captured val 'x' in a nested function",
+    "source": "def main(): Int { val x: Int; val f = [&]() -> { x = 1; return x; }; return 0; }"
+  },
+  "deferred_const": {
+    "diagnostic": "only explicitly typed local val bindings may defer initialization: 'o'",
+    "source": "def main(): Int { constexpr val o: Int; return 0; }"
+  },
+  "deferred_loop": {
+    "diagnostic": "cannot initialize outer val 'x' in a loop or conditionally evaluated expression",
+    "source": "def main(): Int { val x: Int; while (false) { x = 1; }; return 0; }"
+  },
+  "deferred_match": {
+    "diagnostic": "use of possibly uninitialized val 'x'",
+    "source": "def main(): Int { val x: Int; 1 match { case 1 => { x = 1; } }; println(x); return 0; }"
+  },
+  "deferred_shared": {
+    "diagnostic": "'o' requires an initializer at declaration for its ownership type",
+    "source": "def main(): Int { val o: Shared<Int>; return 0; }"
+  },
+  "deferred_weak": {
+    "diagnostic": "'o' requires an initializer at declaration for its ownership type",
+    "source": "def main(): Int { val o: Weak<Int>; return 0; }"
+  },
+  "dereference_non_pointer": {
+    "diagnostic": "raw pointer dereference requires unsafe pointer",
+    "source": "def main(): Int { val bad = *1; return 0; }"
+  },
+  "dict_assignment_key": {
+    "diagnostic": "dictionary key of type 'String' does not match the key type of Dict<Int, String>",
+    "source": "def main(): Int { val d = {1: \"a\"}; d[\"x\"] = 2; return 0; }"
+  },
+  "dict_contains_key": {
+    "diagnostic": "dictionary key of type 'String' does not match the key type of Dict<Int, String>",
+    "source": "def main(): Int { val d = {1: \"a\"}; d.contains(\"a\"); return 0; }"
+  },
+  "dict_get_default_double": {
+    "diagnostic": "default value of type 'Double' does not fit the dictionary value type 'String'",
+    "source": "def main(): Int { val d = {1: \"a\"}; d.get(1, 1.5); return 0; }"
+  },
+  "dict_key": {
+    "diagnostic": "dictionary key of type 'String' does not match the key type of Dict<Int, String>",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d[\"x\"]; return 0; }"
+  },
+  "dict_many": {
+    "diagnostic": "a dictionary is indexed by exactly one key: d[key]",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d[1,2]; return 0; }"
+  },
+  "dict_missing": {
+    "diagnostic": "Dict<Int, String> has no method 'invalid' taking 0 argument(s)",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d.invalid(); return 0; }"
+  },
+  "dict_remove_key": {
+    "diagnostic": "dictionary key of type 'String' does not match the key type of Dict<Int, String>",
+    "source": "def main(): Int { val d = {1: \"a\"}; d.remove(\"x\"); return 0; }"
+  },
+  "dict_slice": {
+    "diagnostic": "a dictionary is indexed by exactly one key: d[key]",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d[1:3]; return 0; }"
+  },
+  "dict_wrong": {
+    "diagnostic": "default value of type 'Int' does not fit the dictionary value type 'String'",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d.get(1, 3); return 0; }"
+  },
+  "dict_wrong_value": {
+    "diagnostic": "assigned value of type 'Int' does not fit the dictionary value type 'String'",
+    "source": "def main(): Int { var d = {1:\"a\",2:\"b\"}; d[1] = 3; return 0; }"
+  },
+  "enum_arity": {
+    "diagnostic": "pattern Color.Pair needs 2 sub-pattern(s), got 1",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Pair(1) => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_bad_param": {
+    "diagnostic": "match case pattern type mismatch: 'String' pattern for a 'Int' value",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Pair(1, \"a\") => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_duplicate": {
+    "diagnostic": "pattern binds 'a' twice",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Pair(a, a) => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_empty": {
+    "diagnostic": "match on 'Color' is not exhaustive: Pair(_, _) is not handled",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Red => 1; }\ndef main(): Int = 0"
+  },
+  "enum_generic": {
+    "diagnostic": "match case pattern type mismatch: 'String' pattern for a 'Int' value",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Color<Int>.Pair(\"x\", 1) => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_guard": {
+    "diagnostic": "match on 'Color' is not exhaustive: _ is not handled",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Red if false => 1; }\ndef main(): Int = 0"
+  },
+  "enum_infer_assign_call": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef size():Int = 1\ndef main(): Int { var t = Maybe.None; t = size(); return 0; }"
+  },
+  "enum_infer_assign_int": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef main(): Int { var t = Maybe.None; t = 1; return 0; }"
+  },
+  "enum_infer_borrow": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef main(): Int { var t = Maybe.None; val other: Int = &t; return 0; }"
+  },
+  "enum_infer_call": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef f(x:Int): Int = 1\ndef main(): Int { var t = Maybe.None; f(&t); return 0; }"
+  },
+  "enum_infer_decl": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef main(): Int { var t = Maybe.None; val other: Int = t; return 0; }"
+  },
+  "enum_infer_move": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef main(): Int { var t = Maybe.None; val other: Int = <- t; return 0; }"
+  },
+  "enum_infer_return_ref": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x:T) }\ndef main(): Int { var t = Maybe.None; return &t; }"
+  },
+  "enum_literal": {
+    "diagnostic": "a literal pattern cannot match a value of enum 'Color'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case 1 => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_missing": {
+    "diagnostic": "enum 'Color' has no variant 'Blue'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Color.Blue => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_name": {
+    "diagnostic": "pattern 'Pear' is a variant of enum 'Fruit', but the matched value is 'Color'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\nenum Fruit { Peach, Pear }\ndef f(x: Color): Int = x match { case Pear => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_nested": {
+    "diagnostic": "pattern 'Unknown' needs an enum value, but the matched value is 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Pair(Unknown(1), 2) => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_or_binding": {
+    "diagnostic": "patterns joined with '|' cannot bind variables",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Pair(a, _) | Red => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_qualified": {
+    "diagnostic": "pattern Fruit.Peach does not match a value of enum 'Color'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\nenum Fruit { Peach, Pear }\ndef f(x: Color): Int = x match { case Fruit.Peach => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "enum_qualified_arity": {
+    "diagnostic": "pattern Color.Pair needs 2 sub-pattern(s), got 1",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef f(x: Color): Int = x match { case Color.Pair(1) => 1; case _ => 2; }\ndef main(): Int = 0"
+  },
+  "field_incompatible": {
+    "diagnostic": "incompatible inherited field 'x'",
+    "source": "class Parent(val x: Int) {}\nclass Child extends Parent { def test(): Int = super.x }\ndef main(): Int = 0"
+  },
+  "field_missing": {
+    "diagnostic": "no inherited field 'bad' on super",
+    "source": "class Parent(val x: Int) {}\nclass Child extends Parent { def test(): Int = super.bad }\ndef main(): Int = 0"
+  },
+  "filter_elem": {
+    "diagnostic": "Array.filter requires scalar or String elements",
+    "source": "def main(): Int { val bad = [[1,2]].filter(true); return 0; }"
+  },
+  "filter_pred": {
+    "diagnostic": "Array.filter predicate must return Boolean",
+    "source": "def main(): Int { val bad = [1,2].filter(_); return 0; }"
+  },
+  "flatten_arg": {
+    "diagnostic": "flatten() requires a nested array and no arguments",
+    "source": "def main(): Int { val bad = [[1,2]].flatten(1); return 0; }"
+  },
+  "flatten_shape": {
+    "diagnostic": "flatten() requires a nested array and no arguments",
+    "source": "def main(): Int { val bad = [1,2].flatten(); return 0; }"
+  },
+  "free_local": {
+    "diagnostic": "free() requires an owned value",
+    "source": "def main(): Int { val a = 1; free(a); return 0; }"
+  },
+  "free_owned": {
+    "diagnostic": "free() requires a named owned value",
+    "source": "def main(): Int { val bad = free(1); return 0; }"
+  },
+  "generic_arity": {
+    "diagnostic": "enum 'Maybe' takes 1 type argument(s)",
+    "source": "enum Maybe<T> { None, Some(x: T) }\ndef main(): Int { val bad = Maybe<Int, Int>.Some(1); return 0; }"
+  },
+  "generic_deferred": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x: T) }\nenum Pair<X,Y> { Both(a: X, b: Y), First(a: X), Second(b: Y) }\ndef main(): Int { val bad = Pair.Both(Maybe.None, 1); return 0; }"
+  },
+  "generic_missing": {
+    "diagnostic": "cannot infer type argument 'T' of Maybe.None here",
+    "source": "enum Maybe<T> { None, Some(x: T) }\ndef main(): Int { val bad = Maybe.None; return 0; }"
+  },
+  "generic_nested": {
+    "diagnostic": "cannot infer type argument 'Y' of Pair.First here",
+    "source": "enum Maybe<T> { None, Some(x: T) }\nenum Pair<X,Y> { Both(a: X, b: Y), First(a: X), Second(b: Y) }\ndef main(): Int { val bad = Pair.First(Maybe.Some(1)); return 0; }"
+  },
+  "generic_unbound": {
+    "diagnostic": "cannot infer type argument 'Y' of Pair.First here",
+    "source": "enum Pair<X,Y> { Both(a: X, b: Y), First(a: X), Second(b: Y) }\ndef main(): Int { val bad = Pair.First(1); return 0; }"
+  },
+  "generic_unbound2": {
+    "diagnostic": "cannot infer type argument 'X' of Pair.Second here",
+    "source": "enum Pair<X,Y> { Both(a: X, b: Y), First(a: X), Second(b: Y) }\ndef main(): Int { val bad = Pair.Second(true); return 0; }"
+  },
+  "generic_wrong": {
+    "diagnostic": "Maybe.Some field 'x' is 'String', got 'Int'",
+    "source": "enum Maybe<T> { None, Some(x: T) }\ndef main(): Int { val bad = Maybe<String>.Some(1); return 0; }"
+  },
+  "global_bound": {
+    "diagnostic": "bound 'Missing' of f's parameter T is not an interface",
+    "source": "template<typename T: Missing> def f(a:T): T = a\ndef bad(): Int = f<Int>(1)\ndef main(): Int = 0"
+  },
+  "global_box": {
+    "diagnostic": "owned global 'p' of type 'box' is not supported",
+    "source": "val p: box Int = 1\ndef main(): Int = 0"
+  },
+  "global_ce_cycle": {
+    "diagnostic": "CE_CYCLE: p -> q -> p",
+    "source": "constexpr val p = q\nconstexpr val q = p\ndef main(): Int = 0"
+  },
+  "global_ce_recursive": {
+    "diagnostic": "CE_CYCLE: p -> p",
+    "source": "constexpr val p = p\ndef main(): Int = 0"
+  },
+  "global_defer": {
+    "diagnostic": "only explicitly typed local val bindings may defer initialization: 'p'",
+    "source": "val p: Int\ndef main(): Int = 0"
+  },
+  "global_invalid_iface": {
+    "diagnostic": "Function 'bad' declared to return 'Show' but returns 'Int'",
+    "source": "interface Show { def show(): Int; }\ndef bad(): Show = 3\ndef main(): Int = 0"
+  },
+  "global_owned_body": {
+    "diagnostic": "owned tuple field 'p' requires a named struct",
+    "source": "class Obj(val n: Int) {}\nclass Holder { val p = (new Obj(1), 2); }\ndef main(): Int = 0"
+  },
+  "global_owned_struct": {
+    "diagnostic": "owned tuple field 'p' requires a named struct",
+    "source": "class Obj(val n: Int) {}\nstruct Holder(val p: (Obj, Int)) {}\ndef main(): Int = 0"
+  },
+  "global_owned_tuple": {
+    "diagnostic": "owned tuple field 'p' requires a named struct",
+    "source": "class Obj(val n: Int) {}\nclass Holder(val p: (Obj, Int)) {}\ndef main(): Int = 0"
+  },
+  "global_shared": {
+    "diagnostic": "owned global 'p' of type 'Shared' is not supported",
+    "source": "val p: Shared<Int> = Shared(1)\ndef main(): Int = 0"
+  },
+  "global_weak": {
+    "diagnostic": "owned global 'p' of type 'Weak' is not supported",
+    "source": "val p: Weak<Int> = Weak(Shared(1))\ndef main(): Int = 0"
+  },
+  "iface_coerce_check": {
+    "diagnostic": "Variable 'x' declared as 'Show' but initialized with 'Int'",
+    "source": "interface Show { def show(): Int; }\ndef main(): Int { val x: Show = 1; return 0; }"
+  },
+  "iface_coerce_ctor": {
+    "diagnostic": "'Obj' does not implement interface 'Show'",
+    "source": "interface Show { def show(): Int; }\nclass Obj(val n: Int) {}\ndef main(): Int { val x: Show = new Obj(1); return 0; }"
+  },
+  "iface_wrong_arity": {
+    "diagnostic": "interface 'Show' has no method 'f' taking 0 argument(s)",
+    "source": "interface Show { def f(x: Int): Int; }\ndef bad(s: Show): Int = s.f()\ndef main(): Int = 0"
+  },
+  "iface_wrong_name": {
+    "diagnostic": "interface 'Show' has no method 'read' taking 1 argument(s)",
+    "source": "interface Show { def f(x: Int): Int; }\ndef bad(s: Show): Int = s.read(1)\ndef main(): Int = 0"
+  },
+  "iface_wrong_type": {
+    "diagnostic": "argument 1 of Show.f is 'Int', got 'String'",
+    "source": "interface Show { def f(x: Int): Int; }\ndef bad(s: Show): Int = s.f(\"x\")\ndef main(): Int = 0"
+  },
+  "int_assignment": {
+    "diagnostic": "Integer literal 256 out of range for ui8",
+    "source": "def main(): Int { var x: ui8 = 1; x = 256; return 0; }"
+  },
+  "int_signed": {
+    "diagnostic": "incompatible integer assignment",
+    "source": "def main(): Int { var a: ui8 = 1; var b: i8 = 2; a = b; return 0; }"
+  },
+  "int_wrong": {
+    "diagnostic": "Int requires one Char argument",
+    "source": "def main(): Int { val bad = Int(1); return 0; }"
+  },
+  "integer_arity": {
+    "diagnostic": "ui8 requires one integer argument",
+    "source": "def main(): Int { val bad = ui8(1,2); return 0; }"
+  },
+  "integer_boolean_add": {
+    "diagnostic": "operator '+' requires matching integer types",
+    "source": "def main(): Int { val a: ui16 = 1; val c = a+true; return 0; }"
+  },
+  "integer_complement": {
+    "diagnostic": "Integer literal 9999 out of range for i8",
+    "source": "def main(): Int { val bad = i8(~9999); return 0; }"
+  },
+  "integer_empty": {
+    "diagnostic": "ui32 requires one integer argument",
+    "source": "def main(): Int { val bad = ui32(); return 0; }"
+  },
+  "integer_float": {
+    "diagnostic": "ui32 requires one integer argument",
+    "source": "def main(): Int { val bad = ui32(1.5); return 0; }"
+  },
+  "integer_negative": {
+    "diagnostic": "Integer literal -1 out of range for ui8",
+    "source": "def main(): Int { val bad = ui8(-1); return 0; }"
+  },
+  "integer_positive": {
+    "diagnostic": "Integer literal 300 out of range for ui8",
+    "source": "def main(): Int { val bad = ui8(+300); return 0; }"
+  },
+  "integer_width_mismatch": {
+    "diagnostic": "operator '+' requires matching integer types",
+    "source": "def main(): Int { val a: ui16 = 1; val b: i8 = 1; val c = a+b; return 0; }"
+  },
+  "invalid_lambda": {
+    "diagnostic": "lambda parameters cannot bind named tensor dimensions",
+    "source": "def main(): Int { val bad = [=](x: Tensor<Int, :_n>) -> { return 1; }; return 0; }"
+  },
+  "local_closure": {
+    "diagnostic": "argument 1 to 'f' has type 'String', expected 'Int'",
+    "source": "def main(): Int { val f = [=](x:Int) -> { return x; }; f(\"x\"); return 0; }"
+  },
+  "local_pair": {
+    "diagnostic": "a set is iterated with one variable: for (x <- s)",
+    "source": "def main(): Int { val s = {1,2}; for (k,v <- s) {}; return 0; }"
+  },
+  "local_scalar": {
+    "diagnostic": "cannot iterate over a value of type 'Int' in for (k <- ...)",
+    "source": "def main(): Int { for (k <- 3) {}; return 0; }"
+  },
+  "local_wrong_array": {
+    "diagnostic": "Variable 'a' declared as 'Array' but initialized with 'Int'",
+    "source": "def main(): Int { val a: Array<Int> = 2; return 0; }"
+  },
+  "local_wrong_binding": {
+    "diagnostic": "Variable 'a' declared as 'Boolean' but initialized with 'Int'",
+    "source": "def main(): Int { val a: Boolean = 2; return 0; }"
+  },
+  "map_unit": {
+    "diagnostic": "Array.map expression must produce a value",
+    "source": "def main(): Int { val bad = [1,2].map(println(_)); return 0; }"
+  },
+  "match_int_array": {
+    "diagnostic": "unsupported pattern in match",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case [1,2] => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_bad_call": {
+    "diagnostic": "pattern 'Pair' needs an enum value, but the matched value is 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case Pair(1, 2) => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_bad_generic": {
+    "diagnostic": "pattern 'Pair' needs an enum value, but the matched value is 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case Color<Int>.Pair(2, 1) => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_boolean": {
+    "diagnostic": "match case pattern type mismatch: 'Boolean' pattern for a 'Int' value",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case true => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_regex": {
+    "diagnostic": "match case pattern type mismatch: 'String' pattern for a 'Int' value",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case r\"a\" => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_text": {
+    "diagnostic": "match case pattern type mismatch: 'String' pattern for a 'Int' value",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case \"x\" => 1; case _ => 0; }; return 0; }"
+  },
+  "match_int_variant": {
+    "diagnostic": "pattern 'Red' needs an enum value, but the matched value is 'Int'",
+    "source": "enum Color { Red, Pair(x: Int, y: Int) }\ndef main(): Int { val bad = 1 match { case Color.Red => 1; case _ => 0; }; return 0; }"
+  },
+  "mismatch_tuple": {
+    "diagnostic": "destructuring binds 2 names but the right-hand side returns 3 values",
+    "source": "def main(): Int { var a = 1; var b = 2; a,b = (3,4,5); return 0; }"
+  },
+  "move_self": {
+    "diagnostic": "cannot move 'a' into itself",
+    "source": "class Obj(val x: Int) {}\ndef main(): Int { var a = new Obj(1); a <- a; return 0; }"
+  },
+  "named_axis_local": {
+    "diagnostic": "named tensor dimensions belong to function signatures",
+    "source": "def main(): Int { val x: Tensor<Int, :_x> = new Tensor<Int, 3>(0); return 0; }"
+  },
+  "number_cast": {
+    "diagnostic": "Variable 'bad' declared as 'Float' but initialized with 'Real'",
+    "source": "def main(): Int { val bad: Float = (1.0 + true); return 0; }"
+  },
+  "number_literal": {
+    "diagnostic": "operator '-' requires matching integer types",
+    "source": "def main(): Int { val bad: ui8 = 1; val wrong = bad-1.3; return 0; }"
+  },
+  "number_neg_bool": {
+    "diagnostic": "Variable 'bad' declared as 'Float' but initialized with 'Boolean'",
+    "source": "def main(): Int { val bad: Float = -true; return 0; }"
+  },
+  "number_nonfloat": {
+    "diagnostic": "Variable 'bad' declared as 'Float' but initialized with 'String'",
+    "source": "def main(): Int { val bad: Float = -1.0 + \"s\"; return 0; }"
+  },
+  "number_set_in": {
+    "diagnostic": "set element of type 'ui8' does not fit the set element type 'String'",
+    "source": "def main(): Int { val bad: ui8 = 1; val wrong = bad in {\"string\",}; return 0; }"
+  },
+  "number_set_notin": {
+    "diagnostic": "set element of type 'ui8' does not fit the set element type 'String'",
+    "source": "def main(): Int { val bad: ui8 = 1; val wrong = bad notin {\"string\",}; return 0; }"
+  },
+  "order_boolean": {
+    "diagnostic": "operator '<' cannot order 'Boolean' and 'Int'",
+    "source": "def main(): Int { val bad = true < 1; return 0; }"
+  },
+  "order_boolean_both": {
+    "diagnostic": "operator '>' cannot order 'Boolean' and 'Boolean'",
+    "source": "def main(): Int { val bad = true > false; return 0; }"
+  },
+  "order_integer": {
+    "diagnostic": "operator '>=' cannot order 'Int' and 'Boolean'",
+    "source": "def main(): Int { val bad = 1 >= false; return 0; }"
+  },
+  "order_zero": {
+    "diagnostic": "operator '<=' cannot order 'Int' and 'Boolean'",
+    "source": "def main(): Int { val bad = 0 <= true; return 0; }"
+  },
+  "ownership_borrow_move": {
+    "diagnostic": "cannot move 'x' while it is borrowed",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { var x = new Obj(1); val a = &x; val b = <- x; return 0; }"
+  },
+  "ownership_choose": {
+    "diagnostic": "initializing 'y' needs '<-' to move 'x'",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val x = new Obj(1); val y = if (true) { x; } else { new Obj(2); }; return 0; }"
+  },
+  "ownership_copy": {
+    "diagnostic": "initializing 'y' needs '<-' to move 'x'",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val x = new Obj(1); val y = x; return 0; }"
+  },
+  "ownership_dict_assign": {
+    "diagnostic": "assignment cannot take ownership of a dictionary entry",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val d = {1:new Obj(1)}; var y = new Obj(2); y <- d[1]; return 0; }"
+  },
+  "ownership_field": {
+    "diagnostic": "initializing 'y' cannot take the owned field 'x.obj' by value",
+    "source": "class Obj(val n: Int) {}\nclass Holder(val obj: Obj) {}\ndef main(): Int { val x = new Holder(new Obj(1)); val y = x.obj; return 0; }"
+  },
+  "ownership_field_move": {
+    "diagnostic": "cannot move out of the field 'x.obj'",
+    "source": "class Obj(val n: Int) {}\nclass Holder(val obj: Obj) {}\ndef main(): Int { val x = new Holder(new Obj(1)); val y = <- x.obj; return 0; }"
+  },
+  "ownership_indexed": {
+    "diagnostic": "initializing 'y' cannot take ownership of an indexed element",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val x = [new Obj(1)]; val y = x[0]; return 0; }"
+  },
+  "ownership_match": {
+    "diagnostic": "initializing 'y' needs '<-' to move 'x'",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { val x = new Obj(1); val y = 1 match { case _ => x; }; return 0; }"
+  },
+  "ownership_mut_immut": {
+    "diagnostic": "cannot immutably borrow 'x' while mutable borrow exists",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { var x = new Obj(1); val a = &mut x; val b = &x; return 0; }"
+  },
+  "ownership_mut_mut": {
+    "diagnostic": "cannot mutably borrow 'x' more than once",
+    "source": "class Obj(val n: Int) {}\ndef main(): Int { var x = new Obj(1); val a = &mut x; val b = &mut x; return 0; }"
+  },
+  "range_float": {
+    "diagnostic": "Range bounds must be Int",
+    "source": "def main(): Int { val bad = [1.0..3]; return 0; }"
+  },
+  "return_borrow": {
+    "diagnostic": "cannot return the borrow 'x' as an owned value",
+    "source": "class Obj(val n: Int) {}\ndef f(x:&Obj): Obj { return x; }\ndef main(): Int = 0"
+  },
+  "return_dict_get": {
+    "diagnostic": "return cannot take ownership of a dictionary entry",
+    "source": "class Obj(val n: Int) {}\ndef f(): Obj { val d = {1:new Obj(1)}; return d.get(1); }\ndef main(): Int = 0"
+  },
+  "return_dictionary": {
+    "diagnostic": "return cannot take ownership of a dictionary entry",
+    "source": "class Obj(val n: Int) {}\ndef f(): Obj { val d = {1:new Obj(1)}; return d[1]; }\ndef main(): Int = 0"
+  },
+  "return_narrow_integer": {
+    "diagnostic": "incompatible integer return",
+    "source": "def test(x:ui16): ui8 { return x; }\ndef main(): Int = 0"
+  },
+  "return_reference": {
+    "diagnostic": "reference to local 'x' escapes its function",
+    "source": "def f(): &Int { val x = 2; return &x; }\ndef main(): Int = 0"
+  },
+  "return_wrong_type": {
+    "diagnostic": "Function 'f' declared to return 'Obj' but returns 'Boolean'",
+    "source": "class Obj(val n: Int) {}\ndef f(): Obj { return false; }\ndef main(): Int = 0"
+  },
+  "set_add": {
+    "diagnostic": "set element of type 'String' does not fit the set element type 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.add(\"x\"); return 0; }"
+  },
+  "set_assign": {
+    "diagnostic": "a dictionary literal cannot initialize Set<Int>",
+    "source": "def main(): Int { var s = {1,2}; s = {1:\"x\"}; return 0; }"
+  },
+  "set_bad_name": {
+    "diagnostic": "Set<Int> has no method 'badMethod' taking 1 argument(s)",
+    "source": "def main(): Int { val s = {1, 2}; s.badMethod(1); return 0; }"
+  },
+  "set_contains": {
+    "diagnostic": "set element of type 'String' does not fit the set element type 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.contains(\"x\"); return 0; }"
+  },
+  "set_difference": {
+    "diagnostic": "difference() needs a set with the same element type, got 'Boolean'",
+    "source": "def main(): Int { val s = {1, 2}; s.difference(true); return 0; }"
+  },
+  "set_discard": {
+    "diagnostic": "set element of type 'String' does not fit the set element type 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.discard(\"x\"); return 0; }"
+  },
+  "set_disjoint": {
+    "diagnostic": "isDisjoint() needs a set with the same element type, got 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.isDisjoint(1); return 0; }"
+  },
+  "set_has": {
+    "diagnostic": "set element of type 'String' does not fit the set element type 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.has(\"x\"); return 0; }"
+  },
+  "set_intersection": {
+    "diagnostic": "intersection() needs a set with the same element type, got 'Set<String>'",
+    "source": "def main(): Int { val s = {1, 2}; s.intersection({\"x\", \"y\"}); return 0; }"
+  },
+  "set_op_add": {
+    "diagnostic": "operator '+' is not defined for sets",
+    "source": "def main(): Int { val bad = {1,2} + 3; return 0; }"
+  },
+  "set_op_contains": {
+    "diagnostic": "operator 'in' is not defined for sets",
+    "source": "def main(): Int { val bad = {1,2} in 3; return 0; }"
+  },
+  "set_op_eq": {
+    "diagnostic": "set operator '==' needs two sets with the same element type, got 'Set<Int>' and 'Int'",
+    "source": "def main(): Int { val bad = {1,2} == 3; return 0; }"
+  },
+  "set_op_gt": {
+    "diagnostic": "set operator '>' needs two sets with the same element type, got 'Set<Int>' and 'Int'",
+    "source": "def main(): Int { val bad = {1,2} > 3; return 0; }"
+  },
+  "set_remove": {
+    "diagnostic": "set element of type 'String' does not fit the set element type 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.remove(\"x\"); return 0; }"
+  },
+  "set_subset": {
+    "diagnostic": "isSubset() needs a set with the same element type, got 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.isSubset(1); return 0; }"
+  },
+  "set_superset": {
+    "diagnostic": "isSuperset() needs a set with the same element type, got 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.isSuperset(1); return 0; }"
+  },
+  "set_symmetric_difference": {
+    "diagnostic": "symmetricDifference() needs a set with the same element type, got 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.symmetricDifference(1); return 0; }"
+  },
+  "set_union": {
+    "diagnostic": "union() needs a set with the same element type, got 'Int'",
+    "source": "def main(): Int { val s = {1, 2}; s.union(1); return 0; }"
+  },
+  "shape_fn": {
+    "diagnostic": "Tensor axis 1 requires an integer size, got 'main'",
+    "source": "def main(): Int { val x = new Tensor<Int, main>(0); return 0; }"
+  },
+  "shape_missing": {
+    "diagnostic": "Tensor axis 1 requires an integer size, got 'count'",
+    "source": "def main(): Int { val x = new Tensor<Int, count>(0); return 0; }"
+  },
+  "shape_nonint": {
+    "diagnostic": "Tensor axis 1 requires an integer size, got 'count'",
+    "source": "def main(): Int { val count = 1.5; val x = new Tensor<Int, count>(0); return 0; }"
+  },
+  "spawn_args": {
+    "diagnostic": "argument 1 to 'spawn' has an incompatible function signature",
+    "source": "import std.microthread\ndef main(): Int { val bad = spawn([=](x:Int) -> { return x; }); return 0; }"
+  },
+  "spawn_empty": {
+    "diagnostic": "no matching overload for 'spawn' with 0 argument(s)",
+    "source": "import std.microthread\ndef main(): Int { val bad = spawn(); return 0; }"
+  },
+  "spawn_number": {
+    "diagnostic": "no matching overload for 'spawn' with 1 argument(s)",
+    "source": "import std.microthread\ndef main(): Int { val bad = spawn(1); return 0; }"
+  },
+  "spawn_param": {
+    "diagnostic": "argument 1 to 'spawn' has an incompatible function signature",
+    "source": "import std.microthread\ndef f(x: Int): Int = x\ndef main(): Int { spawn(f); return 0; }"
+  },
+  "stack_fill": {
+    "diagnostic": "a stack Tensor accepts at most one fill value",
+    "source": "def main(): Int { val x = Tensor<Int,2>(1,2); return 0; }"
+  },
+  "stack_init": {
+    "diagnostic": "a stack Tensor initializer must match its binding type",
+    "source": "def main(): Int { val x: Tensor<Double, 2> = Tensor<Double, 3>(0.0); return 0; }"
+  },
+  "stack_mut": {
+    "diagnostic": "a stack Tensor reassignment requires an unborrowed var binding",
+    "source": "def main(): Int { var x = Tensor<Int,2>(); val a = &x; x = Tensor<Int,2>(); return 0; }"
+  },
+  "stack_mutable_y": {
+    "diagnostic": "a stack Tensor cannot escape its local binding or transfer ownership",
+    "source": "def main(): Int { val x = Tensor<Float,2>(); val y = &mut x.y; return 0; }"
+  },
+  "stack_shape": {
+    "diagnostic": "a stack Tensor initializer must match its binding type",
+    "source": "def main(): Int { val x: Tensor<Double, 2> = Tensor<Int, 2>(0); return 0; }"
+  },
+  "stack_unknown_field": {
+    "diagnostic": "a stack Tensor cannot escape its local binding or transfer ownership",
+    "source": "def main(): Int { val x = Tensor<Float,2>(); val y = x.nonField; return 0; }"
+  },
+  "stack_w": {
+    "diagnostic": "a stack Tensor cannot escape its local binding or transfer ownership",
+    "source": "def main(): Int { val x = Tensor<Float,2>(); val y = &x.w; return 0; }"
+  },
+  "stack_wrong_shape": {
+    "diagnostic": "a stack Tensor reassignment requires the same shape and element type",
+    "source": "def main(): Int { var x = Tensor<Int,2>(); x = Tensor<Int,3>(); return 0; }"
+  },
+  "stack_wrong_type": {
+    "diagnostic": "a stack Tensor reassignment requires the same shape and element type",
+    "source": "def main(): Int { var x = Tensor<Int,2>(); x = Tensor<Float,2>(); return 0; }"
+  },
+  "stack_x": {
+    "diagnostic": "a stack Tensor cannot escape its local binding or transfer ownership",
+    "source": "def main(): Int { val x = Tensor<Float,2>(); val y = &x.x; return 0; }"
+  },
+  "template_operator_builtin": {
+    "diagnostic": "operator+ requires a user-defined operand",
+    "source": "template<typename T> def operator +(a: Int, b: Int): Int = a\ndef main(): Int = 0"
+  },
+  "unknown_capture": {
+    "diagnostic": "unknown lambda capture 'absent'",
+    "source": "def main(): Int { val bad = [absent]() -> { return 2; }; return 0; }"
+  },
+  "var_condition": {
+    "diagnostic": "'invariant 42' must be a Bool condition, not 'Int'",
+    "source": "def main(): Int { while (false) invariant 42 {}; return 0; }"
+  },
+  "var_ghost": {
+    "diagnostic": "the ghost variable 'x' exists only in specifications",
+    "source": "def main(): Int { [% val x = 1; %] println(x); return 0; }"
+  },
+  "var_measure": {
+    "diagnostic": "'decreases true' must be an integer measure, not 'Boolean'",
+    "source": "def main(): Int { while (false) decreases true {}; return 0; }"
+  }
+}

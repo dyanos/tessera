@@ -634,6 +634,7 @@ std::unique_ptr<Type> MethodCallNode::getType() {
         }
     }
 
+    if (!object) return std::make_unique<UnknownType>();
     auto trueObject = object->getType();
     // Auto-deref through a borrow: `ref.method()` where ref : &T (or &mut T) resolves against T.
     // Strict ownership (M2) makes `&T` parameters common, and a method call on a borrowed receiver
