@@ -26,14 +26,15 @@ if ($SplitExisting) {
         Write-Error "Aggregate source not found: $aggregate"
     }
 
-    $source = Get-Content $aggregate -Raw
+    $source = Get-Content $aggregate -Raw -Encoding UTF8
     $parserMarker = "def validateBalanced(tokens: String): Boolean"
     $irMarker = "def parseReturnIntegerInRange(tokens: String, start: Int, end: Int): Int"
     $driverMarker = "def compileSource(source: String, mode: String): String"
 
     $parserStart = $source.IndexOf($parserMarker)
     $irStart = $source.IndexOf($irMarker)
-    $mainStart = $source.LastIndexOf("def main(): Int {")
+    $mainStart = $source.LastIndexOf('[@LinkLibrary("System.Compiler")]')
+    if ($mainStart -lt 0) { $mainStart = $source.LastIndexOf("def main(): Int {") }
     $driverStart = $source.IndexOf($driverMarker)
 
     if ($parserStart -lt 0 -or $irStart -lt 0 -or $driverStart -lt 0 -or $mainStart -lt $driverStart) {

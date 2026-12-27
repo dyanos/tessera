@@ -31,14 +31,7 @@ llvm::Value* IfStatementNode::codegen() {
             } else if (!condTrue && elseBlock) {
                 result = elseBlock->codegen();
             }
-            // If the block added a terminator (e.g. return), create unreachable block for subsequent code
-            llvm::BasicBlock* currentBB = cg.builder.GetInsertBlock();
-            if (currentBB && csec_llvm::terminatorOrNull(currentBB)) {
-                auto* parentFunc = currentBB->getParent();
-                auto* deadBB = llvm::BasicBlock::Create(cg.context, "constexpr.dead", parentFunc);
-                cg.builder.SetInsertPoint(deadBB);
-            }
-            return result ? result : llvm::Constant::getNullValue(llvm::Type::getInt32Ty(cg.context));
+            return result;
         }
         // Fall through to runtime branch if not a compile-time constant
         std::cerr << "Warning: if constexpr condition is not a compile-time constant, falling back to runtime branch" << std::endl;
@@ -70,9 +63,6 @@ llvm::Value* IfStatementNode::codegen() {
         cg.builder.CreateCondBr(conditionValue, thenBB, elseBB);
         cg.builder.SetInsertPoint(thenBB);
         llvm::Value* thenValue = thenBlock->codegen();
-        if (!thenValue) {
-            thenValue = llvm::UndefValue::get(llvm::Type::getInt32Ty(cg.context));
-        }
         const bool thenTerminated = csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock()) != nullptr;
         if (!thenTerminated) {
             cg.builder.CreateBr(mergeBB);
@@ -80,9 +70,6 @@ llvm::Value* IfStatementNode::codegen() {
         thenBB = cg.builder.GetInsertBlock();
         cg.builder.SetInsertPoint(elseBB);
         llvm::Value* elseValue = elseBlock->codegen();
-        if (!elseValue) {
-            elseValue = llvm::UndefValue::get(llvm::Type::getInt32Ty(cg.context));
-        }
         const bool elseTerminated = csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock()) != nullptr;
         if (!elseTerminated) {
             cg.builder.CreateBr(mergeBB);
@@ -92,10 +79,13 @@ llvm::Value* IfStatementNode::codegen() {
         cg.builder.SetInsertPoint(mergeBB);
 
         if (thenTerminated && elseTerminated) {
+            cg.builder.CreateUnreachable();
             return nullptr;
         }
+        if (thenTerminated) return elseValue;
+        if (elseTerminated) return thenValue;
 
-        if (!thenTerminated && !elseTerminated && !thenValue->getType()->isVoidTy() &&
+        if (thenValue && elseValue && !thenValue->getType()->isVoidTy() &&
             thenValue->getType() == elseValue->getType()) {
             auto* phi = cg.builder.CreatePHI(thenValue->getType(), 2, "result");
             phi->addIncoming(thenValue, thenBB);
@@ -108,10 +98,7 @@ llvm::Value* IfStatementNode::codegen() {
     else {
         cg.builder.CreateCondBr(conditionValue, thenBB, mergeBB);
         cg.builder.SetInsertPoint(thenBB);
-        llvm::Value* thenValue = thenBlock->codegen();
-        if (!thenValue) {
-            thenValue = llvm::UndefValue::get(llvm::Type::getInt32Ty(cg.context));
-        }
+        thenBlock->codegen();
         if (!csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
             cg.builder.CreateBr(mergeBB);
         }

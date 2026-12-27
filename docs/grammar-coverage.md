@@ -1,7 +1,7 @@
 ﻿# Grammar coverage
 
-The checks apply to the native executable and the CMake selfhost drivers.
-The independent bootstrap has its own subset. The index maps each named
+The native executable, CMake selfhost drivers and four bootstrap stages
+use the same grammar suite. The index maps each named
 production in [the grammar](grammar.md) to examples. A mapping covers a
 production at least once. It cannot establish every combination of types,
 operands, control flow, or generated code.
@@ -18,8 +18,21 @@ python tests/check_grammar_coverage.py
 python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --all --cli
 ```
 
-The first command checks production names, fixture paths, reserved words
-and operator spellings against the lexer. The second compares IR bytes on
+The first command checks the mappings for 186 productions, validates
+fixture paths and compares 53 reserved spellings and 65 operators with
+the lexer. It also accounts for all 944 `.t` and `.csec` sources under
+`tests`. The main comparison covers 896,
+ten are imported by those programs, and 38 have dedicated runners.
+A new test source without a validation path fails this check.
+
+The dedicated tests use `run_extended_parity.py` for the 17 branch
+coverage programs, five runtime errors, three platform-specific inputs,
+seven verifier inputs, macro expansion and batch isolation. The remaining
+four sources are exercised by `check-script-engine` and `run_hot_reload.ps1`.
+The inventory checks how sources are assigned. Run the matching suites
+on each supported platform to test their behavior.
+
+The second command compares IR bytes on
 success and diagnostics and artifact absence on failure. In
 [tests/grammar](../tests/grammar), ordinary files run through both JITs
 and must return zero with matching output. Files ending in `.parse.t`
@@ -43,7 +56,7 @@ All paths in this table are relative to [tests](../tests).
 
 ## Extended validation
 
-Run the common-core suite with the compiler and its CMake stage 2 driver.
+Run the suite with the native compiler and its CMake stage 2 driver.
 Use a matching LLVM toolchain for linking. On Windows, set LLVM_BIN to its
 bin directory and put that directory on PATH.
 
@@ -52,8 +65,15 @@ python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfho
 ```
 
 The default run checks the grammar index, IR and diagnostic parity, CLI and
-REPL behavior, generated combinations, declarations, and positive execution
-expectations. The CI option `--quick` selects the index, parity smoke cases
+REPL behavior, generated combinations, declarations and program execution.
+`run_extended_parity.py` also covers [branch probes](branch-coverage.md),
+runtime tensor errors, platform-specific native calls and the verifier.
+It compiles the examples, runs the tensor and sample regressions, and
+checks that a project module and a standard module with the same file
+name keep distinct private symbols. With Z3 it also checks frame auditing,
+`--verify-frame`, failure of the external checker and overflow reporting.
+When Z3 is unavailable it checks the unsupported-verifier diagnostic on
+every driver. The CI option `--quick` selects the index, parity smoke cases
 and all 64 generated programs. The generator checks every pair across five
 four-valued axes and every triple of seed, storage and transformation.
 The full run uses all 1,024 combinations of these five axes. It distributes
@@ -72,34 +92,45 @@ existing exception list for tensor programs that terminate with errors.
 
 ### Bootstrap
 
-On Windows, with Clang, llvm-as and the runtime import library available,
-build and test the bootstrap separately from the CMake drivers.
+Use matching LLVM tools, including `llvm-as`, and the build dependencies in
+[the selfhost guide](../selfhost/README.md). Replace the executable paths
+with `Debug/tess` and `Debug/tess-selfhost-stage2` on Unix Debug builds.
 
 ```sh
 python tests/build_bootstrap_stages.py x64/Release/tess.exe --output .worklog/stages
-python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --bootstrap .worklog/stages
+python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --bootstrap .worklog/stages --strict
 ```
 
-The builder compiles selfhost/src/compiler.csec. This path shares runtime
-declaration processing and LLVM helpers. Each compiler runs the subset
-probe. Stages 2, 3 and 4 must emit identical subset IR and identical
-IR when compiling the compiler source. The Stage 1 output can differ.
+The native executable builds stage 1 from `selfhost/src/compiler.csec`.
+Every subsequent build uses the previous stage. The builder checks that
+the compiler IR calls the individual passes, compiles and executes the
+subset probe, and compares the IR of the probe and the compiler across
+all four stages. A missing memory grant must produce the `--memory-map`
+authorization diagnostic even when the stages use a bundled standard
+library. A temporary copy of the Tessera driver records when it
+builds a procedural macro module. This also checks that `--run` and
+`--run-ir` re-enter the same driver in child processes.
 
-The parity runner reports failures even if two stages agree on a wrong
-result. JSON reports under .worklog/validation-reports distinguish rejected
-inputs, unsupported features, invalid acceptance, invalid IR, execution
-failures, and timeouts. A rejection checks for a diagnostic and no artifact.
-A verified IR result only establishes acceptance by llvm-as. Ordinary grammar
-fixtures additionally run with the native JIT and must return zero.
-The stage comparison checks status, exit code and available artifact digest.
-With `--strict`, the full runner requests `--execute --diagnostics` from the
-bootstrap runner. This compares diagnostics with those of the native compiler
-and executes verified positive fixtures with recorded expectations. The
-network example is reserved for the differential suite with a local server.
-The strict mode distinguishes a rejected input with different diagnostics
-from an exact diagnostic match. A diagnostic mismatch is a failure.
-Each stage has a separate report. The Windows scheduled and release jobs
-retain these reports on failure.
+Use `--strict` to enable `--differential --diagnostics --compare-ir` for each
+stage. Each rejection requires exit code 1, matching diagnostics including
+locations and no output file. Each executable fixture requires byte-identical
+LLVM IR, successful assembly, the expected exit code and matching output
+from the native and stage JITs. The network test uses a local server. A
+parse-only fixture checks syntax acceptance and the expected AST shape.
+The runner compares stages 2 through 4 with stage 1 and reports missing
+inputs and differences in status, exit code, artifact digest and streams.
+The default bootstrap mode performs a smaller set of checks and distinguishes
+IR-only validation from execution. The strict suite also runs the CLI and REPL
+checks on every stage. It repeats the generated combinations, declaration
+suite and full O0/O2 JIT and O2 executable comparison with stage 4.
+The stage 4 CLI check also builds and runs a standalone program with
+`--static`. This check requires a C++ compiler and the runtime sources.
+Use `--require-verifier` when the build includes Z3. It makes a missing
+verifier or missing proof fixtures a failure.
+
+The default reports directory is `.worklog/validation-reports`. CI retains
+JSON and Markdown reports for each stage on Windows, Linux and macOS
+when running the strict checks.
 
 To detect regressions, compare reports made with the same options. Missing
 inputs and new failures return a nonzero status. The standalone summary
@@ -123,8 +154,9 @@ python tests/check_branch_coverage.py path/to/tess .worklog/frontend.profdata --
 ```
 
 The full runner with `--coverage path/to/tess` passes `--emit-ir --extended`
-to the collector and generates a second report for the five analysis and
-code generation files. Summary counts come from llvm-cov export. The list
+to the collector and generates one combined report covering the front
+end, the shared number scanner and the eight analysis and code generation
+files. See [branch coverage](branch-coverage.md) for the measurements. Summary counts come from llvm-cov export. The list
 of source locations from llvm-cov show may repeat a template condition
 for different instantiations. Use
 `--max-missed N` to enforce a ceiling for the same compiler version and

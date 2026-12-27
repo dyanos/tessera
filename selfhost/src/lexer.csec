@@ -96,6 +96,15 @@ def appendTokenTo(builder: Long, kind: Char, text: String): Int {
     return csec_token_builder_append(builder, kind, text);
 }
 
+def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
+    var i: Int = begin;
+    while (i < end and tokenKindAt(t, i) != kindEof()) {
+        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+        i = i + 1;
+    }
+    return i;
+}
+
 def twoChars(source: String, index: Int, text: String): Boolean {
     if (index + 1 >= source.length) {
         return false;
@@ -139,7 +148,7 @@ def operatorLength(source: String, index: Int): Int {
     if (twoChars(source, index, ">>") and source.charAt(index + 2) == '|') {
         return 3;
     }
-    if (twoChars(source, index, "[@")) {
+    if (twoChars(source, index, "[@") or twoChars(source, index, "[%") or twoChars(source, index, "%]")) {
         return 2;
     }
     if (twoChars(source, index, "=>") or twoChars(source, index, "<-") or

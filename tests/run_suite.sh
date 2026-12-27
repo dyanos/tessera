@@ -135,12 +135,15 @@ fi
 
 # ---- 3. self-host ----
 passed=0; failed=0
+stage="$work/compiler.ll"
+run_limited 300 "$compiler" --emit-ir selfhost/src/compiler.csec -o "$stage" || exit 1
 for f in tests/selfhost_concurrency/*.csec tests/positive/14_language/244_partial_types.csec; do
   out="$work/selfhost.ll"
   rm -f "$out"
-  run_limited 300 "$compiler" --run-ir selfhost/nativeflow_stage5_current.ll -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
+  run_limited 300 "$compiler" --run-ir "$stage" -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
+  emitted=$?
   code=NA
-  if [ -f "$out" ]; then
+  if [ "$emitted" -eq 0 ] && [ -s "$out" ]; then
     run_limited 60 "$compiler" --run-ir "$out" > /dev/null 2>&1 < /dev/null
     code=$?
   fi
@@ -149,16 +152,15 @@ done
 for f in tests/semantic_negative/partial_*.csec; do
   out="$work/selfhost.ll"
   rm -f "$out"
-  run_limited 300 "$compiler" --run-ir selfhost/nativeflow_stage5_current.ll -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
+  run_limited 300 "$compiler" --run-ir "$stage" -- "$f" "$out" llvm > /dev/null 2>&1 < /dev/null
   code=$?
-  if [ "$code" -gt 0 ] && [ "$code" -lt 124 ] && [ ! -s "$out" ]; then
+  if [ "$code" -eq 1 ] && [ ! -e "$out" ]; then
     passed=$((passed + 1))
   else
     failed=$((failed + 1))
     echo "self-host: expected rejection of $f (exit $code)"
   fi
 done
-git checkout -- selfhost/last_llvm_helper.txt 2>/dev/null || true
 echo "self-host: $passed passed, $failed failed"
 [ "$failed" -eq 0 ] || failures=$((failures + 1))
 

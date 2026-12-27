@@ -37,7 +37,7 @@ jobs:
           conda-remove-defaults: "true"
 
       - name: Install LLVM and build tools
-        run: conda install -y "llvmdev=18.*" zlib zstd libxml2 cmake ninja
+        run: conda install -y "llvmdev=18.*" "llvm-tools=18.*" zlib zstd libxml2 cmake ninja
 
       - name: Fetch Z3
         run: sh scripts/fetch_z3.sh
@@ -49,30 +49,41 @@ jobs:
           -DCSEC_WITH_Z3=ON
 
       - name: Build
-        run: cmake --build build --parallel
+        run: |
+          echo "LLVM_BIN=$CONDA_PREFIX/bin" >> "$GITHUB_ENV"
+          cmake --build build --parallel
 
       - name: Test
         run: sh tests/run_suite.sh Debug/tess
 
-      - name: Check macOS ScriptEngine and XPC sandbox
+      - name: Check ScriptEngine
+        run: cmake --build build --target check-script-engine --parallel 2
+
+      - name: Check macOS XPC sandbox
         if: runner.os == 'macOS'
-        run: |
-          cmake --build build --target check-script-engine --parallel
-          python tests/check_script_macos.py Debug
+        run: python tests/check_script_macos.py Debug
 
       - name: Compare grammar and generated programs
         run: |
           cmake --build build --target tess-selfhost-stage2 --parallel
+          Debug/tess-selfhost-stage2 --run tests/script_engine.t
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick
           else
-            export LLVM_BIN="$CONDA_PREFIX/bin"
-            python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2
+            python tests/build_bootstrap_stages.py Debug/tess --output .worklog/validation/stages
+            python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 \
+              --bootstrap .worklog/validation/stages --strict --require-verifier --reports .worklog/reports
           fi
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'push'
+        with:
+          name: bootstrap-reports-${{ matrix.name }}
+          path: .worklog/reports/
+          if-no-files-found: warn
 
   bootstrap:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 180
     if: github.event_name != 'push'
     defaults:
       run:
@@ -86,6 +97,8 @@ jobs:
           activate-environment: tessera
           channels: conda-forge
           conda-remove-defaults: "true"
+      - name: Fetch Z3
+        run: ./scripts/fetch_z3.ps1
       - name: Configure Windows compiler
         run: |
           conda install -y "llvmdev=18.*" "llvm-tools=18.*" zlib zstd libxml2 cmake ninja
@@ -94,30 +107,27 @@ jobs:
           $z = Get-Item "$prefix/lib/z.lib", "$prefix/lib/zlib.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$z) { throw "Missing zlib import library" }
           "LLVM_BIN=$prefix/bin" | Out-File -Append $env:GITHUB_ENV
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON -DCSEC_WITH_Z3=OFF "-DCMAKE_PREFIX_PATH=$prefix" "-DLLVM_DIR=$prefix/lib/cmake/llvm" "-DCSEC_ZLIB_RELEASE_LIBRARY=$($z.FullName)"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON -DCSEC_WITH_Z3=ON "-DCMAKE_PREFIX_PATH=$prefix" "-DLLVM_DIR=$prefix/lib/cmake/llvm" "-DCSEC_ZLIB_RELEASE_LIBRARY=$($z.FullName)"
       - name: Build drivers
         run: cmake --build build --target tess-selfhost-stage2 --parallel 3
-      - name: Check Windows drivers
-        run: python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe
-      - name: Check four bootstrap stages
-        run: python tests/build_bootstrap_stages.py x64/Release/tess.exe --output .worklog/stages
-      - name: Compare bootstrap behavior
-        if: github.event_name != 'pull_request'
+      - name: Check ScriptEngine
         run: |
-          $failed = 0
-          foreach ($i in 1..4) {
-            $report = ".worklog/reports/stage$i.json"
-            $compare = @()
-            if ($i -gt 2) { $compare = @("--compare", ".worklog/reports/stage2.json") }
-            python tests/run_bootstrap_parity.py ".worklog/stages/stage$i.exe" --native x64/Release/tess.exe --report $report --execute --diagnostics @compare
-            if ($LASTEXITCODE) { $failed = 1 }
-            python tests/summarize_bootstrap.py $report --output ".worklog/reports/stage$i.md"
-            if ($LASTEXITCODE) { $failed = 1 }
-          }
-          exit $failed
+          cmake --build build --target check-script-engine --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          x64/Release/tess-selfhost-stage2.exe --run tests/script_engine.t
+      - name: Build four bootstrap stages
+        run: python tests/build_bootstrap_stages.py x64/Release/tess.exe --output .worklog/validation/stages
+      - name: Check Windows hot reload
+        run: |
+          ./tests/run_hot_reload.ps1 -Compiler x64/Release/tess.exe -TimeoutSeconds 120
+          ./tests/run_hot_reload.ps1 -Compiler .worklog/validation/stages/stage4.exe -TimeoutSeconds 120
+      - name: Compare Windows drivers and bootstrap behavior
+        run: >
+          python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe
+          --bootstrap .worklog/validation/stages --strict --require-verifier --reports .worklog/reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bootstrap-reports
+          name: bootstrap-reports-windows
           path: .worklog/reports/
-          if-no-files-found: ignore
+          if-no-files-found: warn

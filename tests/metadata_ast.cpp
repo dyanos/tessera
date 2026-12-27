@@ -1,9 +1,11 @@
 #include "parser.h"
 #include "all_ast.h"
-#define main tessDriver
-#include "../src/main.cpp"
-#undef main
+#include "lexer.h"
+#include "macro_expander.h"
 
+#include <algorithm>
+#include <iostream>
+#include <sstream>
 #include <type_traits>
 
 void requireTest(bool ok) {

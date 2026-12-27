@@ -17,7 +17,8 @@ SMOKE = {
     "002_basic_functions.csec", "073_string_field_return.csec", "109_collections_and_loops.csec",
     "140_system_style_builtins.csec", "126_tensor_index_out_of_bounds.csec", "130_tensor_view.csec",
     "220_escaping_closures.csec", "241_struct_inheritance.csec", NETWORK,
-    "122_global_operator_resolution.csec",
+    "122_global_operator_resolution.csec", "041_for_expressions_as_bounds.csec",
+    "087_latex_names_and_constants.csec",
 }
 EXEMPT = set((TESTS / "leak_check_exempt.txt").read_text().splitlines())
 LEAK = re.compile(rb"csec-leak-check: (\d+) block\(s\), (\d+) byte\(s\) not freed\r?\n")

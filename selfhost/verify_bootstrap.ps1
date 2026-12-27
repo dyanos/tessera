@@ -98,14 +98,14 @@ $bootSelfhostTokenLenText = Get-Content $bootSelfhostTokenLen -Raw
 $bootImportEntryAstText = Get-Content $bootImportEntryAst -Raw
 
 $requiredBootContracts = @(
-    "; ModuleID = 'csec.selfhost'",
+    "; ModuleID = 'main'",
     "declare void @csec_set_command_line_args(i32, ptr)",
-    "define i32 @main(i32 %argc, ptr %argv)",
-    "define i32 @adjust",
-    "define double @ratio",
-    "for.cond.",
-    "call i1 @positive",
-    "call double @ratio"
+    "define i32 @main(i32 ",
+    "define i32 @_adjust",
+    "define double @_ratio",
+    "forcond:",
+    "call i1 @_positive",
+    "call double @_ratio"
 )
 
 foreach ($needle in $requiredBootContracts) {
@@ -153,7 +153,8 @@ Invoke-CheckedWithRetry $bootSubsetExe @() 10
 $stage2Ir = Join-Path $binDir "csec_selfhost_stage2.ll"
 $stage2Exe = Join-Path $binDir "csec_selfhost_stage2.exe"
 Invoke-Checked $selfhostExe @($selfhostSource, $stage2Ir, "llvm")
-Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, "-o", $stage2Exe)
+$passes = Join-Path (Split-Path -Parent $runtimeLibPath) "System.Compiler.lib"
+Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, $passes, "-o", $stage2Exe)
 $stage2Subset = Join-Path $binDir "stage2_subset.ll"
 Invoke-Checked $stage2Exe @($llvmSubsetSource, $stage2Subset, "llvm")
 Invoke-Checked $compilerPath @("--run-ir", $stage2Subset) 10

@@ -99,6 +99,15 @@ def appendTokenTo(builder: Long, kind: Char, text: String): Int {
     return csec_token_builder_append(builder, kind, text);
 }
 
+def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
+    var i: Int = begin;
+    while (i < end and tokenKindAt(t, i) != kindEof()) {
+        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
+        i = i + 1;
+    }
+    return i;
+}
+
 def twoChars(source: String, index: Int, text: String): Boolean {
     if (index + 1 >= source.length) {
         return false;
@@ -142,7 +151,7 @@ def operatorLength(source: String, index: Int): Int {
     if (twoChars(source, index, ">>") and source.charAt(index + 2) == '|') {
         return 3;
     }
-    if (twoChars(source, index, "[@")) {
+    if (twoChars(source, index, "[@") or twoChars(source, index, "[%") or twoChars(source, index, "%]")) {
         return 2;
     }
     if (twoChars(source, index, "=>") or twoChars(source, index, "<-") or
@@ -811,40 +820,10 @@ def parseFunctionMetadata(t: String, dump: Boolean): String {
     return clean;
 }
 
+external def csec_validate_balanced(tokens: String): Int;
+
 def validateBalanced(tokens: String): Boolean {
-    var cursor: Int = 0;
-    var paren: Int = 0;
-    var brace: Int = 0;
-    var bracket: Int = 0;
-    while (tokenKindAt(tokens, cursor) != kindEof()) {
-        val kind: Char = tokenKindAt(tokens, cursor);
-        val text: String = tokenTextAt(tokens, cursor);
-        if (kind == kindOperator()) {
-            if (strEq(text, "(")) {
-                paren = paren + 1;
-            }
-            if (strEq(text, ")")) {
-                paren = paren - 1;
-            }
-            if (strEq(text, "{")) {
-                brace = brace + 1;
-            }
-            if (strEq(text, "}")) {
-                brace = brace - 1;
-            }
-            if (strEq(text, "[")) {
-                bracket = bracket + 1;
-            }
-            if (strEq(text, "]")) {
-                bracket = bracket - 1;
-            }
-            if (paren < 0 or brace < 0 or bracket < 0) {
-                return false;
-            }
-        }
-        cursor = cursor + 1;
-    }
-    return paren == 0 and brace == 0 and bracket == 0;
+    return csec_validate_balanced(tokens) != 0;
 }
 
 def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
@@ -894,10 +873,10 @@ def validateTopLevel(tokens: String): Boolean {
                     expectingDecl = true;
                 }
             }
-            if (strEq(text, "[")) {
+            if (strEq(text, "[") or strEq(text, "[@") or strEq(text, "[%")) {
                 bracket = bracket + 1;
             }
-            if (strEq(text, "]")) {
+            if (strEq(text, "]") or strEq(text, "%]")) {
                 bracket = bracket - 1;
             }
             if (strEq(text, ";") and brace == 0 and paren == 0 and bracket == 0) {
@@ -913,7 +892,6 @@ def parseProgram(tokens: String): Boolean {
     if (!validateBalanced(tokens)) {
         return false;
     }
-    System.IO.File.WriteAllText("selfhost/selfhost_llvm_trace.txt", "balanced");
     return validateTopLevel(tokens);
 }
 
@@ -7048,16 +7026,6 @@ def expandImportsFromFile(path: String, seen: String): String {
     return output;
 }
 
-
-def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
-    var i: Int = begin;
-    while (i < end and tokenKindAt(t, i) != kindEof()) {
-        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
-        i = i + 1;
-    }
-    return i;
-}
-
 def tmType(t: String, start: Int, end: Int): String {
     if (start + 1 == end and tokenKindAt(t, start) == kindIdentifier()) {
         return lookupVisibleValueType(t, start, tokenTextAt(t, start));
@@ -7833,32 +7801,6 @@ def compileSource(source: String, mode: String): String {
 def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
-    if (mode.startsWith("llvm")) {
-        val original: String = tokenize(source);
-        if (unsupportedMemorySyntax(original)) { return 1; }
-        val expanded: String = tmExpand(ceFold(original, inputPath, source), inputPath, source);
-        if (expanded.length == 0) { return 1; }
-        val tokens: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
-        if (tokens.length == 0) { return 1; }
-        val feature: String = nativeOnlyFeature(tokens);
-        if (feature.length > 0) {
-            csec_token_buffer_release(tokens);
-            System.Console.WriteLine("selfhost does not support " + feature);
-            return 1;
-        }
-        val builder: Long = csec_string_builder_new_file(outputPath);
-        if (builder == 0) {
-            csec_token_buffer_release(tokens);
-            System.Console.WriteLine("compile error");
-            return 1;
-        }
-        val generated: Int = generateLLVMModuleInto(tokens, builder);
-        csec_token_buffer_release(tokens);
-        if (generated != 0) {
-            return 1;
-        }
-        return csec_string_builder_write_to_file(builder, outputPath);
-    }
     if (mode.startsWith("tokens")) {
         val tokens: String = tokenize(source);
         if (tokens.length == 0) {
@@ -7871,6 +7813,10 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
         return 0;
     }
     val output: String = compileSource(source, mode);
+    if (output.startsWith("error:")) {
+        System.Console.WriteLine(output);
+        return 1;
+    }
     if (output.length == 0) {
         System.Console.WriteLine("compile error");
         return 1;
@@ -7880,10 +7826,88 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
 }
 
 // ---- selfhost/src/bootstrap.csec ----
-def main(): Int {
-    val argc: Int = commandLineArgCount();
-    if (argc >= 4) {
-        return compileFile(commandLineArg(1), commandLineArg(2), commandLineArg(3));
+[@LinkLibrary("System.Compiler")]
+external def tess_pass_begin(program: String, count: Int, args: &Array[String], positional: Boolean): Int;
+external def tess_pass_end(status: Int): Int;
+external def tess_pass_is(mode: String): Boolean;
+external def tess_pass_repl(): Int;
+external def tess_pass_run_ir(): Int;
+external def tess_pass_imports(): Int;
+external def tess_pass_partials(): Int;
+external def tess_pass_wrappers(): Int;
+external def tess_pass_macros(): Int;
+external def tess_pass_lex(): Int;
+external def tess_pass_parse(): Int;
+external def tess_pass_expand(): Int;
+external def tess_pass_hygiene(): Int;
+external def tess_pass_sugar(): Int;
+external def tess_pass_defaults(): Int;
+external def tess_pass_enums(): Int;
+external def tess_pass_interfaces(): Int;
+external def tess_pass_captures(): Int;
+external def tess_pass_target(): Int;
+external def tess_pass_types(): Int;
+external def tess_pass_verify(): Int;
+external def tess_pass_codegen(): Int;
+external def tess_pass_entry(): Int;
+external def tess_pass_check_ir(): Int;
+external def tess_pass_optimize(): Int;
+external def tess_pass_write_ir(): Int;
+external def tess_pass_write_object(): Int;
+external def tess_pass_link(): Int;
+external def tess_pass_execute(): Int;
+
+def runCompilerPasses(): Int {
+    if (tess_pass_is("repl")) { return tess_pass_repl(); }
+    if (tess_pass_is("run-ir")) { return tess_pass_run_ir(); }
+
+    if (tess_pass_imports() != 0) { return 1; }
+    if (tess_pass_partials() != 0) { return 1; }
+    if (tess_pass_is("macro-module")) {
+        if (tess_pass_wrappers() != 0) { return 1; }
     }
-    return compileFile("selfhost/input.csec", "selfhost/out.c", "c");
+    else {
+        if (tess_pass_macros() != 0) { return 1; }
+    }
+    if (tess_pass_lex() != 0) { return 1; }
+    if (tess_pass_parse() != 0) { return 1; }
+    if (tess_pass_is("expand")) { return tess_pass_expand(); }
+
+    if (tess_pass_hygiene() != 0) { return 1; }
+    if (tess_pass_sugar() != 0) { return 1; }
+    if (tess_pass_defaults() != 0) { return 1; }
+    if (tess_pass_enums() != 0) { return 1; }
+    if (tess_pass_interfaces() != 0) { return 1; }
+    if (tess_pass_captures() != 0) { return 1; }
+    if (tess_pass_is("syntax")) { return 0; }
+
+    if (tess_pass_target() != 0) { return 1; }
+    if (tess_pass_types() != 0) { return 1; }
+    if (tess_pass_is("verify")) { return tess_pass_verify(); }
+
+    if (tess_pass_codegen() != 0) { return 1; }
+    if (tess_pass_entry() != 0) { return 1; }
+    if (tess_pass_check_ir() != 0) { return 1; }
+    if (tess_pass_optimize() != 0) { return 1; }
+    if (tess_pass_is("llvm")) { return tess_pass_write_ir(); }
+    if (tess_pass_is("object")) { return tess_pass_write_object(); }
+    if (tess_pass_is("executable")) { return tess_pass_link(); }
+    if (tess_pass_is("run")) { return tess_pass_execute(); }
+    return 1;
+}
+
+def main(args: Array[String]): Int {
+    var positional = false;
+    if (args.length >= 3 and !args[0].startsWith("-") and !args[1].startsWith("-")) {
+        val mode = args[2];
+        positional = strEq(mode, "llvm");
+        if (strEq(mode, "tokens") or strEq(mode, "tokenlen") or strEq(mode, "ast") or
+            strEq(mode, "symbols") or strEq(mode, "ir") or strEq(mode, "c")) {
+            return compileFile(args[0], args[1], mode);
+        }
+    }
+    val status = tess_pass_begin(commandLineArg(0), args.length, &args, positional);
+    if (status >= 0) { return status; }
+    val result = runCompilerPasses();
+    return tess_pass_end(result);
 }

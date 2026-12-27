@@ -964,7 +964,8 @@ std::filesystem::path csecFindLibraryModule(const std::string& target) {
 
 std::filesystem::path csecResolveImportPath(
     const std::filesystem::path& includingFile,
-    const std::string& target) {
+    const std::string& target,
+    csec_imports::ImportContext* imports = nullptr) {
     auto withExtensions = [](std::filesystem::path path) {
         if (path.has_extension()) return std::vector<std::filesystem::path>{path};
         std::vector<std::filesystem::path> paths;
@@ -1008,7 +1009,10 @@ std::filesystem::path csecResolveImportPath(
         }
     }
     auto library = csecFindLibraryModule(target);
-    if (!library.empty()) return library;
+    if (!library.empty()) {
+        if (imports) imports->library(library, target);
+        return library;
+    }
     return candidates.front();
 }
 
@@ -1028,19 +1032,16 @@ std::string csecReadFileString(const std::filesystem::path& path) {
 
 std::string csecExpandImports(
     const std::filesystem::path& inputPath,
-    std::vector<std::filesystem::path>& includeStack,
-    std::vector<std::filesystem::path>& includedFiles) {
+    csec_imports::ImportContext& imports) {
     std::error_code ec;
     auto canonical = std::filesystem::weakly_canonical(inputPath, ec);
     if (ec) canonical = std::filesystem::absolute(inputPath, ec);
     if (ec) canonical = inputPath;
 
-    for (const auto& active : includeStack) {
+    for (const auto& active : imports.active) {
         if (active == canonical) return "";
     }
-    for (const auto& included : includedFiles) {
-        if (included == canonical) return "";
-    }
+    if (imports.included.count(canonical)) return "";
 
     std::string source = csecReadFileString(canonical);
     if (source.rfind("#!", 0) == 0) {
@@ -1053,20 +1054,19 @@ std::string csecExpandImports(
         source = csec_imports::applyImportAliases(
             source,
             [&](const std::string& target) {
-                const auto path = csecResolveImportPath(canonical, target);
+                const auto path = csecResolveImportPath(canonical, target, &imports);
                 std::error_code existsEc;
-                return std::filesystem::is_regular_file(path, existsEc) ? path.string() : std::string();
+                return std::filesystem::is_regular_file(path, existsEc) ? path : std::filesystem::path{};
             },
-            [](const std::string& path) { return csecReadFileString(std::filesystem::path(path)); },
-            errors, canonical);
+            csecReadFileString, errors, canonical, imports);
         for (const auto& error : errors) {
             std::fprintf(stderr, "Error: %s: %s\n", canonical.string().c_str(), error.c_str());
         }
         if (!errors.empty()) return "import alias error !\n";
     }
 
-    includeStack.push_back(canonical);
-    includedFiles.push_back(canonical);
+    imports.active.push_back(canonical);
+    imports.included.insert(canonical);
 
     std::string output;
     size_t lineStart = 0;
@@ -1078,9 +1078,9 @@ std::string csecExpandImports(
         std::string line = source.substr(lineStart, lineEnd - lineStart);
         std::string target = csecImportTarget(line);
         if (!target.empty()) {
-            auto importPath = csecResolveImportPath(canonical, target);
+            auto importPath = csecResolveImportPath(canonical, target, &imports);
             if (std::filesystem::exists(importPath, ec) && std::filesystem::is_regular_file(importPath, ec)) {
-                output += csecExpandImports(importPath, includeStack, includedFiles);
+                output += csecExpandImports(importPath, imports);
                 output += "\n";
             }
             else {
@@ -1098,7 +1098,7 @@ std::string csecExpandImports(
         lineStart = lineEnd + 1;
     }
 
-    includeStack.pop_back();
+    imports.active.pop_back();
     return output;
 }
 }
@@ -1106,9 +1106,8 @@ std::string csecExpandImports(
 extern "C" {
 
 char* csec_expand_imports(const char* path) {
-    std::vector<std::filesystem::path> includeStack;
-    std::vector<std::filesystem::path> includedFiles;
-    std::string expanded = csecExpandImports(std::filesystem::path(path ? path : ""), includeStack, includedFiles);
+    csec_imports::ImportContext imports;
+    std::string expanded = csecExpandImports(std::filesystem::path(path ? path : ""), imports);
     std::string partialError;
     if (!csec_imports::mergePartialTypes(expanded, partialError)) {
         std::fprintf(stderr, "Error: %s\n", partialError.c_str());

@@ -238,12 +238,11 @@ llvm::Value* MatchExpressionNode::codegenResolved() {
     cg.builder.CreateUnreachable();
 
     cg.builder.SetInsertPoint(mergeBB);
-    if (!resultLLVMType) return llvm::Constant::getNullValue(llvm::Type::getInt32Ty(cg.context));
-    if (incoming.empty()) {
+    if (mergeBB->hasNPredecessors(0)) {
         cg.builder.CreateUnreachable();
-        cg.builder.SetInsertPoint(llvm::BasicBlock::Create(cg.context, "match.dead", function));
-        return llvm::UndefValue::get(resultLLVMType);
+        return nullptr;
     }
+    if (!resultLLVMType) return nullptr;
     auto* phi = cg.builder.CreatePHI(resultLLVMType, static_cast<unsigned>(incoming.size()), "match.result");
     for (const auto& in : incoming) phi->addIncoming(in.first, in.second);
     return phi;
@@ -341,9 +340,5 @@ llvm::Value* MatchExpressionNode::codegen() {
     }
 
     cg.builder.SetInsertPoint(mergeBB);
-    if (phi) {
-        return phi;
-    }
-
-    return llvm::Constant::getNullValue(llvm::Type::getInt32Ty(cg.context));
+    return phi;
 }

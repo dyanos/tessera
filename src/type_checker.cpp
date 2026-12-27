@@ -305,6 +305,21 @@ bool sameFirstTypeArgument(const Type* left, const Type* right) {
     return l->typeArguments[0]->equals(*r->typeArguments[0]);
 }
 
+bool returnTypeMatches(const std::unique_ptr<Type>& target, const std::unique_ptr<Type>& value) {
+    if (!isResolvedType(target) || !isResolvedType(value)) return true;
+    return target->equals(value) ||
+           (target->getName() == "Future" && value->getName() == "Future" &&
+            sameFirstTypeArgument(target.get(), value.get())) ||
+           (isIntegerTypeName(target) && isIntegerTypeName(value)) ||
+           (isTensorLikeType(target) && isTensorLikeType(value)) ||
+           (isIntegerTypeName(target) && value->getName() == "Char") ||
+           (target->getName() == "Nat" && isIntegerTypeName(value)) ||
+           ((target->isDoubleTy() || target->getName() == "Real") &&
+            (value->isFloatTy() || value->isDoubleTy() ||
+             (value->isIntegerTy() && !fixedIntegerWidth(value->getName())))) ||
+           (target->isFloatTy() && value->isFloatTy()) || isArrayVectorAlias(target, value);
+}
+
 bool isBorrowExpression(ASTNode* node, bool* isMutableBorrow = nullptr) {
     auto* prefix = dynamic_cast<PrefixExpressionNode*>(node);
     if (!prefix) return false;
@@ -1333,7 +1348,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
     llvm::SaveAndRestore<ctfe::Env> saveBindings(constants);
     for (auto& param : node.parameters)
         if (auto* p = dynamic_cast<ParameterNode*>(param.get())) constants.erase(p->name);
-    llvm::SaveAndRestore<bool> resetMatchReturn(checkingMatchReturn, false);
+    llvm::SaveAndRestore<const FunctionDeclarationNode*> current(returnFunction, &node);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.isSpecification) ++specificationDepth;
@@ -1441,20 +1456,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
 
         if (node.returnType) {
             if (undefinedNameErrors == undefinedNamesBefore &&
-                isResolvedType(node.returnType) && isResolvedType(bodyType) &&
-                !node.returnType->isVoidTy() &&
-                !node.returnType->equals(bodyType) &&
-                !(node.returnType->getName() == "Future" && bodyType->getName() == "Future" &&
-                  sameFirstTypeArgument(node.returnType.get(), bodyType.get())) &&
-                !(isIntegerTypeName(node.returnType) && isIntegerTypeName(bodyType)) &&
-                !(isTensorLikeType(node.returnType) && isTensorLikeType(bodyType)) &&
-                !(isI64IntegerAlias(node.returnType) && isI64IntegerAlias(bodyType)) &&
-                !(isIntegerTypeName(node.returnType) && bodyType && bodyType->getName() == "Char") &&
-                !((node.returnType->isDoubleTy() || node.returnType->getName() == "Real") &&
-                  (bodyType->isFloatTy() || bodyType->isDoubleTy() ||
-                   (bodyType->isIntegerTy() && !fixedIntegerWidth(bodyType->getName())))) &&
-                !(node.returnType->isFloatTy() && bodyType->isFloatTy()) &&
-                !isArrayVectorAlias(node.returnType, bodyType)) {
+                !node.returnType->isVoidTy() && !returnTypeMatches(node.returnType, bodyType)) {
                 reportError(
                     "Type error: Function '" + node.name + "' declared to return '" +
                     node.returnType->getName() + "' but returns '" + bodyType->getName() + "'", node.returnType.get(), bodyType.get());
@@ -2160,7 +2162,10 @@ void TypeChecker::visit(IfStatementNode& node) {
     rememberTensor(&node, thenShape && elseShape && TensorShape::match(thenShape.get(), elseShape.get()).empty()
         ? thenShape : nullptr);
 
-    node.type = node.getType();
+    if (thenDiverges && !elseDiverges && node.elseBlock)
+        node.type = node.elseBlock->getType();
+    else
+        node.type = node.getType();
 }
 
 void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
@@ -2286,10 +2291,12 @@ void TypeChecker::visit(ReturnStatementNode& node) {
         }
         checkTypeResolved(node.expression->getType(), "return expression");
     }
-    if (checkingMatchReturn && currentReturnType) {
+    if (returnFunction && returnFunction->body && !returnFunction->body->statements.empty() &&
+        returnFunction->body->statements.back().get() != &node) {
+        const auto& target = returnFunction->returnType;
         auto actual = node.getType();
-        if (!isAssignableType(currentReturnType, actual.get())) {
-            reportError("return type mismatch", currentReturnType, actual.get());
+        if (target && !target->isVoidTy() && !returnTypeMatches(target, actual)) {
+            reportError("return type mismatch", target.get(), actual.get());
         }
     }
     checkTensorReturn(node.expression.get());
@@ -2990,7 +2997,6 @@ void TypeChecker::visit(MatchExpressionNode& node) {
             }
         }
         if (statementDiverges(casePair.second.get())) {
-            llvm::SaveAndRestore<bool> checkReturn(checkingMatchReturn, true);
             visitExpecting(casePair.second.get(), nullptr);
         }
         else if (casePair.second) {
@@ -4500,7 +4506,7 @@ void TypeChecker::visit(LoopControlNode& node) {
 }
 
 void TypeChecker::visit(LambdaExpressionNode& node) {
-    llvm::SaveAndRestore<bool> resetMatchReturn(checkingMatchReturn, false);
+    llvm::SaveAndRestore<const FunctionDeclarationNode*> current(returnFunction, nullptr);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = CodeGenerator::getInstance();
     if (node.capturesByReference) forgetMutableShapes(true);

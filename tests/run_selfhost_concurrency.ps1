@@ -5,19 +5,16 @@ param(
     [string]$Compiler = ""
 )
 
-# Concurrency and standard-library features through BOTH compilers. Each fixture in
-# tests/selfhost_concurrency must exit with 42 when compiled by the native compiler (--emit-ir) and
-# by the self-hosted compiler (selfhost/nativeflow_stage5_current.ll run under --run-ir).
-
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $repoRoot "x64\Debug\tess.exe"
 if ($Compiler) { $exe = (Resolve-Path $Compiler).Path }
-$stage = Join-Path $repoRoot "selfhost\nativeflow_stage5_current.ll"
+$source = Join-Path $repoRoot "selfhost\src\compiler.csec"
+$stage = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + ".ll")
 $root = Join-Path $PSScriptRoot "selfhost_concurrency"
 
-foreach ($required in @($exe, $stage)) {
+foreach ($required in @($exe, $source)) {
     if (-not (Test-Path $required)) { Write-Error "Missing: $required" }
 }
 
@@ -46,23 +43,28 @@ function Invoke-Csec([string]$arguments) {
 
 $failures = 0
 $passed = 0
-foreach ($file in Get-ChildItem $root -Filter "$Filter.csec" | Sort-Object Name) {
-    $nativeIr = [System.IO.Path]::GetTempFileName() + ".ll"
-    $selfhostIr = [System.IO.Path]::GetTempFileName() + ".ll"
+try {
+    if ((Invoke-Csec "--emit-ir `"$source`" -o `"$stage`"") -ne 0) { throw "Bootstrap compilation failed" }
+    foreach ($file in Get-ChildItem $root -Filter "$Filter.csec" | Sort-Object Name) {
+        $nativeIr = "$stage.native.ll"
+        $selfhostIr = "$stage.selfhost.ll"
 
-    $emit = Invoke-Csec "`"$($file.FullName)`" --emit-ir -o `"$nativeIr`""
-    $native = if ($emit -eq 0) { Invoke-Csec "--run-ir `"$nativeIr`"" } else { -1 }
+        $emit = Invoke-Csec "`"$($file.FullName)`" --emit-ir -o `"$nativeIr`""
+        $native = if ($emit -eq 0) { Invoke-Csec "--run-ir `"$nativeIr`"" } else { -1 }
 
-    $compile = Invoke-Csec "--run-ir `"$stage`" -- `"$($file.FullName)`" `"$selfhostIr`" llvm"
-    $selfhost = if ($compile -eq 0 -and (Test-Path $selfhostIr)) { Invoke-Csec "--run-ir `"$selfhostIr`"" } else { -1 }
+        $compile = Invoke-Csec "--run-ir `"$stage`" -- `"$($file.FullName)`" `"$selfhostIr`" llvm"
+        $selfhost = if ($compile -eq 0 -and (Test-Path $selfhostIr)) { Invoke-Csec "--run-ir `"$selfhostIr`"" } else { -1 }
 
-    Remove-Item -Force -ErrorAction SilentlyContinue $nativeIr, $selfhostIr
-    if ($native -eq 42 -and $selfhost -eq 42) {
-        $passed++
-    } else {
-        $failures++
-        Write-Host "FAIL $($file.Name): native=$native selfhost=$selfhost"
+        Remove-Item -Force -ErrorAction SilentlyContinue $nativeIr, $selfhostIr
+        if ($native -eq 42 -and $selfhost -eq 42) {
+            $passed++
+        } else {
+            $failures++
+            Write-Host "FAIL $($file.Name): native=$native selfhost=$selfhost"
+        }
     }
+} finally {
+    Remove-Item -LiteralPath $stage,"$stage.native.ll","$stage.selfhost.ll" -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "selfhost_concurrency: $passed passed, $failures failed"

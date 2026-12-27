@@ -85,7 +85,9 @@ $sourceContracts = @(
     "def lookupFunctionReturnType(tokens: String, name: String): String",
     "csec_lookup_function_return_type(tokens, name)",
     "val paramType: String = lookupFunctionParamType(tokens, limit, name)",
-    "csec_string_builder_write_to_file(builder, outputPath)",
+    "return tess_pass_write_ir();",
+    "val result = runCompilerPasses();",
+    "return tess_pass_end(result);",
     "csec_enclosing_function_body_start(tokens, limit)",
     "csec_tokenize_source(source)",
     "csec_advance_statement(tokens, ordinal, bodyEnd)",
@@ -229,7 +231,12 @@ $required = @(
     "define ptr @_generateLLVMFunctionDefinition",
     "define ptr @_generateLLVMModule",
     "define ptr @_generateExecutionC",
-    "define i32 @_compileFile"
+    "define i32 @_compileFile",
+    "define i32 @_runCompilerPasses",
+    "call i32 @tess_pass_parse(",
+    "call i32 @tess_pass_types(",
+    "call i32 @tess_pass_codegen(",
+    "call i32 @tess_pass_write_ir("
 )
 
 foreach ($needle in $required) {

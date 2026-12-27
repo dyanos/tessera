@@ -467,40 +467,10 @@ def parseFunctionMetadata(t: String, dump: Boolean): String {
     return clean;
 }
 
+external def csec_validate_balanced(tokens: String): Int;
+
 def validateBalanced(tokens: String): Boolean {
-    var cursor: Int = 0;
-    var paren: Int = 0;
-    var brace: Int = 0;
-    var bracket: Int = 0;
-    while (tokenKindAt(tokens, cursor) != kindEof()) {
-        val kind: Char = tokenKindAt(tokens, cursor);
-        val text: String = tokenTextAt(tokens, cursor);
-        if (kind == kindOperator()) {
-            if (strEq(text, "(")) {
-                paren = paren + 1;
-            }
-            if (strEq(text, ")")) {
-                paren = paren - 1;
-            }
-            if (strEq(text, "{")) {
-                brace = brace + 1;
-            }
-            if (strEq(text, "}")) {
-                brace = brace - 1;
-            }
-            if (strEq(text, "[")) {
-                bracket = bracket + 1;
-            }
-            if (strEq(text, "]")) {
-                bracket = bracket - 1;
-            }
-            if (paren < 0 or brace < 0 or bracket < 0) {
-                return false;
-            }
-        }
-        cursor = cursor + 1;
-    }
-    return paren == 0 and brace == 0 and bracket == 0;
+    return csec_validate_balanced(tokens) != 0;
 }
 
 def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
@@ -550,10 +520,10 @@ def validateTopLevel(tokens: String): Boolean {
                     expectingDecl = true;
                 }
             }
-            if (strEq(text, "[")) {
+            if (strEq(text, "[") or strEq(text, "[@") or strEq(text, "[%")) {
                 bracket = bracket + 1;
             }
-            if (strEq(text, "]")) {
+            if (strEq(text, "]") or strEq(text, "%]")) {
                 bracket = bracket - 1;
             }
             if (strEq(text, ";") and brace == 0 and paren == 0 and bracket == 0) {
@@ -569,7 +539,6 @@ def parseProgram(tokens: String): Boolean {
     if (!validateBalanced(tokens)) {
         return false;
     }
-    System.IO.File.WriteAllText("selfhost/selfhost_llvm_trace.txt", "balanced");
     return validateTopLevel(tokens);
 }
 

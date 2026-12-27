@@ -79,7 +79,7 @@ grammar see [docs/grammar.md](docs/grammar.md).
 - `loadLibrary`, `getSymbol`, `closeLibrary`, `callNative*`, and
   `callNativeDouble*` for runtime dynamic library calls.
 - `--emit-exe` (default), `--emit-ir`, `--emit-obj`, `--run`/`--run-ir` output
-  modes, plus `--static` to link the runtime into a standalone executable.
+  modes, plus `--static` to embed the application runtime. Linked shared libraries retain their own dependencies.
 
 ## Current Focus
 
@@ -224,8 +224,9 @@ build, `-Config Release` (add `-DllCrt` with `-DCSEC_RELEASE_DLL_CRT=ON`) for a 
 The build produces:
 
 - `tess`: compiler executable.
-- `csec_native_runtime`: shared native runtime library copied next to the
-  compiler executable.
+- `csec_native_runtime` builds `System.Native`, the runtime beside the compiler.
+- `tess_bootstrap_passes` builds `System.Compiler`, the shared compiler passes
+  used by the Tessera driver and by its JIT-compiled form.
 
 ### Editor support
 
@@ -249,8 +250,10 @@ From the build output directory:
 ### Selfhost and interactive use
 
 Build the Tessera driver with `cmake --build build --config Release --target tess-selfhost`.
-It accepts the same command line as `tess` and links the same compiler library.
-See [selfhost](selfhost/README.md) for bootstrap stages and the standalone subset.
+It accepts the same command line as `tess`. The [Tessera driver](selfhost/src/bootstrap.csec)
+selects and sequences the individual compiler passes. The native executable
+is needed to build the first stage. See [selfhost](selfhost/README.md) for
+runtime dependencies and the four-stage bootstrap check.
 
 Start an incremental JIT session with `tess --repl` or `tess-selfhost --repl`.
 For embedding, see [ScriptEngine isolation and host callbacks](docs/script-engine.md).

@@ -395,6 +395,7 @@ CSEC_NATIVE_API void csec_mail_close(long long endpoint);
 // OS threads, sync primitives, OS processes (see native_runtime/thread_runtime.inc).
 CSEC_NATIVE_API long long csec_thread_start(void* code, void* env, long long envSize);
 CSEC_NATIVE_API int csec_thread_join(long long handle);
+CSEC_NATIVE_API int csec_threads_active(void);
 CSEC_NATIVE_API int csec_thread_is_finished(long long handle);
 CSEC_NATIVE_API long long csec_thread_current_id(void);
 CSEC_NATIVE_API void csec_thread_sleep(int milliseconds);

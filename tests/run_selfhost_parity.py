@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,9 @@ SUITES = ("positive", "semantic_positive", "negative", "semantic_negative", "sel
 TESTS = ROOT / "tests"
 SMOKE = {
     "grammar/expressions/string_return_match.t",
+    "grammar/expressions/block_return.t",
+    "grammar/expressions/block_return_missing.error.t",
+    "grammar/expressions/block_return_type.error.t",
     "grammar/declarations/objects.t",
     "positive/11_tensor/130_tensor_view.csec",
     "positive/11_tensor/131_add_axis.csec",
@@ -29,10 +33,59 @@ SMOKE = {
 }
 
 
+def compiler_library(compiler):
+    bundled = compiler.parent / "lib"
+    return str(bundled if (bundled / "std/memory.csec").is_file() else ROOT / "lib")
+
+
 def diagnostics(result):
     return b"\n".join(line for line in (result.stdout + result.stderr).splitlines()
                       if not line.startswith(b"get current directory: ")
                       and line != b"Parsing completed successfully.")
+
+
+META_CASES = {"metaprogramming/" + case["source"]: case for case in
+              json.loads((TESTS / "metaprogramming/cases.json").read_text(encoding="utf8"))}
+
+
+def check_expansion(source, result):
+    expected = source.with_suffix(".expected").read_text(encoding="utf8").rstrip()
+    if result.returncode or result.stderr or diagnostics(result).decode().rstrip() != expected:
+        raise AssertionError((source, result))
+
+
+def rejection_error(name, message):
+    if not message.strip():
+        return "missing diagnostic"
+    if name in {"grammar/expressions/block_return_type.error.t", "grammar/expressions/block_return_missing.error.t"}:
+        if b"return type mismatch" not in message:
+            return "expected an incompatible nested return"
+    if name == "grammar/declarations/region_without_grant.error.t":
+        if b"region 'Status' not authorized by --memory-map" not in message:
+            return "expected a missing memory grant for Status"
+    if name in META_CASES:
+        case = META_CASES[name]
+        codes = re.findall(rb"\b(?:CE|TM)_[A-Z_]+\b", message)
+        location = f"{Path(name).name}:{case['line']}:{case['col']}:"
+        if (codes != [case["error"].encode()] or case.get("detail", "").encode() not in message or
+                not any(location.encode() in line and codes[0] in line for line in message.splitlines())):
+            return f"expected {case['error']} at {location}"
+    if name.startswith("macros/negative/"):
+        path = TESTS / name
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        expected = next((s.removeprefix("// expect-error: ") for s in lines if s.startswith("// expect-error: ")), "")
+        if not expected and Path(str(path) + ".error").is_file():
+            expected = Path(str(path) + ".error").read_text(encoding="utf8").strip()
+        if not expected or expected.encode() not in message:
+            return f"expected macro diagnostic {expected!r}"
+        for line in lines:
+            if line.startswith("// expect-line: "):
+                number = int(line.split(": ", 1)[1])
+                if not re.search(rb"\bline " + str(number).encode() + rb"\b", message):
+                    return f"expected error on line {number}"
+            if line.startswith("// expect-absent: ") and line.split(": ", 1)[1].encode() in message:
+                return f"unexpected diagnostic fragment: {line}"
+    return None
 
 
 def compare_cli(native, selfhost, run, static):
@@ -47,13 +100,14 @@ def compare_cli(native, selfhost, run, static):
         source.write_text("def main(args: Array[String]): Int { for (arg <- args) { println(arg); } return 17; }",
                           encoding="utf8")
 
-        def check(*options, status=0, stdin=b"", marker=b"", output=None):
+        def check(*options, status=0, stdin=b"", marker=b"", output=None, default_output=False):
             results = []
             for compiler in (native, selfhost):
                 args = list(options)
                 if output:
                     output.unlink(missing_ok=True)
-                    args.extend(["-o", output])
+                    if not default_output:
+                        args.extend(["-o", output])
                 result = run(compiler, *args, stdin=stdin)
                 if result.returncode != status or marker not in result.stdout + result.stderr:
                     raise AssertionError(result)
@@ -65,9 +119,11 @@ def compare_cli(native, selfhost, run, static):
                 if output:
                     if not output.is_file() or not output.stat().st_size:
                         raise AssertionError(f"{compiler} did not emit {output}")
-                    if "--emit-exe" in options:
+                    if output.suffix == ".exe" or default_output:
+                        if "--static" in options and any(output.parent.glob("*System.Native.*")):
+                            raise AssertionError(f"{compiler} copied the runtime for a static program")
                         check_program(run(output, *arguments))
-                    if "--emit-ir" in options:
+                    if "--emit-ir" in options or "-S" in options:
                         ir = output.read_bytes()
                         if b"!DICompileUnit" not in ir:
                             raise AssertionError(f"missing debug info from {compiler}")
@@ -76,16 +132,62 @@ def compare_cli(native, selfhost, run, static):
                 raise AssertionError(f"CLI output differs for {options}")
 
         check("--help", marker=b"Usage:")
+        check("-h", marker=b"Usage:")
+        check("--mangle", "itanium", "int add(int, int)", marker=b"_Z")
+        check("--mangle", "msvc", "int add(int, int)", marker=b"?add")
+        check("--parse-only", "--strict-ownership", "--macro-depth=64", source)
+        check("--syntax-only", "--no-strict-ownership", "--experimental-deferred-lambda", source)
+        check("--lib-path", ROOT / "lib", "-march=native", "-O3", "--run", source, "--", *arguments, status=17)
+        check("--repl", source, status=1, marker=b"interactive session")
+        check("--link-lib", status=1, marker=b"Missing library")
+        check("--link-path", status=1, marker=b"Missing path")
+        check("--memory-map", status=1, marker=b"Expected a single")
+        check("--hot-entry=", status=1, marker=b"requires a function name")
+        check("--verify-timeout", status=1, marker=b"Missing milliseconds")
+        check("--frame-ir", status=1, marker=b"Missing path")
+        check("--frame-checker", "missing", source, status=1, marker=b"requires --verify-frame")
+        check("--frame-extended", source, status=1, marker=b"requires --verify-frame")
+        check("--verify-frame", "--audit-frame", source, status=1, marker=b"mutually exclusive")
+        check("--lib-path", status=1, marker=b"requires a directory")
         check("--syntax-only", stdin=os.fsencode(source) + b"\n", marker=b"Input file path:")
+        check(status=1, marker=b"No input file provided.")
+        check(stdin=os.fsencode(source) + b"\n", marker=b"Input file path:", default_output=True,
+              output=source.with_suffix(".exe" if os.name == "nt" else ""))
         check("--run", source, "--", *arguments, status=17)
-        check("-O2", "--run", source, "--", *arguments, status=17)
+        for level in ("-O0", "-O1", "-O", "-O2"):
+            check(level, "--run", source, "--", *arguments, status=17)
         check("--emit-obj", source, output=source.with_suffix(".o"))
+        check("-c", source, output=source.with_suffix(".o"))
         check("--emit-exe", source, output=source.with_suffix(".exe"))
+        check("--link-path", native.parent, "--link-lib", "System.Native", source,
+              output=source.with_suffix(".exe"))
         if static:
-            check("--static", "--emit-exe", source, output=source.with_suffix(".exe"))
+            standalone = source.parent / "static" / "standalone.exe"
+            standalone.parent.mkdir()
+            check("--static", "--emit-exe", source, marker=b"(static runtime)", output=standalone)
         check("-g", "--emit-ir", source, output=source.with_suffix(".ll"))
+        check("-g", "-S", source, output=source.with_suffix(".ll"))
         check("--expand", source, marker=b"def main")
         check("--emit-ir", "-o", status=1, marker=b"Missing output path")
+        source.write_text("def main(): Int { return ([)]; }", encoding="utf8")
+        ast = source.with_suffix(".ast")
+        bad = run(selfhost, source, ast, "ast")
+        if bad.returncode != 1 or ast.exists() or b"parse failed" not in bad.stdout + bad.stderr:
+            raise AssertionError(bad)
+        source.write_text("import std.thread\ndef main(): Int { "
+                          "val task = threadStart([=]() -> { threadSleep(180000); return 7; }); "
+                          "if (task == 0) { return 1; } return 23; }", encoding="utf8")
+        check("--run", source, status=23)
+        for compiler in (native, selfhost):
+            ir = source.with_suffix(".ll")
+            ir.unlink(missing_ok=True)
+            result = run(compiler, "--emit-ir", source, "-o", ir)
+            if result.returncode or not ir.is_file():
+                raise AssertionError(result)
+            for _ in range(3):
+                result = run(compiler, "--run-ir", ir)
+                if result.returncode != 23:
+                    raise AssertionError(result)
 
 
 def compare_repl(native, selfhost, run):
@@ -134,8 +236,8 @@ def grammar_cases():
                 name = source.relative_to(TESTS).as_posix()
                 if name not in {"positive/14_language/partial_types.t", "positive/06_templates/generic_operators.t"}:
                     cases[name] = int(sub.name.endswith("negative"))
-    for case in json.loads((TESTS / "metaprogramming/cases.json").read_text(encoding="utf8")):
-        cases["metaprogramming/" + case["source"]] = int("error" in case)
+    for name, case in META_CASES.items():
+        cases[name] = int("error" in case)
     for source in (TESTS / "metaprogramming_extra/inference").glob("I*.t"):
         cases[source.relative_to(TESTS).as_posix()] = int(source.stem in {"I01", "I02", "I03"})
     return cases
@@ -151,11 +253,15 @@ def main():
     args = parser.parse_args()
     native = args.native.resolve(strict=True)
     selfhost = args.selfhost.resolve(strict=True)
-    env = dict(os.environ, CSEC_LIB_PATH=str(ROOT / "lib"), PATH=str(native.parent) + os.pathsep + os.environ["PATH"])
-    cases = grammar_cases() if args.all else {case: int("negative/" in case) for case in SMOKE}
+    env = dict(os.environ, CSEC_LIB_PATH=str(ROOT / "lib"))
+    cases = grammar_cases() if args.all else {case: int("negative/" in case or case.endswith(".error.t")) for case in SMOKE}
 
     def run(*command, stdin=b"", cache=None):
-        process_env = dict(env, CSEC_CACHE=cache) if cache else env
+        compiler = command[0]
+        process_env = dict(env, TESS_LIB_PATH=compiler_library(compiler),
+                           PATH=str(compiler.parent) + os.pathsep + env["PATH"])
+        if cache:
+            process_env["CSEC_CACHE"] = cache
         return subprocess.run(command, cwd=ROOT, env=process_env, input=stdin, capture_output=True,
                               timeout=240 if "--static" in command else 120)
 
@@ -179,7 +285,10 @@ def main():
                     if result.returncode != expected or not artifact_ok:
                         return f"{name} exit {result.returncode}, IR present={ir.exists()}, {diagnostics(result)[:300]!r}"
                 if expected:
-                    if not diagnostics(a) or diagnostics(a) != diagnostics(b):
+                    problem = rejection_error(case, diagnostics(a))
+                    if problem:
+                        return f"{problem}: {diagnostics(a)[:300]!r}"
+                    if diagnostics(a) != diagnostics(b):
                         return f"diagnostics differ: {diagnostics(a)[:300]!r} vs {diagnostics(b)[:300]!r}"
                 elif left.read_bytes() != right.read_bytes():
                     return "LLVM output differs"

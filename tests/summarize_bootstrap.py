@@ -26,6 +26,11 @@ def category(row):
         "runtime_failure": "Unexpected execution result",
         "unsupported": "Explicitly unsupported",
         "diagnostic_mismatch": "Different diagnostic",
+        "reference_failure": "Native reference failed to compile",
+        "unstable_reference": "Native output changed between runs",
+        "execution_mismatch": "Execution differs / " + ", ".join(row.get("differences", [])),
+        "ir_mismatch": "Native IR differs",
+        "validation_error": "Validation harness error",
         "timeout": "Timeout",
     }.get(status, status)
 
@@ -33,7 +38,7 @@ def category(row):
 def original_scope(rows):
     projected = {}
     for name, row in rows.items():
-        status = row["status"]
+        status = row.get("scope_status", row["status"])
         if status == "diagnostic_mismatch":
             status = "rejected"
         if status in {"executed", "runtime_failure"} and not name.startswith("grammar/"):
@@ -73,6 +78,12 @@ def main():
     lines = [f"# {title}", "", f"{len(rows)} inputs, {failed} failures.", "",
              "| Outcome | Inputs |", "|---|---:|"]
     lines.extend(f"| {status} | {n} |" for status, n in sorted(counts.items()))
+    if not args.original_scope:
+        for key, title in (("same_ir", "IR comparisons"), ("differences", "Execution comparisons")):
+            compared = [row for row in rows.values() if key in row]
+            if compared:
+                differences = sum(not row[key] if key == "same_ir" else bool(row[key]) for row in compared)
+                lines.extend(["", f"{title} — {len(compared)} checked, {differences} different."])
     if args.baseline:
         print(f"Resolved {len(resolved)}, new failures {len(regressions)}, missing {len(missing)}")
         for title, names in (("Resolved", resolved), ("New failures", regressions), ("Missing", missing)):
@@ -84,8 +95,12 @@ def main():
         for name in names:
             row = rows[name]
             detail = ""
-            if row["status"] == "runtime_failure" and "expected_exit" in row:
+            if row.get("output_error") and not args.original_scope:
+                detail = f" — {row['output_error']}"
+            elif row["status"] == "runtime_failure" and "expected_exit" in row:
                 detail = f" (expected {row['expected_exit']}, got {row['code']})"
+            elif row["status"] in {"execution_mismatch", "unstable_reference"}:
+                detail = f" — {', '.join(row['differences'])} (native {row['native_code']}, stage {row['code']})"
             elif row["status"] == "invalid_ir":
                 error = row["detail"].partition("error: ")[2].splitlines()
                 if error:

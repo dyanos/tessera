@@ -20,6 +20,10 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#ifdef __APPLE__
+#include <type_traits>
+#include <xlocale.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -608,8 +612,24 @@ char* owned(const std::string& text) {
 template<class T>
 bool readNumber(const std::string& text, T& number) {
     const char* end = text.data() + text.size();
-    auto result = std::from_chars(text.data(), end, number);
-    return result.ec == std::errc{} && result.ptr == end;
+#ifdef __APPLE__
+    if constexpr (std::is_floating_point_v<T>) {
+        const auto locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+        if (!locale) return false;
+        char* stop = nullptr;
+        errno = 0;
+        if constexpr (std::is_same_v<T, float>) number = strtof_l(text.c_str(), &stop, locale);
+        else number = strtod_l(text.c_str(), &stop, locale);
+        const int error = errno;
+        freelocale(locale);
+        return stop != text.data() && stop == end && std::isfinite(number) &&
+               (error == 0 || (error == ERANGE && std::fpclassify(number) == FP_SUBNORMAL));
+    } else
+#endif
+    {
+        auto result = std::from_chars(text.data(), end, number);
+        return result.ec == std::errc{} && result.ptr == end;
+    }
 }
 
 } // namespace csec_json

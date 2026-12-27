@@ -207,7 +207,7 @@ private:
     std::set<std::string> specificationFunctions;
     std::set<std::string> ghostVariables;
     const Type* currentReturnType = nullptr;  // declared return type of the function being checked
-    bool checkingMatchReturn = false;
+    const FunctionDeclarationNode* returnFunction = nullptr;
     const Type* requiredReturnShape = nullptr;
     const Type* expectedType = nullptr;       // see visitExpecting
     std::unordered_map<std::string, FunctionDeclarationNode*> constantFunctions;

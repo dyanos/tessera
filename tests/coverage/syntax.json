@@ -1,0 +1,170 @@
+{
+  "bad_region_base": {
+    "diagnostic": "expected a memory region integer literal",
+    "source": "unsafe region Range = std.memory.mmio(start, 4, ui8, ro);"
+  },
+  "bad_region_kind": {
+    "diagnostic": "expected std.memory.mmio or std.memory.ram",
+    "source": "unsafe region Range = std.memory.disk(0x100, 8, ui8, rw);"
+  },
+  "bad_region_mode": {
+    "diagnostic": "expected ro, wo or rw",
+    "source": "unsafe region Range = std.memory.ram(0b1000, 0o10, ui8, rx);"
+  },
+  "concat_ident": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val s = concat!(name); return 0; }"
+  },
+  "concat_invalid": {
+    "diagnostic": "concat! takes literals",
+    "source": "def main(): Int { val text = concat!(2 + 3); return 0; }"
+  },
+  "duplicate_typed": {
+    "diagnostic": "typed macro: duplicate parameter 'x'",
+    "source": "typed macro add(x,x) { yield x; }"
+  },
+  "empty_ident": {
+    "diagnostic": "ident_concat! needs at least one part",
+    "source": "def main(): Int = ident_concat!()"
+  },
+  "empty_typed": {
+    "diagnostic": "typed macro: empty definition",
+    "source": "typed macro convert(x) {}"
+  },
+  "expression_ident": {
+    "diagnostic": "ident_concat! takes identifiers and literals",
+    "source": "def main(): Int = ident_concat!(name, 1+2)"
+  },
+  "format_bad_precision": {
+    "diagnostic": "Expected ')', but found ':'",
+    "source": "def main(): Int { val msg = \"${1:.f}\"; return 0; }"
+  },
+  "format_bad_spec": {
+    "diagnostic": "Expected ')', but found ':'",
+    "source": "def main(): Int { val msg = \"${1:02z}\"; return 0; }"
+  },
+  "format_empty": {
+    "diagnostic": "Expected ')', but found ':'",
+    "source": "def main(): Int { val msg = \"${1:}\"; return 0; }"
+  },
+  "global_bad_infix": {
+    "diagnostic": "Undeclared operator or wrong operand count for !",
+    "source": "def operator !(x: Int, y: Int): Int = x + y\ndef main(): Int = 0"
+  },
+  "integral_bounds": {
+    "diagnostic": "\\int needs a lower and an upper limit",
+    "source": "def main(): Int { val a = $$\\int x$$; return 0; }"
+  },
+  "lattice_height": {
+    "diagnostic": "Expected lattice height",
+    "source": "def main(): Int { val a = molecule { lattice 2 x ; }; return 0; }"
+  },
+  "lattice_width": {
+    "diagnostic": "Expected lattice width",
+    "source": "def main(): Int { val a = molecule { lattice x 2; }; return 0; }"
+  },
+  "left_collection": {
+    "diagnostic": "Expected '<-' in collection expression",
+    "source": "def main(): Int = map(1)"
+  },
+  "limit_binding": {
+    "diagnostic": "\\lim needs a limit point written as variable = value",
+    "source": "def main(): Int { val a = $$\\lim_{2} x$$; return 0; }"
+  },
+  "limit_point": {
+    "diagnostic": "\\lim needs a limit point, as in",
+    "source": "def main(): Int { val a = $$\\lim x$$; return 0; }"
+  },
+  "malformed_fragment": {
+    "diagnostic": "expected '$x:kind' in a macro pattern",
+    "source": "macro add { ($x:1) => { $x }; }"
+  },
+  "matrix_cell": {
+    "diagnostic": "in matrix environment",
+    "source": "def main(): Int { val a = $$\\begin{matrix}1 & \\end{matrix}$$; return 0; }"
+  },
+  "matrix_close": {
+    "diagnostic": "Expected \\end{matrix}",
+    "source": "def main(): Int { val a = $$\\begin{matrix}1 \\end{pmatrix}$$; return 0; }"
+  },
+  "matrix_name": {
+    "diagnostic": "Expected environment name after \\begin",
+    "source": "def main(): Int { val a = $$\\begin{2}$$; return 0; }"
+  },
+  "matrix_open": {
+    "diagnostic": "Expected '{' after \\begin",
+    "source": "def main(): Int { val a = $$\\begin matrix$$; return 0; }"
+  },
+  "missing_member": {
+    "diagnostic": "Expected identifier after '.'",
+    "source": "def main(): Int = value."
+  },
+  "ode_function": {
+    "diagnostic": "Expected differential function name after 'ode euler'",
+    "source": "def main(): Int { val a = ode euler 2; return 0; }"
+  },
+  "ode_solver": {
+    "diagnostic": "Expected ODE solver name 'euler'",
+    "source": "def main(): Int { val a = ode unknown; return 0; }"
+  },
+  "pipeline_literal": {
+    "diagnostic": "Pipeline operator requires a function",
+    "source": "def main(): Int = 12 >>| 5"
+  },
+  "prefix_invalid": {
+    "diagnostic": "Cannot redeclare built-in operator %",
+    "source": "prefix operator %;\ndef main(): Int = 0"
+  },
+  "product_binding": {
+    "diagnostic": "Expected '=' operator in lower limit",
+    "source": "def main(): Int { val a = $$\\prod_{x+1}^{3}x$$; return 0; }"
+  },
+  "repeat_needs_separator": {
+    "diagnostic": "at the end of a repetition needs a separator",
+    "source": "macro m { ($($x:expr)*) => { 1 }; }"
+  },
+  "repeat_without_variable": {
+    "diagnostic": "a repetition in a macro body must use a metavariable",
+    "source": "macro m { () => { $(1)* }; }"
+  },
+  "scalar_repeat": {
+    "diagnostic": "a repetition in the macro body uses no repeating metavariable",
+    "source": "macro m { ($x:ident) => { $($x)* }; }\ndef main(): Int = m!(foo)"
+  },
+  "sum_binding": {
+    "diagnostic": "Expected identifier on the left side of '=' in lower limit",
+    "source": "def main(): Int { val a = $$\\sum_{1=2}^{3}i$$; return 0; }"
+  },
+  "sum_lower": {
+    "diagnostic": "Expected binary expression in lower limit",
+    "source": "def main(): Int { val a = $$\\sum_{2}^{3}i$$; return 0; }"
+  },
+  "token_kind": {
+    "diagnostic": "Expected token pattern kind after 'is'",
+    "source": "def main(): Int = token(items, 0) is 7"
+  },
+  "token_operand": {
+    "diagnostic": "Expected string literal token pattern",
+    "source": "def main(): Int = token(items, 0) is keyword(7)"
+  },
+  "typed_body": {
+    "diagnostic": "typed macro: expected '{'",
+    "source": "typed macro add(x) yield x;"
+  },
+  "typed_delimiter": {
+    "diagnostic": "typed macro: expected ')'",
+    "source": "typed macro add(x y) { yield x; }"
+  },
+  "typed_parameter": {
+    "diagnostic": "typed macro: expected identifier",
+    "source": "typed macro add(123) { yield 1; }"
+  },
+  "typed_parameters": {
+    "diagnostic": "typed macro: expected '('",
+    "source": "typed macro add { yield 2; }"
+  },
+  "unexpanded_repeat": {
+    "diagnostic": "is still repeating at this depth",
+    "source": "macro first { ($($x:expr),+) => { $x }; }\ndef main(): Int = first!(1,2)"
+  }
+}

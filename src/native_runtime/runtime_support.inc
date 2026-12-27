@@ -481,11 +481,7 @@ char* csec_lex_float_text(const char* text) {
 
 int csec_lex_number(const char* source, int index) {
     if (!source || index < 0) return index;
-    int cursor = index;
-    if (source[cursor] == '0' && (source[cursor + 1] == 'x' || source[cursor + 1] == 'X' ||
-        source[cursor + 1] == 'b' || source[cursor + 1] == 'B' || source[cursor + 1] == 'o' || source[cursor + 1] == 'O')) cursor += 2;
-    while (std::isalnum(static_cast<unsigned char>(source[cursor])) || source[cursor] == '_' || source[cursor] == '.') ++cursor;
-    return cursor;
+    return index + static_cast<int>(tess::lex::scanNumber(source + index).length);
 }
 
 int csec_lex_identifier(const char* source, int index) {
@@ -501,7 +497,7 @@ int csec_operator_length(const char* source, int index) {
     const char second = source[index + 1];
     const char third = second ? source[index + 2] : '\0';
     if ((first == '<' || first == '>') && second == first && third == '|') return 3;
-    if (first == '[' && second == '@') return 2;
+    if ((first == '[' && (second == '@' || second == '%')) || (first == '%' && second == ']')) return 2;
     const bool pair =
         (first == '=' && (second == '>' || second == '=')) ||
         (first == '<' && (second == '-' || second == '=' || second == '<')) ||
@@ -559,22 +555,20 @@ int csec_line_end(const char* text, int start) {
 }
 
 int csec_validate_balanced(const char* tokens) {
-    int paren = 0;
-    int brace = 0;
-    int bracket = 0;
+    std::vector<std::string> expected;
     for (int ordinal = 0; csec_token_kind_at(tokens, ordinal) != 'E'; ++ordinal) {
         if (csec_token_kind_at(tokens, ordinal) != 'O') continue;
-        const char* text = csec_token_text_at(tokens, ordinal);
-        if (!text) continue;
-        if (std::strcmp(text, "(") == 0) ++paren;
-        else if (std::strcmp(text, ")") == 0) --paren;
-        else if (std::strcmp(text, "{") == 0) ++brace;
-        else if (std::strcmp(text, "}") == 0) --brace;
-        else if (std::strcmp(text, "[") == 0) ++bracket;
-        else if (std::strcmp(text, "]") == 0) --bracket;
-        if (paren < 0 || brace < 0 || bracket < 0) return 0;
+        const std::string text = csec_token_text_at(tokens, ordinal);
+        if (text == "(") expected.emplace_back(")");
+        else if (text == "{") expected.emplace_back("}");
+        else if (text == "[" || text == "[@") expected.emplace_back("]");
+        else if (text == "[%") expected.emplace_back("%]");
+        else if (text == ")" || text == "}" || text == "]" || text == "%]") {
+            if (expected.empty() || expected.back() != text) return 0;
+            expected.pop_back();
+        }
     }
-    return paren == 0 && brace == 0 && bracket == 0;
+    return expected.empty();
 }
 
 std::string llvmGenerateIRAssignmentDefinition() {

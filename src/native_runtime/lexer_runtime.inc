@@ -814,21 +814,6 @@ static size_t csec_lex_identifier_end(const std::string& source, size_t index) {
     return cursor;
 }
 
-static size_t csec_lex_number_end(const std::string& source, size_t index) {
-    size_t cursor = index;
-    if (csec_lex_starts_with(source, cursor, "0x") || csec_lex_starts_with(source, cursor, "0X") ||
-        csec_lex_starts_with(source, cursor, "0b") || csec_lex_starts_with(source, cursor, "0B") ||
-        csec_lex_starts_with(source, cursor, "0o") || csec_lex_starts_with(source, cursor, "0O")) {
-        cursor += 2;
-    }
-    while (cursor < source.size() &&
-           (csec_lex_is_digit(source[cursor]) || csec_lex_is_alpha(source[cursor]) ||
-            source[cursor] == '_' || (source[cursor] == '.' && !csec_lex_starts_with(source, cursor, "..")))) {
-        ++cursor;
-    }
-    return cursor;
-}
-
 static size_t csec_lex_operator_width(const std::string& source, size_t index) {
     if (csec_lex_starts_with(source, index, ">>|") || csec_lex_starts_with(source, index, "<<|")) return 3;
     // Multi-character operators for the self-host lexer. The canonical set lives in docs/grammar.md and
@@ -1067,15 +1052,13 @@ char* csec_tokenize_source(const char* sourceText) {
             csec_token_builder_append(builder, 'C', text.c_str());
             cursor = end;
         } else if (csec_lex_is_digit(ch)) {
-            size_t end = csec_lex_number_end(source, cursor);
+            const auto number = tess::lex::scanNumber(source.c_str() + cursor);
+            const size_t end = cursor + number.length;
             std::string text = csec_lex_slice(source, cursor, end);
-            // A hexadecimal literal is an integer even when its digits include E (`0xEF`).
-            const bool hexadecimal = text.size() > 1 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
-            char kind = !hexadecimal && (text.find('.') != std::string::npos || text.find('e') != std::string::npos ||
-                                         text.find('E') != std::string::npos) ? 'F' : 'N';
+            const char kind = number.type == TokenType::FLOAT_LITERAL || number.type == TokenType::EXPONENTIAL_LITERAL ? 'F' : 'N';
             // `1.5f`: a Float literal (the number scan includes the suffix). The token is the value
             // rounded to float precision, the value tess gives the literal.
-            if (kind == 'F' && !hexadecimal && text.size() > 1 && (text.back() == 'f' || text.back() == 'F')) {
+            if (number.type == TokenType::FLOAT_LITERAL) {
                 char* rounded = csec_lex_float_text(text.substr(0, text.size() - 1).c_str());
                 text = rounded;
                 std::free(rounded);

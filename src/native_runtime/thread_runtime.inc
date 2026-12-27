@@ -14,6 +14,8 @@
 
 namespace csec_threads {
 
+std::atomic<unsigned> activeWorkers{0};
+
 template <typename T>
 class HandleTable {
 public:
@@ -149,6 +151,7 @@ long long csec_thread_start(void* code, void* env, long long envSize) {
     const bool ownsEnv = env && envSize > 0;
     ThreadRecord* raw = record.get();
     const long long handle = threads().add(record);
+    ++activeWorkers;
     try {
         // The thread keeps its own reference, so the record outlives a handle that is never joined.
         raw->thread = std::thread([record, code, ownsEnv]() {
@@ -157,8 +160,10 @@ long long csec_thread_start(void* code, void* env, long long envSize) {
             if (ownsEnv) csecFree(record->env);
             record->env = nullptr;
             record->finished = true;
+            --activeWorkers;
         });
     } catch (...) {
+        --activeWorkers;
         threads().take(handle);
         if (ownsEnv) csecFree(raw->env);
         return 0;
@@ -180,6 +185,10 @@ int csec_thread_join(long long handle) {
         return -1;
     }
     return record->result;
+}
+
+int csec_threads_active(void) {
+    return csec_threads::activeWorkers.load() != 0;
 }
 
 int csec_thread_is_finished(long long handle) {

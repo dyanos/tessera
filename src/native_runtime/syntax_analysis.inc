@@ -288,8 +288,8 @@ int csec_validate_top_level(const char* tokens) {
                 --brace;
                 if (brace == 0 && paren == 0 && bracket == 0) expectingDecl = true;
             }
-            if (std::strcmp(text, "[") == 0 || std::strcmp(text, "[@") == 0) ++bracket;
-            if (std::strcmp(text, "]") == 0) --bracket;
+            if (std::strcmp(text, "[") == 0 || std::strcmp(text, "[@") == 0 || std::strcmp(text, "[%") == 0) ++bracket;
+            if (std::strcmp(text, "]") == 0 || std::strcmp(text, "%]") == 0) --bracket;
             if (std::strcmp(text, ";") == 0 && brace == 0 && paren == 0 && bracket == 0) expectingDecl = true;
         }
         ++cursor;

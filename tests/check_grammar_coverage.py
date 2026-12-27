@@ -2,6 +2,9 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from run_extended_parity import RUNTIME_ERRORS, native_cases
+from run_selfhost_parity import grammar_cases
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
 TESTS = ROOT / "tests"
@@ -21,6 +24,35 @@ def resolve_fixture(section, name):
     if re.match(r"\d+_", name):
         return TESTS / "positive" / name
     return TESTS / name
+
+
+def source_inventory(problems):
+    cases = grammar_cases()
+    direct = {TESTS / name for name in cases}
+    extra = native_cases(True) | native_cases(False)
+    extra.update(TESTS / "runtime_negative" / f"{name}.csec" for name in RUNTIME_ERRORS)
+    for pattern in ("coverage/positive/*.t", "macros/expand/*.t", "verify/*.csec"):
+        extra.update(TESTS.glob(pattern))
+    extra.update(TESTS / name for name in ("script_engine.t", "frame_batch/batch.t", "hot_reload/app.t",
+                                           "hot_reload/thread.t", "hot_reload/delta.csec"))
+    sources = {path for path in TESTS.rglob("*") if path.suffix in (".csec", ".t") and path.is_file()}
+    imported = set()
+    for name, rejected in cases.items():
+        if rejected:
+            continue
+        path = TESTS / name
+        if not path.is_file():
+            continue
+        for relative in re.findall(r'^\s*import\s+(?:macro\s+)?"([^"]+)"', read(path), re.M):
+            target = (path.parent / relative).resolve()
+            if target in sources:
+                imported.add(target)
+    imported -= direct | extra
+    for path in sorted(sources - direct - extra - imported):
+        problems.append(f"No validation path for {path.relative_to(TESTS)}")
+    for path in sorted((direct | extra) - sources):
+        problems.append(f"Missing source {path.relative_to(TESTS)}")
+    print(f"Test sources: {len(direct)} parity, {len(extra)} specialized, {len(imported)} imported")
 
 
 def check():
@@ -62,6 +94,7 @@ def check():
     implemented.update(re.findall(r'pair == "(&&|\|\|)"', lexer))
     for operator in sorted(implemented ^ documented):
         problems.append(f"Operator discrepancy: {operator}")
+    source_inventory(problems)
     if problems:
         raise SystemExit("\n".join(problems))
     print(f"Grammar index: {len(rules)} productions, {len(words)} reserved spellings, {len(documented)} operators")

@@ -86,6 +86,72 @@ fn is_ident_continue(c: char) -> bool {
     is_ident_start(c) || c.is_ascii_digit()
 }
 
+fn scan_number(bytes: &[u8]) -> (TokKind, usize) {
+    let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
+    let word = |b: u8| b == b'_' || b.is_ascii_alphanumeric();
+    let mut p = 0;
+    if bytes[0] == b'0' {
+        let radix = match at(1) {
+            b'x' | b'X' => 16,
+            b'b' | b'B' => 2,
+            b'o' | b'O' => 8,
+            _ => 0,
+        };
+        if radix != 0 {
+            p = 2;
+            while (at(p) as char).is_digit(radix) {
+                p += 1;
+            }
+            if p == 2 || word(at(p)) {
+                while word(at(p)) {
+                    p += 1;
+                }
+                return (TokKind::Unknown, p);
+            }
+            return (TokKind::Int, p);
+        }
+    }
+
+    while at(p).is_ascii_digit() {
+        p += 1;
+    }
+    let mut decimal = false;
+    if at(p) == b'.' && at(p + 1) != b'.' {
+        let next = at(p + 1);
+        let after = at(p + 2);
+        let suffix = matches!(next, b'f' | b'F') && !word(after) && after != b'(';
+        let exponent = matches!(next, b'e' | b'E') && (after.is_ascii_digit() || matches!(after, b'+' | b'-'));
+        if (next.is_ascii_alphabetic() || next == b'_' || !next.is_ascii()) && !suffix && !exponent {
+            return (TokKind::Int, p);
+        }
+        decimal = true;
+        p += 1;
+        while at(p).is_ascii_digit() {
+            p += 1;
+        }
+    }
+    if matches!(at(p), b'e' | b'E') {
+        decimal = true;
+        p += 1;
+        if matches!(at(p), b'+' | b'-') {
+            p += 1;
+        }
+        if !at(p).is_ascii_digit() {
+            return (TokKind::Unknown, p);
+        }
+        while at(p).is_ascii_digit() {
+            p += 1;
+        }
+    }
+    if !decimal {
+        return (TokKind::Int, p);
+    }
+    if matches!(at(p), b'f' | b'F') {
+        p += 1;
+    }
+    (TokKind::Float, p)
+}
+
 /// Tokenizes the whole source. Whitespace is dropped; everything else
 /// (including comments) is kept, in order, without gaps between tokens other
 /// than whitespace.
@@ -202,64 +268,8 @@ pub fn tokenize(src: &str) -> Vec<Tok> {
 
         // Numbers.
         if b.is_ascii_digit() {
-            while pos < len && bytes[pos].is_ascii_digit() {
-                pos += 1;
-            }
-            let single_zero = pos - start == 1 && bytes[start] == b'0';
-            let peek = bytes.get(pos).copied().unwrap_or(0);
-            let kind = if single_zero && matches!(peek, b'x' | b'X') {
-                pos += 1;
-                while pos < len && bytes[pos].is_ascii_hexdigit() {
-                    pos += 1;
-                }
-                TokKind::Int
-            } else if single_zero && matches!(peek, b'b' | b'B') {
-                pos += 1;
-                while pos < len && matches!(bytes[pos], b'0' | b'1') {
-                    pos += 1;
-                }
-                TokKind::Int
-            } else if single_zero && matches!(peek, b'o' | b'O') {
-                pos += 1;
-                while pos < len && (b'0'..=b'7').contains(&bytes[pos]) {
-                    pos += 1;
-                }
-                TokKind::Int
-            } else if matches!(peek, b'e' | b'E') {
-                let saved = pos;
-                let mut p = pos + 1;
-                if p < len && matches!(bytes[p], b'+' | b'-') {
-                    p += 1;
-                }
-                let digits = p;
-                while p < len && bytes[p].is_ascii_digit() {
-                    p += 1;
-                }
-                if p > digits {
-                    pos = p;
-                    TokKind::Float
-                } else {
-                    pos = saved;
-                    TokKind::Int
-                }
-            } else if peek == b'.' && bytes.get(pos + 1) != Some(&b'.') {
-                pos += 1;
-                while pos < len && bytes[pos].is_ascii_digit() {
-                    pos += 1;
-                }
-                if pos < len && matches!(bytes[pos], b'e' | b'E') {
-                    pos += 1;
-                    if pos < len && matches!(bytes[pos], b'+' | b'-') {
-                        pos += 1;
-                    }
-                    while pos < len && bytes[pos].is_ascii_digit() {
-                        pos += 1;
-                    }
-                }
-                TokKind::Float
-            } else {
-                TokKind::Int
-            };
+            let (kind, size) = scan_number(&bytes[pos..]);
+            pos += size;
             push(&mut toks, kind, start, pos, true);
             continue;
         }
@@ -442,10 +452,32 @@ mod tests {
                 (TokKind::Float, "1.5"),
                 (TokKind::Float, "1e9"),
                 (TokKind::Float, "2.5e-3"),
-                (TokKind::Int, "3"),
-                (TokKind::Ident, "e"),
+                (TokKind::Unknown, "3e"),
             ]
         );
+    }
+
+    #[test]
+    fn numeric_boundaries() {
+        for name in ["foo", "e", "f", "_method", "\u{c218}"] {
+            let src = format!("42.{name}()");
+            assert_eq!(
+                kinds(&src),
+                vec![
+                    (TokKind::Int, "42"),
+                    (TokKind::Op, "."),
+                    (TokKind::Ident, name),
+                    (TokKind::Op, "("),
+                    (TokKind::Op, ")"),
+                ]
+            );
+        }
+        for literal in ["1.", "1.f", "1.e-2", "1e3f", "2.5F"] {
+            assert_eq!(kinds(literal), vec![(TokKind::Float, literal)]);
+        }
+        for literal in ["0x", "0b102", "0o98", "0xG", "1e+", "1.2E-"] {
+            assert_eq!(kinds(literal), vec![(TokKind::Unknown, literal)]);
+        }
     }
 
     #[test]

@@ -1,0 +1,58 @@
+{
+  "closure_signature": {
+    "diagnostic": "has an incompatible function signature",
+    "source": "def apply(f: (Int) => Int): Int = f(1)\ndef main(): Int { val f = [=](n: Boolean) -> { return 1; }; return apply(f); }"
+  },
+  "match_guard": {
+    "diagnostic": "a match guard must be a Boolean",
+    "source": "def main(): Int = 1 match { case 1 if 2 => 42; case _ => 0; }"
+  },
+  "match_unit": {
+    "diagnostic": "declared to return 'Int' but returns 'Unit'",
+    "source": "def main(): Int = 1 match { case 1 => println(\"hit\"); case _ => println(\"miss\"); }"
+  },
+  "matrix_row": {
+    "diagnostic": "Failed to resolve type for array literal",
+    "source": "def main(): Int { val a = $$\\begin{matrix}1 & 2 \\\\ 3 \\end{matrix}$$; return 0; }"
+  },
+  "overborrow": {
+    "diagnostic": "cannot reassign immutable binding 'obj'",
+    "source": "class X(var x: Int) {}\ndef update(n: &mut X): Unit {}\ndef main(): Int { val obj = new X(1); update(&mut obj); return 0; }"
+  },
+  "return_bool_in_int": {
+    "diagnostic": "return type mismatch",
+    "source": "def choose(n: Int): Int { val x = if (n > 0) { return true; } else { 2; }; return x; }\ndef main(): Int = choose(1)"
+  },
+  "return_bool_in_nat": {
+    "diagnostic": "return type mismatch",
+    "source": "def choose(n: Int): Nat { if (n > 0) { return true; } return 1; }\ndef main(): Int = 0"
+  },
+  "return_float_in_int": {
+    "diagnostic": "return type mismatch",
+    "source": "def choose(n: Int): Int = if (n > 0) { 2; } else { return 1.5; }\ndef main(): Int = choose(0)"
+  },
+  "return_from_initializer": {
+    "diagnostic": "return type mismatch",
+    "source": "def choose(n: Int): Int { val x = if (n > 0) { 2; } else { return \"bad\"; }; return x; }\ndef main(): Int = choose(0)"
+  },
+  "signed_boundary": {
+    "diagnostic": "out of range for i16",
+    "source": "def main(): Int { val x: i16 = -32769; return 0; }"
+  },
+  "uint_limit_overflow": {
+    "diagnostic": "out of range for ui1024",
+    "source": "def main(): Int { val x: ui1024 = 179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216; return 0; }"
+  },
+  "unicode_number": {
+    "diagnostic": "Method call on non-class type",
+    "source": "def main(): Int { val result = 1.λ(); return 0; }"
+  },
+  "unsigned_negative": {
+    "diagnostic": "out of range for ui64",
+    "source": "def main(): Int { val x: ui64 = -1; return 0; }"
+  },
+  "wrong_type": {
+    "diagnostic": "Failed to resolve type for array literal",
+    "source": "def main(): Int { val x: Array<Int> = [1, \"a\"]; return 0; }"
+  }
+}

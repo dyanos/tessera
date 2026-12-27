@@ -140,16 +140,6 @@ def expandImportsFromFile(path: String, seen: String): String {
     return output;
 }
 
-
-def tmCopy(builder: Long, t: String, begin: Int, end: Int): Int {
-    var i: Int = begin;
-    while (i < end and tokenKindAt(t, i) != kindEof()) {
-        appendTokenTo(builder, tokenKindAt(t, i), tokenTextAt(t, i));
-        i = i + 1;
-    }
-    return i;
-}
-
 def tmType(t: String, start: Int, end: Int): String {
     if (start + 1 == end and tokenKindAt(t, start) == kindIdentifier()) {
         return lookupVisibleValueType(t, start, tokenTextAt(t, start));
@@ -925,32 +915,6 @@ def compileSource(source: String, mode: String): String {
 def compileFile(inputPath: String, outputPath: String, mode: String): Int {
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
-    if (mode.startsWith("llvm")) {
-        val original: String = tokenize(source);
-        if (unsupportedMemorySyntax(original)) { return 1; }
-        val expanded: String = tmExpand(ceFold(original, inputPath, source), inputPath, source);
-        if (expanded.length == 0) { return 1; }
-        val tokens: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
-        if (tokens.length == 0) { return 1; }
-        val feature: String = nativeOnlyFeature(tokens);
-        if (feature.length > 0) {
-            csec_token_buffer_release(tokens);
-            System.Console.WriteLine("selfhost does not support " + feature);
-            return 1;
-        }
-        val builder: Long = csec_string_builder_new_file(outputPath);
-        if (builder == 0) {
-            csec_token_buffer_release(tokens);
-            System.Console.WriteLine("compile error");
-            return 1;
-        }
-        val generated: Int = generateLLVMModuleInto(tokens, builder);
-        csec_token_buffer_release(tokens);
-        if (generated != 0) {
-            return 1;
-        }
-        return csec_string_builder_write_to_file(builder, outputPath);
-    }
     if (mode.startsWith("tokens")) {
         val tokens: String = tokenize(source);
         if (tokens.length == 0) {
@@ -963,6 +927,10 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
         return 0;
     }
     val output: String = compileSource(source, mode);
+    if (output.startsWith("error:")) {
+        System.Console.WriteLine(output);
+        return 1;
+    }
     if (output.length == 0) {
         System.Console.WriteLine("compile error");
         return 1;

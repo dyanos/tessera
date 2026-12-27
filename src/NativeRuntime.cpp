@@ -1,5 +1,6 @@
 #include "NativeRuntime.h"
 #include "script_engine.h"
+#include "number_literal.h"
 
 #include <cmath>
 #include <cctype>

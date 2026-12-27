@@ -16,6 +16,7 @@ llvm::Value* ReturnStatementNode::codegen() {
     llvm::Value* returnValue = nullptr;
     if (expression) {
         returnValue = expression->codegen();
+        if (csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) return nullptr;
     }
 
     llvm::Function* currentFunction = cg.builder.GetInsertBlock()->getParent();

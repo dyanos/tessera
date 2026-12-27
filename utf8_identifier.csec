@@ -20,14 +20,14 @@ def sum(start: Int, end: Int): Int = {
 def main(): Int = {
 	var 값1: Int = 10;
 	var b1: String = "Hello";
-	var c1: Char = 2;
+	var c1: Char = Char(2);
 	var d1: Boolean = true;
 	var e1: Float = 5.5;
 	var f1: Double = 10.99;
 	var g1: Long = 1000;
 	var h1: Short = 5;
 	var a2 = $$1+2$$;
-	var a3 = $$\sin(x) + \sum_{t=1}^{4} t$$;
+	var a3 = $$\sin(f1) + \sum_{t=1}^{4} t$$;
 	var a4 = $$\sum_{t=1}^{a2+1}(t+4)$$;
 
 	for (i <- 0 to 5) {

@@ -189,17 +189,36 @@ inline Visibility visibility(const std::string& src, std::vector<std::string>& e
     return result;
 }
 
-inline std::string modulePrefix(const std::filesystem::path& path) {
-    std::error_code ec;
-    auto canonical = std::filesystem::weakly_canonical(path, ec);
-    std::string prefix = "__tess_module_";
-    constexpr char hex[] = "0123456789abcdef";
-    for (unsigned char c : (ec ? path : canonical).generic_u8string()) {
-        prefix += hex[c >> 4];
-        prefix += hex[c & 15];
+struct ImportContext {
+    std::vector<std::filesystem::path> active;
+    std::set<std::filesystem::path> included;
+    std::map<std::filesystem::path, std::string> identities;
+
+    static std::filesystem::path key(const std::filesystem::path& path) {
+        std::error_code ec;
+        auto canonical = std::filesystem::weakly_canonical(path, ec);
+        return ec ? path : canonical;
     }
-    return prefix + "_";
-}
+
+    void library(const std::filesystem::path& path, const std::string& target) {
+        if (target.rfind("std.", 0) != 0) return;
+        auto name = target;
+        std::replace(name.begin(), name.end(), '.', '/');
+        identities.try_emplace(key(path), name + path.extension().generic_u8string());
+    }
+
+    std::string prefix(const std::filesystem::path& path) {
+        const auto canonical = key(path);
+        const auto& identity = identities.try_emplace(canonical, canonical.generic_u8string()).first->second;
+        std::string result = "__tess_module_";
+        constexpr char hex[] = "0123456789abcdef";
+        for (unsigned char c : identity) {
+            result += hex[c >> 4];
+            result += hex[c & 15];
+        }
+        return result + "_";
+    }
+};
 
 struct Alias {
     Visibility api;
@@ -284,7 +303,8 @@ inline std::string importTarget(const std::string& line) {
 // Collect the aliases that `source` declares and apply them to it. `resolve(target)` returns the
 // module's path ("" if not found) and `read(path)` its text. Problems are appended to `errors`.
 template <typename Resolve, typename Read>
-std::string applyImportAliases(const std::string& source, Resolve resolve, Read read, std::vector<std::string>& errors, const std::filesystem::path& file) {
+std::string applyImportAliases(const std::string& source, Resolve resolve, Read read, std::vector<std::string>& errors,
+                               const std::filesystem::path& file, ImportContext& imports) {
     auto local = visibility(source, errors);
     std::map<std::string, Alias> aliases;
     for (size_t start = 0; start <= source.size();) {
@@ -296,21 +316,21 @@ std::string applyImportAliases(const std::string& source, Resolve resolve, Read 
             if (!spec.error.empty()) {
                 errors.push_back(spec.error);
             } else if (!spec.alias.empty()) {
-                const std::string path = resolve(spec.target);
+                const auto path = resolve(spec.target);
                 if (path.empty()) {
                     errors.push_back("import alias '" + spec.alias + "': cannot find module '" + spec.target + "'");
                 } else if (aliases.count(spec.alias)) {
                     errors.push_back("import alias '" + spec.alias + "' is already used for '" + aliases[spec.alias].module + "'");
                 } else {
                     const auto text = read(path);
-                    aliases[spec.alias] = Alias{visibility(text, errors), modulePrefix(path), spec.target, topLevelFunctions(text)};
+                    aliases[spec.alias] = Alias{visibility(text, errors), imports.prefix(path), spec.target, topLevelFunctions(text)};
                 }
             }
         }
         if (end == source.size()) break;
         start = end + 1;
     }
-    return rewriteAliases(source, aliases, local, local.functions.empty() ? "" : modulePrefix(file), errors);
+    return rewriteAliases(source, aliases, local, local.functions.empty() ? "" : imports.prefix(file), errors);
 }
 
 } // namespace csec_imports

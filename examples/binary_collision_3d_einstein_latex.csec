@@ -33,15 +33,15 @@ def vec3(x: Double, y: Double, z: Double): Tensor<Double, 3> {
 }
 
 //  $r = \lVert a - b \rVert = \sqrt{(a-b)\cdot(a-b)}$
-def vdist(a: Tensor<Double, 3>, b: Tensor<Double, 3>): Double {
+def vdist(a: &Tensor<Double, 3>, b: &Tensor<Double, 3>): Double {
     val d: Tensor<Double, 3> = a - b;
     return sqrt(d inner d);
 }
 
 //  $\psi = 1 + \frac{m_1}{2 r_1} + \frac{m_2}{2 r_2}$   (Hamiltonian constraint)
-def conformalFactor(p: Tensor<Double, 3>, c1: Tensor<Double, 3>, m1: Double, c2: Tensor<Double, 3>, m2: Double): Double {
-    val r1: Double = vdist(p, c1);
-    val r2: Double = vdist(p, c2);
+def conformalFactor(p: &Tensor<Double, 3>, c1: &Tensor<Double, 3>, m1: Double, c2: &Tensor<Double, 3>, m2: Double): Double {
+    val r1: Double = vdist(&p, &c1);
+    val r2: Double = vdist(&p, &c2);
     return $1.0 + \frac{m1}{2 \cdot r1} + \frac{m2}{2 \cdot r2}$;
 }
 
@@ -80,7 +80,7 @@ def main(): Int {
 
     // ---- 3-metric  gamma_ij = psi^4 delta_ij  ----
     val obs: Tensor<Double, 3> = vec3(0.0, 4.0 * mtot, 0.0);
-    val psi: Double = conformalFactor(obs, c1, m1, c2, m2);
+    val psi: Double = conformalFactor(&obs, &c1, m1, &c2, m2);
     //  $\psi^4$
     val psi4: Double = $psi^4$;
     val gamma: Tensor<Double, 3, 3> = new Tensor<Double, 3, 3>(0.0);
@@ -94,7 +94,7 @@ def main(): Int {
     println("  det(gamma) = " + detGamma + " = psi^12,  sqrt(det) = " + sqrt(detGamma));
 
     // ---- Bowen-York extrinsic curvature K_ij (momentum constraint) ----
-    val r1: Double = vdist(obs, c1);
+    val r1: Double = vdist(&obs, &c1);
     //  $\hat n = \frac{obs - c1}{r_1}$   (component-wise subtraction, scalar divide)
     val nvec: Tensor<Double, 3> = (obs - c1) / r1;
     val pOrbit: Double = mu * orbitalOmega(r, mtot) * r;

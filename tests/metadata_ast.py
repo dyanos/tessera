@@ -12,11 +12,9 @@ commands = json.loads((build / "compile_commands.json").read_text())
 driver = next(c for c in commands if c["file"].endswith("/src/main.cpp"))
 flags = driver["command"].split(" /Fo")[0]
 subprocess.run(flags + f' /Fometadata_ast.obj /c "{source}"', cwd=build, check=True)
-objects = [f'"{c["output"]}"' for c in commands
-           if "/tess.dir/" in c["output"] and c != driver]
 libs = next(line.split(" = ", 1)[1] for line in (build / "build.ninja").read_text().splitlines()
-            if line.startswith("  LINK_LIBRARIES = ") and "LLVM" in line)
-(build / "metadata_ast.rsp").write_text(" ".join(objects) + "\n" + libs)
+            if line.startswith("  LINK_LIBRARIES = tess_compiler.lib ") and "tess_passes.lib" in line)
+(build / "metadata_ast.rsp").write_text(libs)
 exe = build / "metadata_ast.exe"
 subprocess.run(["link", "/nologo", "/LTCG", "/OUT:" + str(exe), "metadata_ast.obj",
                 "@metadata_ast.rsp"], check=True, cwd=build)

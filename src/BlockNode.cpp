@@ -251,6 +251,7 @@ llvm::Value* BlockNode::codegen() {
         last = stmt->codegen();
         if (i + 1 == statements.size() && last && yieldsValue(stmt.get())) cg.promoteTemporaryString(last);
         cg.exitTemporaryFrame();
+        if (csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) break;
     }
 
     auto* currentBlock = cg.builder.GetInsertBlock();

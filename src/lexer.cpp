@@ -1,16 +1,12 @@
 ﻿// lexer.cpp
 #include "lexer.h"
+#include "number_literal.h"
 #include <algorithm>
 #include <cctype>
 
 namespace {
-bool isAsciiIdentifierStart(unsigned char ch) {
-    return (ch == '_') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
-}
-
-bool isAsciiIdentifierContinue(unsigned char ch) {
-    return isAsciiIdentifierStart(ch) || (ch >= '0' && ch <= '9');
-}
+using tess::lex::isAsciiIdentifierStart;
+using tess::lex::isAsciiIdentifierContinue;
 
 int utf8SequenceLength(unsigned char lead) {
     if ((lead & 0x80) == 0x00) return 1;
@@ -448,62 +444,12 @@ bool Lexer::matchCharLiteral(std::vector<Token>& tokens) {
 }
 
 bool Lexer::matchNumberLiteral(std::vector<Token>& tokens) {
-    auto digit = [](char c) { return c >= '0' && c <= '9'; };
-    if (!digit(peek())) return false;
-
+    const auto number = tess::lex::scanNumber(source.c_str() + position);
+    if (!number.length) return false;
     const size_t start = position;
-    auto emit = [&](TokenType type) {
-        tokens.push_back(Token{type, source.substr(start, position - start), line, column});
-        return true;
-    };
-
-    if (peek() == '0') {
-        const char prefix = peek(1);
-        const bool hex = prefix == 'x' || prefix == 'X';
-        const bool bin = prefix == 'b' || prefix == 'B';
-        const bool oct = prefix == 'o' || prefix == 'O';
-        if (hex || bin || oct) {
-            advance(2);
-            const size_t firstDigit = position;
-            const char lastDigit = bin ? '1' : '7';
-            while (hex ? std::isxdigit(static_cast<unsigned char>(peek())) :
-                   (digit(peek()) && peek() <= lastDigit)) {
-                advance();
-            }
-            if (position == firstDigit || isAsciiIdentifierContinue(peek())) {
-                while (isAsciiIdentifierContinue(peek())) advance();
-                return emit(TokenType::UNKNOWN);
-            }
-            return emit(hex ? TokenType::HEX_LITERAL : bin ? TokenType::BINARY_LITERAL : TokenType::OCTAL_LITERAL);
-        }
-    }
-
-    while (digit(peek())) advance();
-    bool decimal = false;
-    if (peek() == '.' && peek(1) != '.') {
-        const auto next = static_cast<unsigned char>(peek(1));
-        const bool floatSuffix = (next == 'f' || next == 'F') && !isAsciiIdentifierContinue(peek(2)) && peek(2) != '(';
-        const bool exponent = (next == 'e' || next == 'E') && (digit(peek(2)) || peek(2) == '+' || peek(2) == '-');
-        if ((isAsciiIdentifierStart(next) || next >= 0x80) && !floatSuffix && !exponent) {
-            return emit(TokenType::INTEGER_LITERAL);
-        }
-        decimal = true;
-        advance();
-        while (digit(peek())) advance();
-    }
-    if (peek() == 'e' || peek() == 'E') {
-        advance();
-        if (peek() == '+' || peek() == '-') advance();
-        if (!digit(peek())) return emit(TokenType::UNKNOWN);
-        while (digit(peek())) advance();
-        decimal = true;
-    }
-    if (!decimal) return emit(TokenType::INTEGER_LITERAL);
-    if (peek() == 'f' || peek() == 'F') {
-        advance();
-        return emit(TokenType::FLOAT_LITERAL);
-    }
-    return emit(TokenType::EXPONENTIAL_LITERAL);
+    advance(static_cast<int>(number.length));
+    tokens.push_back(Token{number.type, source.substr(start, number.length), line, column});
+    return true;
 }
 
 bool Lexer::matchIdentifierOrKeyword(std::vector<Token>& tokens) {

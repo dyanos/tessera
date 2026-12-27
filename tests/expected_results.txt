@@ -393,6 +393,9 @@ tests/selfhost_concurrency/15_logical_symbols.csec 0 42
 tests/selfhost_concurrency/16_float_literal_value.csec 0 42
 tests/selfhost_concurrency/17_hex_with_e.csec 0 42
 tests/selfhost_concurrency/18_future_scope.csec 0 42
+tests/selfhost_concurrency/19_range_array.csec 0 42
+tests/selfhost_concurrency/20_chain.csec 0 42
+tests/selfhost_concurrency/21_collection_pipes.csec 0 42
 tests/semantic_positive/ownership_clone.csec 0 2
 tests/semantic_positive/parallel_api_emit_ir.csec 0 3
 tests/semantic_positive/pmap_openmp_capture_emit_ir.csec 0 0
@@ -452,6 +455,12 @@ tests/stdlib/positive/37_dataframe_npy_malformed.csec 0 0
 tests/stdlib/positive/38_polynomial_lifetime.csec 0 0
 tests/stdlib/positive/39_arithmetic_tensor.csec 0 0
 tests/stdlib/positive/40_arithmetic_derivative.csec 0 0
+tests/stdlib/positive/41_file.csec 0 0
+tests/stdlib/positive/42_string_helpers.csec 0 0
+tests/stdlib/positive/43_chunk_chain.csec 0 0
+tests/stdlib/positive/44_file_pipeline.csec 0 0
 tests/stdlib/positive/45_dataframe_pipeline.csec 0 0
 tests/stdlib/positive/46_autodiff_pipeline.csec 0 0
+tests/stdlib/positive/47_binary.csec 0 0
+tests/stdlib/positive/json_strict.csec 0 0
 tests/stdlib/positive/tui.csec 0 0

@@ -1050,6 +1050,11 @@ digits including 8 or 9 are read in decimal (`08 == 8`). Non-type integer
 template arguments and constant evaluation follow these rules. Exponents
 must have at least one digit after the optional sign.
 
+A dot before a member name starts a separate token. For example, the
+lexer reads `42.foo()`, `1.e()` and `1.f()` as an integer followed by a
+member call. `1.f` is a floating-point literal and `1.e-2` has an exponent.
+Two consecutive dots in `0..10` form the range operator.
+
 A decimal literal is a `Double`; `1.5f` (also `1e3f`) is a `Float`. Where a `Float` is expected —
 an annotated `Float` declaration, a `Float` parameter, return value or assignment target, or the
 other operand of an arithmetic or comparison operator whose operand is a `Float` — a literal
