@@ -1,0 +1,7 @@
+def main(): Int {
+    val letter = 'x';
+    val pattern = r"hi";
+    val printed = "'x'";
+    val raw = "r\"hi\"";
+    return 0;
+}

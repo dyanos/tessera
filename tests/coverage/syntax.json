@@ -63,6 +63,14 @@
     "diagnostic": "cost: duplicate clause",
     "source": "def f(n: Int): Int cost O(n) cost O(1) = n"
   },
+  "derive_missing_comma": {
+    "diagnostic": "expected ',' between derive names",
+    "source": "import macro std.reflect;\n[@Derive(Reflect Reflect)]\nstruct Sample(value: Int) {}"
+  },
+  "derive_non_name": {
+    "diagnostic": "expected a derive name",
+    "source": "import macro std.reflect;\n[@Derive(Reflect, 42)]\nstruct Sample(value: Int) {}"
+  },
   "duplicate_bare_field": {
     "diagnostic": "Duplicate constructor field 'a'",
     "source": "class A { val a: Int; val a: Int; }"
@@ -142,6 +150,226 @@
   "format_nested_colon": {
     "diagnostic": "Expected ')', but found ':'",
     "source": "val a = \"${(1:2)}\""
+  },
+  "front_alias_star": {
+    "diagnostic": "Expected expression",
+    "source": "def operator *(x: Int): Int = x\n[@Intrinsic(\"sqrt\")] def x(a: Double): Double ="
+  },
+  "front_aliases_missing_operand": {
+    "diagnostic": "Expected expression after '+'",
+    "source": "def main(): Int { System.Math.NoSuchMath(); System.IO.File.NoSuchFile(); System.Net.Tcp.NoSuchTcp(); System.Environment.NoSuchEnv(); System.IO.Path.Name(); System.Net.Udp.Name(); A.B.C.D(); return 1 +"
+  },
+  "front_annotated_cost": {
+    "diagnostic": "Expected '{' or '=' after function declaration",
+    "source": "interface C { def x(): Int cost O(1); }"
+  },
+  "front_annotated_effects": {
+    "diagnostic": "Expected '{' or '=' after function declaration",
+    "source": "interface C { def x(): Int effects {}; }"
+  },
+  "front_annotated_memory": {
+    "diagnostic": "Expected '{' or '=' after function declaration",
+    "source": "interface C { def x(): Int memory O(1); }"
+  },
+  "front_annotated_parallel": {
+    "diagnostic": "Expected '{' or '=' after function declaration",
+    "source": "interface C { def x(): Int parallelizable; }"
+  },
+  "front_bad_braces": {
+    "diagnostic": "Expected expression at line 1, column 29",
+    "source": "def main(): Int { val a = {x)"
+  },
+  "front_bad_dict_arrow": {
+    "diagnostic": "Expected expression at line 1, column 35",
+    "source": "def main(): Int { val a = {(x) -> }"
+  },
+  "front_bad_dict_assign": {
+    "diagnostic": "Expected expression at line 1, column 32",
+    "source": "def main(): Int { val a = {x = }"
+  },
+  "front_bad_dict_case": {
+    "diagnostic": "Expected expression at line 1, column 30",
+    "source": "def main(): Int { val a = {x => }"
+  },
+  "front_bad_dict_move": {
+    "diagnostic": "Expected expression at line 1, column 33",
+    "source": "def main(): Int { val a = {x <- }"
+  },
+  "front_bad_group": {
+    "diagnostic": "Expected expression at line 1, column 31",
+    "source": "def main(): Int { val a = {(x))"
+  },
+  "front_bad_let": {
+    "diagnostic": "Expected a single LaTeX name between '$' and '$' after 'val' or 'var'",
+    "source": "val $1$ = 1;"
+  },
+  "front_bad_let_delim": {
+    "diagnostic": "Expected '$' to close LaTeX expression.",
+    "source": "val $x$$ = 1;"
+  },
+  "front_bad_list": {
+    "diagnostic": "Expected expression at line 1, column 31",
+    "source": "def main(): Int { val a = {[1]]"
+  },
+  "front_chain": {
+    "diagnostic": "Expected expression after '>='",
+    "source": "def f(): Int { val x = a in xs < b > c <= d >="
+  },
+  "front_close_operator": {
+    "diagnostic": "Expected operator symbol",
+    "source": "prefix operator ();"
+  },
+  "front_contract_call": {
+    "diagnostic": "Unterminated block opened",
+    "source": "def f(): Int requires \"a\" == \"a\" ensures result == a[(n + 1)] {"
+  },
+  "front_contract_index": {
+    "diagnostic": "Unterminated block opened",
+    "source": "def f(a: Array<Int>): Int requires a[0] > 0 ensures result == a[0] {"
+  },
+  "front_contract_keyword": {
+    "diagnostic": "Expected '{' or '=' after function declaration",
+    "source": "def f(): Int requires if: \"a\" == \"a\" ensures"
+  },
+  "front_deferred_eof": {
+    "diagnostic": "Function-typed val 'a' requires an initializer at declaration",
+    "source": "def f(): Int { val a: () => Int; }"
+  },
+  "front_dict_move": {
+    "diagnostic": "Expected expression at line 1, column 44",
+    "source": "def f(): Int { var x = 1; x <- {}; val y = ; }"
+  },
+  "front_empty_at_eof": {
+    "diagnostic": "Unterminated block opened",
+    "source": "def main(): Int { val a = {"
+  },
+  "front_empty_dict": {
+    "diagnostic": "Unterminated dictionary literal",
+    "source": "def main(): Int { val a = {{}: {},"
+  },
+  "front_empty_tensor": {
+    "diagnostic": "Expected a tensor dimension name beginning with '_' after ':'",
+    "source": "def f(x: Tensor<Double, :x>): Int = 0"
+  },
+  "front_float_parameter": {
+    "diagnostic": "Expected expression after '+'",
+    "source": "def main(): Int { val x = f<1.2f>(1) +"
+  },
+  "front_float_type": {
+    "diagnostic": "Expected expression",
+    "source": "def main(): Int { val a = new Box<1.2f>("
+  },
+  "front_func_val": {
+    "diagnostic": "Function-typed val 'f' requires an initializer at declaration",
+    "source": "def main(): Int { val f: (Int) => Int; return 0; }"
+  },
+  "front_generic_dot": {
+    "diagnostic": "Expected member name after '.'",
+    "source": "def main(): Int { val a = A<Double>.1"
+  },
+  "front_generic_eof": {
+    "diagnostic": "Expected expression after '+'",
+    "source": "def f(): Int { val a = A<Int>.Some(1) +"
+  },
+  "front_implicit_semicolon": {
+    "diagnostic": "Unterminated block opened",
+    "source": "def f(): Int { ; ;"
+  },
+  "front_keyword_capture": {
+    "diagnostic": "Expected identifier in lambda capture list",
+    "source": "def f(): Int { val a = [mut x]() -> { return x; }; }"
+  },
+  "front_level": {
+    "diagnostic": "Expected expression after '<='",
+    "source": "def main(): Int { val a = x in xs <="
+  },
+  "front_malformed_mut": {
+    "diagnostic": "Expected expression",
+    "source": "def f(x: mut): Int ="
+  },
+  "front_mapping": {
+    "diagnostic": "Unterminated dictionary literal",
+    "source": "def main(): Int { val a = {(1,2):3,"
+  },
+  "front_mut_type": {
+    "diagnostic": "Expected expression after '<'",
+    "source": "def main(): Int { val a = f<mut>(0, )"
+  },
+  "front_nested_empty": {
+    "diagnostic": "Expected expression at line 1, column 36",
+    "source": "def main(): Int { val a = [{}, {}, ]"
+  },
+  "front_ode_keyword": {
+    "diagnostic": "Expected ',', but found end of input",
+    "source": "def main(): Int { val a = ode euler if from ("
+  },
+  "front_operator_body": {
+    "diagnostic": "Expected expression",
+    "source": "def operator <(x: Int, y: Int): Boolean = true;\ndef operator ==(x: Int, y: Int): Boolean = true;\ndef operator ^(x: Int, y: Int): Boolean = true;\ndef operator |(x: Int, y: Int): Boolean = true;\ndef operator &(x: Int, y: Int): Boolean = true;\ndef operator <=(x: Int, y: Int): Boolean = true;\ndef operator >=(x: Int, y: Int): Boolean = true;\ndef operator >(x: Int, y: Int): Boolean = true;\ndef operator !=(x: Int, y: Int): Boolean = true;\ndef operator ~(x: Int): Int ="
+  },
+  "front_pair_bad": {
+    "diagnostic": "Expected identifier in lambda capture list",
+    "source": "def main(): Int { val a = [mut x](n: Int) ->"
+  },
+  "front_parse_token": {
+    "diagnostic": "Expected a pattern after 'is'",
+    "source": "def main(): Int { val a = token(42) is"
+  },
+  "front_pipeline_method": {
+    "diagnostic": "Expected expression after '+'",
+    "source": "def main(): Int { val a = 1 >>| a.f() +"
+  },
+  "front_pipeline_type": {
+    "diagnostic": "Expected expression after '+'",
+    "source": "def main(): Int { val a = 1 >>| f<Int>() +"
+  },
+  "front_pmap_keyword": {
+    "diagnostic": "Expected identifier in pmap statement",
+    "source": "def main(): Int { val a = pmap(if, )"
+  },
+  "front_power_type": {
+    "diagnostic": "Expected expression",
+    "source": "def main(): Int { val a = new Box<2e5>("
+  },
+  "front_preduce_keyword": {
+    "diagnostic": "Expected accumulator identifier in preduce statement",
+    "source": "def main(): Int { val a = preduce(if, )"
+  },
+  "front_recovery_struct": {
+    "diagnostic": "Expected expression at line 1, column 9",
+    "source": "val a = ;\nstruct B { val n = ; }"
+  },
+  "front_set_eof": {
+    "diagnostic": "Expected expression at line 1, column 26",
+    "source": "def f(): Int { val a = {1,"
+  },
+  "front_set_missing_close": {
+    "diagnostic": "Expected expression at line 1, column 29",
+    "source": "def main(): Int { val a = {1,2,"
+  },
+  "front_set_new": {
+    "diagnostic": "Expected expression at line 1, column 31",
+    "source": "def main(): Int { val a = {{1}, {2},"
+  },
+  "front_set_pair": {
+    "diagnostic": "Expected expression at line 1, column 34",
+    "source": "def f(): Int { val a = {new Foo(), new Foo(),"
+  },
+  "front_spec_end": {
+    "diagnostic": "Expected '%]', but found end of input",
+    "source": "def f(): Int { [% val a = 1;"
+  },
+  "front_tensor_colon": {
+    "diagnostic": "Expected a tensor dimension name beginning with '_' after ':'",
+    "source": "def f(x: Tensor<Double, :>): Int = 0"
+  },
+  "front_tensor_symbol": {
+    "diagnostic": "Expected a tensor dimension name beginning with '_' after ':'",
+    "source": "def f(x: Tensor<Double, :axis>): Int = 0"
+  },
+  "front_type_eof": {
+    "diagnostic": "Expected template argument",
+    "source": "def main(): Int { val a = new Box<mut>("
   },
   "function_bad": {
     "diagnostic": "Expected type after ':'",
@@ -239,6 +467,18 @@
     "diagnostic": "Duplicate limit for \\sum.",
     "source": "def main(): Int { val a = $$\\sum_{i=1}^{2}^{3} i$$; return 0; }"
   },
+  "latex_eof_matrix": {
+    "diagnostic": "Unexpected end of input inside matrix environment 'matrix'",
+    "source": "val a = $$\\begin{matrix}1\\\\"
+  },
+  "latex_eof_open": {
+    "diagnostic": "Unexpected end of input while parsing LaTeX expression.",
+    "source": "val a = $"
+  },
+  "latex_eof_value": {
+    "diagnostic": "Expected '$$' to close LaTeX expression.",
+    "source": "val a = $$1"
+  },
   "latex_equiv": {
     "diagnostic": "\\equiv is not supported in formulas yet.",
     "source": "def main(): Int { val a = $$1 \\equiv 2$$; return 0; }"
@@ -258,6 +498,10 @@
   "latex_int_upper": {
     "diagnostic": "\\int needs a lower and an upper limit.",
     "source": "def main(): Int { val a = $$\\int_{0} x$$; return 0; }"
+  },
+  "latex_invalid_right": {
+    "diagnostic": "Mismatched delimiter after \\right.",
+    "source": "val a = $$\\left(6\\right+$$"
   },
   "latex_large_integer": {
     "diagnostic": "Integer literal out of range in LaTeX expression.",
@@ -291,6 +535,10 @@
     "diagnostic": "\\ll is not supported in formulas yet.",
     "source": "def main(): Int { val a = $$1 \\ll 2$$; return 0; }"
   },
+  "latex_matrix_bad_separator": {
+    "diagnostic": "Expected '\\\\' or \\end{matrix} in matrix environment",
+    "source": "val a = $$\\begin{matrix}1\\+\\end{matrix}$$"
+  },
   "latex_matrix_begin": {
     "diagnostic": "Expected '}' after environment name",
     "source": "def main(): Int { val a = $$\\begin{matrix 1 \\end{matrix}$$; return 0; }"
@@ -311,6 +559,14 @@
     "diagnostic": "Expected '$$' to close LaTeX expression.",
     "source": "def main(): Int { val a = $$1 + 2$; return 0; }"
   },
+  "latex_missing_arctan2": {
+    "diagnostic": "Missing argument for \\arctan2.",
+    "source": "val a = $$\\arctan2{2}$$"
+  },
+  "latex_missing_binom": {
+    "diagnostic": "Missing argument for \\binom.",
+    "source": "val a = $$\\binom{2}$$"
+  },
   "latex_missing_divisor": {
     "diagnostic": "Missing argument for \\frac.",
     "source": "def main(): Int { val a = $$\\frac{2}$$; return 0; }"
@@ -322,6 +578,14 @@
   "latex_missing_lower": {
     "diagnostic": "\\sum needs a lower and an upper limit.",
     "source": "def main(): Int { val a = $$\\sum^{3} 2$$; return 0; }"
+  },
+  "latex_missing_mp_operand": {
+    "diagnostic": "Expected an operand in LaTeX expression.",
+    "source": "val a = $$1 \\mp$$"
+  },
+  "latex_missing_pow": {
+    "diagnostic": "Missing argument for \\pow.",
+    "source": "val a = $$\\pow{2}$$"
   },
   "latex_missing_right": {
     "diagnostic": "Expected \\right after \\left.",
@@ -347,6 +611,14 @@
     "diagnostic": "\\propto is not supported in formulas yet.",
     "source": "def main(): Int { val a = $$1 \\propto 2$$; return 0; }"
   },
+  "latex_quoted_closing": {
+    "diagnostic": "Mismatched delimiter after \\right",
+    "source": "def main(): Int { val x = $$\\left(2\\right\")\"$$; return 0; }"
+  },
+  "latex_quoted_opening": {
+    "diagnostic": "Expected a delimiter after \\left",
+    "source": "def main(): Int { val x = $$\\left\"(\"2\\right)$$; return 0; }"
+  },
   "latex_sim": {
     "diagnostic": "\\sim is not supported in formulas yet.",
     "source": "def main(): Int { val a = $$1 \\sim 2$$; return 0; }"
@@ -354,6 +626,10 @@
   "latex_simeq": {
     "diagnostic": "\\simeq is not supported in formulas yet.",
     "source": "def main(): Int { val a = $$1 \\simeq 2$$; return 0; }"
+  },
+  "latex_unknown_environment": {
+    "diagnostic": "Expected '$$' to close LaTeX expression.",
+    "source": "val a = $$\\begin{notmatrix}1\\end{notmatrix}$$"
   },
   "latex_unsupported_integral": {
     "diagnostic": "\\oint is not supported in formulas yet.",
@@ -546,6 +822,58 @@
   "macro_minus_literal": {
     "diagnostic": "expected a literal for '$x'",
     "source": "macro m { ($x:literal) => { 42 }; }\ndef main(): Int = m!(-)"
+  },
+  "macro_more_bad_derive_class": {
+    "diagnostic": "field reflection requires a struct derive item",
+    "source": "import macro std.reflect;\n[@Derive(Reflect)] class MyClass() {}"
+  },
+  "macro_more_bad_derive_external": {
+    "diagnostic": "field reflection requires a struct derive item",
+    "source": "import macro std.reflect;\n[@Derive(Reflect)] external class MyClass {}"
+  },
+  "macro_more_bad_dollar": {
+    "diagnostic": "expected '1', found '2'",
+    "source": "macro m { ($1) => { 42 }; }\ndef main(): Int = m!($2)"
+  },
+  "macro_more_bad_group_follow": {
+    "diagnostic": "'$x' may not be followed by '('",
+    "source": "macro m { ($x:ty ($y:ident)) => { 1 }; }"
+  },
+  "macro_more_item_suffix": {
+    "diagnostic": "expected an identifier for '$n'",
+    "source": "macro m { ($v:item ; $n:ident) => { 1 }; }\ndef main(): Int = m!(val x = 2; 42)"
+  },
+  "macro_more_keyword_follow": {
+    "diagnostic": "'$x' may not be followed by 'while'",
+    "source": "macro m { ($x:pat while) => { 1 }; }"
+  },
+  "macro_more_keyword_only": {
+    "diagnostic": "expected '$if:kind' in a macro pattern",
+    "source": "macro m { ($if:) => { 1 }; }"
+  },
+  "macro_more_keyword_repeat": {
+    "diagnostic": "'$x' at the end of a repetition needs a separator",
+    "source": "macro m { ($(while $x:ty)*) => { 1 }; }"
+  },
+  "macro_more_negative_literal_bool": {
+    "diagnostic": "expected a literal for '$n'",
+    "source": "macro m { ($n:literal) => { 42 }; }\ndef main(): Int = m!(-true)"
+  },
+  "macro_more_repeat_fail": {
+    "diagnostic": "expected 'ok', found 'other'",
+    "source": "macro m { ($($x:literal)* ok) => { 1 }; }\ndef main(): Int = m!(1 2 other)"
+  },
+  "macro_more_repeat_nested": {
+    "diagnostic": "'$x' may not be followed by 'while'",
+    "source": "macro m { ($x:ty $($(while $y:ident)*)*) => { 1 }; }"
+  },
+  "macro_more_repeat_trailing": {
+    "diagnostic": "no rule of macro 'm!' matches this input",
+    "source": "macro m { ($($x:literal),+) => { 1 }; }\ndef main(): Int = m!(1,foo)"
+  },
+  "macro_more_repeat_trailing_sep": {
+    "diagnostic": "no rule of macro 'm!' matches this input",
+    "source": "macro m { ($($x:literal),+) => { 1 }; }\ndef main(): Int = m!(1,)"
   },
   "macro_nested_repetition": {
     "diagnostic": "'$x' may not be followed by '+'",

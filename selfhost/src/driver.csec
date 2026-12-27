@@ -879,9 +879,6 @@ def compileTokenBuffer(tokens: String, mode: String): String {
     if (mode.startsWith("tokenlen")) {
         return "tokens=" + tokens.length + "\n";
     }
-    if (mode.startsWith("symbols")) {
-        return generateSymbolTable(tokens);
-    }
     if (mode.startsWith("ir")) {
         return generateIR(tokens);
     }
@@ -901,11 +898,13 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
-    if (mode.startsWith("ast")) { return parseFunctionMetadata(tokens, true); }
+    if (strEq(mode, "ast") or strEq(mode, "symbols")) {
+        return parseFunctionMetadata(tokens, mode);
+    }
     if (unsupportedMemorySyntax(tokens)) { return ""; }
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
-    val folded: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
+    val folded: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), ""));
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);
     csec_token_buffer_release(folded);

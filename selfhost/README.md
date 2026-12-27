@@ -71,9 +71,13 @@ Regenerate the aggregate with:
 powershell -NoProfile -ExecutionPolicy Bypass -File selfhost/assemble_selfhost.ps1
 ```
 
-The positional `tokens`, `tokenlen`, `ast`, `symbols`, `ir` and `c` modes use
-the original Tessera inspection and lowering routines. These provide token
-lists, summaries, textual IR or C output for a subset of the language.
+The positional `ast` and `symbols` modes run the shared syntax passes from
+Tessera before producing source summaries. They preserve declarations before
+constant folding. The AST summary shows grouping for built-in operators,
+macro invocations and LaTeX expressions. It abbreviates long expressions
+and large bodies. It does not serialize the full typed AST.
+The positional `tokens` and `tokenlen` modes inspect token streams. The `ir`
+and `c` modes provide textual IR or C output for a subset of the language.
 Use `--syntax-only` for full parsing and `--emit-ir` or positional `llvm`
 for executable LLVM IR.
 

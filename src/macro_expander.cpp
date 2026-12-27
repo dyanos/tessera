@@ -554,7 +554,7 @@ private:
         case FragmentKind::Literal: {
             size_t k = pos;
             if (isTok(input[k], "-") && k + 1 < end) ++k;
-            if (!isMacroLiteral(input[k])) return fail(pos, "expected a literal for '$" + n.name + "'");
+            if (k == pos ? !isMacroLiteral(input[k]) : !isNumericLiteral(input[k].type)) return fail(pos, "expected a literal for '$" + n.name + "'");
             taken = k - pos + 1;
             break;
         }
@@ -1004,14 +1004,19 @@ std::string expansionNote(int expansion) {
     return note;
 }
 
+static std::string tokenSpelling(const Token& token) {
+    if (token.type == TokenType::STRING_LITERAL) return quoteString(token.value);
+    if (token.type == TokenType::REGEX_LITERAL) return "r\"" + token.value + "\"";
+    if (token.type == TokenType::IDENTIFIER) return baseName(token.value);
+    return token.value;
+}
+
 std::string tokensToText(const std::vector<Token>& tokens) {
     std::string text;
     for (size_t i = 0; i < tokens.size(); ++i) {
         const Token& t = tokens[i];
         if (t.type == TokenType::COMMENT) continue;
-        std::string piece = t.type == TokenType::STRING_LITERAL ? quoteString(t.value)
-            : t.type == TokenType::CHAR_LITERAL ? "'" + t.value + "'"
-            : baseName(t.value);
+        std::string piece = tokenSpelling(t);
         bool glue = !text.empty() && (piece == "," || piece == ";" || piece == ")" || piece == "]" || piece == "." ||
                                       text.back() == '(' || text.back() == '[' || text.back() == '.');
         if (!text.empty() && !glue) text += ' ';
@@ -1035,9 +1040,7 @@ std::string formatExpanded(const std::vector<Token>& tokens) {
     for (size_t i = 0; i < tokens.size(); ++i) {
         const Token& t = tokens[i];
         if (t.type == TokenType::COMMENT || t.type == TokenType::END_OF_FILE) continue;
-        std::string piece = t.type == TokenType::STRING_LITERAL ? quoteString(t.value)
-            : t.type == TokenType::CHAR_LITERAL ? "'" + t.value + "'"
-            : baseName(t.value);
+        std::string piece = tokenSpelling(t);
         if (t.type == TokenType::IDENTIFIER && hasMarks(t.value)) {
             std::string marks = marksOf(t.value);
             std::replace(marks.begin(), marks.end(), '.', '\'');

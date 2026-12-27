@@ -436,14 +436,14 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				const auto opening = peek(0).value;
 				const std::string expected = opening == "(" ? ")" : opening == "[" ? "]" :
 					opening == "{" ? "}" : opening == "|" ? "|" : opening == "." ? "." : "";
-				if (expected.empty()) throw std::runtime_error("Expected a delimiter after \\left.");
+				if (peek(0).type != TokenType::OPERATOR || expected.empty()) throw std::runtime_error("Expected a delimiter after \\left.");
 				advance();
 				auto expr = parseExpr();
 				if (tryPeekLatexCommand() != "right") throw std::runtime_error("Expected \\right after \\left.");
 				advance();
 				advance();
 				const auto closing = peek(0).value;
-				if ((closing != ")" && closing != "]" && closing != "}" && closing != "|" && closing != ".") ||
+				if (peek(0).type != TokenType::OPERATOR || (closing != ")" && closing != "]" && closing != "}" && closing != "|" && closing != ".") ||
 					(opening != "." && closing != "." && closing != expected)) {
 					throw std::runtime_error("Mismatched delimiter after \\right.");
 				}

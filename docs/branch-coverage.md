@@ -21,11 +21,11 @@ python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata 
 python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/branches.json --sources $sources
 ```
 
-The collector includes [29 positive programs](../tests/coverage/positive),
-[220 syntax errors](../tests/coverage/syntax.json),
+The collector includes [33 positive programs](../tests/coverage/positive),
+[302 syntax errors](../tests/coverage/syntax.json),
 [9 malformed UTF-8 inputs and 10 truncated strings and a final line comment](../tests/collect_branch_coverage.py) and
 [14 semantic errors](../tests/coverage/semantic.json). It also verifies
-the expansion of the macro fixture against its expected output.
+both macro expansion fixtures against their expected output.
 In syntax-only mode, semantic errors must pass parsing. In IR mode, all
 negative cases require exit code 1, the specified diagnostic fragment and
 no IR output. Positive fixtures must emit nonempty IR that exits with code
@@ -42,9 +42,8 @@ to fail on any missed outcome in the four lexer sources.
 python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --sources lexer identifier_utf8 number_literal interpolation --report .worklog/lexer.json --max-missed 0
 ```
 
-The Windows clang-cl 22 build with LLVM 23 libraries recorded 2,476
-inputs, including 818 rejections, and one macro
-expansion. The collector writes the truncated inputs as bytes so that
+The Windows clang-cl 22 build with LLVM 23 libraries recorded 2,562
+inputs, including 900 rejections, and two macro expansions. The collector writes the truncated inputs as bytes so that
 no final newline masks the last character. The final dollar sign tests
 lookahead during an unsuccessful interpolation scan. A dangling backslash
 in a plain, `u` or `U` string must report the opening token and its position.
@@ -56,10 +55,31 @@ in a plain, `u` or `U` string must report the opening token and its position.
 | `identifier_utf8` | 44 | 44 |
 | `number_literal` | 114 | 114 |
 
-The current front end covers 4,082 of 4,654 outcomes
-(87.71%). The combined report covers 10,346
-of 13,786 (75.05%). These counts describe this
+The current front end covers 4,255 of 4,666 outcomes
+(91.19%). The combined report covers 10,553
+of 13,798 (76.48%). These counts describe this
 build and test corpus. They do not prove that every input is handled correctly.
+
+## Remaining front-end outcomes
+
+| Source | Observed | Total | Missed |
+| --- | ---: | ---: | ---: |
+| `macro_expander` | 711 | 820 | 109 |
+| `parser` | 607 | 676 | 69 |
+| `macro_proc` | 199 | 252 | 53 |
+| `Expression` | 870 | 922 | 52 |
+| `macro_parser` | 170 | 214 | 44 |
+| `LatexMathEqParser` | 550 | 585 | 35 |
+| `Statement` | 514 | 547 | 33 |
+| `Declaration` | 190 | 206 | 16 |
+
+The previous build at `2fe58fb` missed 572 outcomes. The changed parser
+and macro checks brought the denominator from 4,654 to 4,666. Of the
+411 remaining review entries, 42 describe conditions never reached, 347
+identify a missing direction and 22 share a source location. All remain
+in the counts. The profile measures the instrumented C++ front end.
+Use the [grammar suite](grammar-coverage.md) to compare the drivers
+and test the Tessera-specific inspection modes separately.
 
 ## Historical comparison at `5155f17`
 

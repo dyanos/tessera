@@ -257,8 +257,18 @@ void Parser::expandMacroAttribute() {
         if (callSite.value == "Derive") {
             std::vector<Token> members;
             std::vector<Token> functions;
+            bool needName = true;
             for (const Token& t : args) {
-                if (t.type != TokenType::IDENTIFIER) continue;
+                if (t.type == TokenType::COMMENT) continue;
+                if (!needName) {
+                    if (t.type != TokenType::OPERATOR || t.value != ",")
+                        throw macros::MacroError("expected ',' between derive names", t.line, t.column);
+                    needName = true;
+                    continue;
+                }
+                if (t.type != TokenType::IDENTIFIER)
+                    throw macros::MacroError("expected a derive name", t.line, t.column);
+                needName = false;
                 const macros::MacroDef* def = macros::registry().find(t.value);
                 if (!def || def->proc != macros::ProcKind::Derive) {
                     throw macros::MacroError("unknown derive macro '" + macros::baseName(t.value) + "'", t.line, t.column);

@@ -100,6 +100,14 @@ def check_frontend_dumps(run, compiler, folder):
         "function_types": [b"Decl variable answer", b"Decl function identity"],
         "macro_front": [b"Decl macro literalValue"],
         "format_spaces": [b"Decl function main"],
+        "expression_summary": [
+            b"  Stmt expression Expr assign **= [Expr identifier n] [Expr integer 2]",
+            b"  Stmt value power = Expr binary ** [Expr binary ** [Expr integer 2] [Expr integer 3]] [Expr integer 2]",
+            b"  Stmt value mixed = Expr binary + [Expr integer 1] [Expr binary * [Expr integer 2] [Expr unary - [Expr integer 3]]]",
+            b"  Stmt value v = Expr latex $$ 2 + 3 $$",
+            b"  Stmt value info = Expr macro stringify ( x )",
+            b"  Stmt value a = Expr coalesce ?? [Expr identifier opt] [Expr coalesce ?? [Expr identifier opt] [Expr integer 42]]",
+        ],
     }
     for source in sorted((TESTS / "coverage/positive").glob("*.t")):
         output.unlink(missing_ok=True)
@@ -109,6 +117,18 @@ def check_frontend_dumps(run, compiler, folder):
         lines = output.read_bytes().splitlines()
         if not lines or any(marker not in lines for marker in markers.get(source.stem, [])):
             raise AssertionError((compiler, source, lines[:10]))
+
+    for name, markers in {
+        "enum_interfaces": [b"Symbol type A kind=interface", b"Symbol type State kind=enum"],
+        "macro_front": [b"Symbol macro literalValue"],
+        "global_prefix": [b"Symbol prefix !"],
+    }.items():
+        source = TESTS / "coverage/positive" / f"{name}.t"
+        output.unlink(missing_ok=True)
+        result = run(compiler, source, output, "symbols")
+        lines = output.read_bytes().splitlines() if output.is_file() else []
+        if result.returncode or any(marker not in lines for marker in markers):
+            raise AssertionError((compiler, source, lines[:12], diagnostics(result)))
 
     source = TESTS / "grammar/declarations/metadata.t"
     for _ in range(8):

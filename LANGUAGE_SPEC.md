@@ -1548,6 +1548,12 @@ Built-ins: `stringify!(tokens)` (a string), `concat!(literals)` (a string), `lin
 (position of the outermost call), `file!()`, `compile_error!("message")`, `ident_concat!(a, b, ...)`
 (one identifier, with the hygiene of its first part), and `quote!(...)` (§20.3).
 
+`stringify!` preserves the delimiters of character and regex literals.
+For example, `stringify!('x')` returns the three characters `'x'`.
+The `literal` matcher accepts a leading minus only on numeric literals.
+A derive list uses comma-separated macro names, as in
+`[@Derive(Serialize, Deserialize)]`.
+
 `concat!` accepts an empty list or comma-separated literals with an optional
 trailing comma. Only numeric literals may have a leading minus sign.
 

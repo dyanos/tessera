@@ -37,10 +37,9 @@ def source_inventory(problems):
                                            "hot_reload/thread.t", "hot_reload/delta.csec"))
     sources = {path for path in TESTS.rglob("*") if path.suffix in (".csec", ".t") and path.is_file()}
     imported = set()
-    for name, rejected in cases.items():
-        if rejected:
-            continue
-        path = TESTS / name
+    roots = {TESTS / name for name, rejected in cases.items() if not rejected}
+    roots.update(TESTS.glob("coverage/positive/*.t"))
+    for path in roots:
         if not path.is_file():
             continue
         for relative in re.findall(r'^\s*import\s+(?:macro\s+)?"([^"]+)"', read(path), re.M):

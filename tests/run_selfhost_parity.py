@@ -281,12 +281,13 @@ def main():
                         return (f"syntax mismatch: native {a.returncode} {diagnostics(a)[:300]!r}, "
                                 f"selfhost {b.returncode} {diagnostics(b)[:300]!r}")
                     if args.frontend and (not expected or a.returncode):
-                        output = Path(tmp) / "source.ast"
-                        ast = run(selfhost, source, output, "ast", cache=tmp)
-                        if ast.returncode != a.returncode or output.exists() != (not a.returncode):
-                            return f"AST status {ast.returncode}, output {output.exists()}, {diagnostics(ast)[:300]!r}"
-                        if not a.returncode and b"Program" not in output.read_bytes().splitlines():
-                            return "missing AST program"
+                        for mode, header in (("ast", b"Program"), ("symbols", b"Symbols")):
+                            output = Path(tmp) / f"source.{mode}"
+                            dump = run(selfhost, source, output, mode, cache=tmp)
+                            if dump.returncode != a.returncode or output.exists() != (not a.returncode):
+                                return f"{mode} status {dump.returncode}, output {output.exists()}, {diagnostics(dump)[:300]!r}"
+                            if not a.returncode and header not in output.read_bytes().splitlines():
+                                return f"missing {mode} header"
                     return None
                 left = Path(tmp) / "native.ll"
                 right = Path(tmp) / "selfhost.ll"

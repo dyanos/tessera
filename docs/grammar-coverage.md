@@ -20,25 +20,26 @@ python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfho
 ```
 
 The last command runs both drivers with `--syntax-only` and compares exit
-status and diagnostics. It checks that the selfhost AST dump contains a
-program for positive fixtures and creates no artifact for syntax failures.
+status and diagnostics. For each positive fixture the selfhost `ast` and
+`symbols` modes must produce a program and a symbol table. Syntax errors
+must fail both modes without creating an artifact.
 A semantic error may pass this phase. Keep the IR
 comparison above to check those errors as well.
 
-The selfhost positional `ast` mode validates syntax through the shared passes
-before generating its source-level declaration summary. It preserves source
-expressions before constant folding. The `tokens` dump preserves the spelling
+Both modes validate syntax through the shared passes before generating
+source-level summaries. This preserves source expressions before constant
+folding. The `tokens` dump preserves the spelling
 of each string, including nested interpolations. The extended suite checks
-both dumps separately from native and selfhost LLVM output.
+the three dumps separately from native and selfhost LLVM output.
 
 The first command checks the mappings for 186 productions, validates
 fixture paths and compares 53 reserved spellings and 65 operators with
-the lexer. It also accounts for all 956 `.t` and `.csec` sources under
+the lexer. It also accounts for all 962 `.t` and `.csec` sources under
 `tests`. The main comparison covers 896,
-ten are imported by those programs, and 50 have dedicated runners.
+eleven are imported by test programs, and 55 have dedicated runners.
 A new test source without a validation path fails this check.
 
-The dedicated tests use `run_extended_parity.py` for the 29 branch
+The dedicated tests use `run_extended_parity.py` for the 33 branch
 coverage programs, five runtime errors, three platform-specific inputs,
 seven verifier inputs, macro expansion and batch isolation. The remaining
 four sources are exercised by `check-script-engine` and `run_hot_reload.ps1`.
