@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "15 18 * * *"
+  release:
+    types: [published]
 
 jobs:
   unix:
@@ -59,4 +63,61 @@ jobs:
       - name: Compare grammar and generated programs
         run: |
           cmake --build build --target tess-selfhost-stage2 --parallel
-          python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick
+          else
+            export LLVM_BIN="$CONDA_PREFIX/bin"
+            python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2
+          fi
+
+  bootstrap:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    if: github.event_name != 'push'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: tessera
+          channels: conda-forge
+          conda-remove-defaults: "true"
+      - name: Configure Windows compiler
+        run: |
+          conda install -y "llvmdev=18.*" "llvm-tools=18.*" zlib zstd libxml2 cmake ninja
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $prefix = "$env:CONDA_PREFIX/Library"
+          $z = Get-Item "$prefix/lib/z.lib", "$prefix/lib/zlib.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$z) { throw "Missing zlib import library" }
+          "LLVM_BIN=$prefix/bin" | Out-File -Append $env:GITHUB_ENV
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON -DCSEC_WITH_Z3=OFF "-DCMAKE_PREFIX_PATH=$prefix" "-DLLVM_DIR=$prefix/lib/cmake/llvm" "-DCSEC_ZLIB_RELEASE_LIBRARY=$($z.FullName)"
+      - name: Build drivers
+        run: cmake --build build --target tess-selfhost-stage2 --parallel 3
+      - name: Check Windows drivers
+        run: python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe
+      - name: Check four bootstrap stages
+        run: python tests/build_bootstrap_stages.py x64/Release/tess.exe --output .worklog/stages
+      - name: Compare bootstrap behavior
+        if: github.event_name != 'pull_request'
+        run: |
+          $failed = 0
+          foreach ($i in 1..4) {
+            $report = ".worklog/reports/stage$i.json"
+            $compare = @()
+            if ($i -gt 2) { $compare = @("--compare", ".worklog/reports/stage2.json") }
+            python tests/run_bootstrap_parity.py ".worklog/stages/stage$i.exe" --native x64/Release/tess.exe --report $report --execute --diagnostics @compare
+            if ($LASTEXITCODE) { $failed = 1 }
+            python tests/summarize_bootstrap.py $report --output ".worklog/reports/stage$i.md"
+            if ($LASTEXITCODE) { $failed = 1 }
+          }
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-reports
+          path: .worklog/reports/
+          if-no-files-found: ignore

@@ -8,7 +8,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from run_selfhost_parity import TESTS, grammar_cases
+from run_selfhost_parity import ROOT, TESTS, diagnostics, grammar_cases
+from run_differential_tests import NETWORK, expectations
 
 
 def main():
@@ -18,21 +19,27 @@ def main():
     parser.add_argument("--llvm-as", default="llvm-as")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--compare", type=Path)
+    parser.add_argument("--execute", action="store_true", help="also check positive exit codes except the network fixture")
+    parser.add_argument("--diagnostics", action="store_true", help="require matching native errors, including locations")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--timeout", type=int, default=90)
     args = parser.parse_args()
     stage = args.stage.resolve(strict=True)
     native = args.native.resolve(strict=True)
     cases = grammar_cases()
-    env = dict(os.environ, PATH=str(native.parent) + os.pathsep + os.environ["PATH"])
+    expected = {name.removeprefix("tests/"): code for name, code in expectations().items()
+                if Path(name).name != NETWORK} if args.execute else {}
+    env = dict(os.environ, PATH=str(native.parent) + os.pathsep + os.environ["PATH"],
+               CSEC_LIB_PATH=str(ROOT / "lib"))
 
     def check(name):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "stage.ll"
             def run(*cmd):
                 return subprocess.run(cmd, cwd=tmp, env=dict(env, CSEC_CACHE=tmp),
-                                      capture_output=True, input=b"", timeout=20)
+                                      capture_output=True, input=b"", timeout=args.timeout)
             def result(status, process, digest=None):
-                message = (process.stderr or process.stdout).decode(errors="replace")
+                message = (process.stderr or process.stdout).decode(errors="replace").replace(tmp, "<tmp>")
                 return dict(status=status, code=process.returncode, detail=message[:300], ir=digest)
             try:
                 mode = "ast" if name.endswith(".parse.t") else "llvm"
@@ -45,6 +52,12 @@ def main():
                     if b"selfhost does not support" in p.stdout:
                         return result("unsupported", p)
                     if cases[name] and not output.exists() and (p.stderr or p.stdout):
+                        if args.diagnostics:
+                            reference = run(native, "--emit-ir", TESTS / name, "-o", Path(tmp) / "reference.ll")
+                            if reference.returncode != 1 or diagnostics(reference) != diagnostics(p):
+                                mismatch = result("diagnostic_mismatch", p)
+                                mismatch["expected"] = diagnostics(reference).decode(errors="replace")[:300]
+                                return mismatch
                         return result("rejected", p)
                     return result("unexpected_failure", p)
                 if cases[name]:
@@ -57,9 +70,14 @@ def main():
                 verified = run(args.llvm_as, output, "-o", os.devnull)
                 if verified.returncode:
                     return result("invalid_ir", verified, digest)
-                if name.startswith("grammar/"):
+                if name.startswith("grammar/") or name in expected:
                     executed = run(native, "--run-ir", output)
-                    return result("executed" if not executed.returncode else "runtime_failure", executed, digest)
+                    code = executed.returncode
+                    ok = code == 0 if name not in expected else (
+                        code >= 0 and not 0x80000000 <= code < 0xff000000 and code % 256 == expected[name])
+                    row = result("executed" if ok else "runtime_failure", executed, digest)
+                    row["expected_exit"] = expected.get(name, 0)
+                    return row
                 return result("verified_ir", p, digest)
             except subprocess.TimeoutExpired as error:
                 return dict(status="timeout", detail=str(error.cmd[0]), ir=None, code=None)

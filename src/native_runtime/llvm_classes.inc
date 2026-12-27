@@ -496,10 +496,13 @@ static std::string csec_class_field_llvm_type(const char* tokens, int ordinal, c
 
 static bool csec_is_string_class_constructor_param(const char* tokens, int ordinal, const char* name);
 
+static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit);
+
 static std::string csec_class_method_definition(const char* tokens, int classStart, int methodStart) {
     const std::string className = csec_top_level_decl_name(tokens, classStart);
     const std::string methodName = csec_top_level_decl_name(tokens, methodStart);
-    const int methodEnd = csec_advance_top_level_decl(tokens, methodStart);
+    const int limit = csec_find_decl_body_end(tokens, csec_find_decl_body_start(tokens, classStart));
+    const int methodEnd = (std::min)(limit, csec_advance_top_level_decl(tokens, methodStart));
     const int expression = csec_find_top_level_operator(tokens, methodStart, methodEnd, 1);
     const int valueStart = expression >= methodStart ? expression + 1 : -1;
     const bool lengthProperty = valueStart >= 0 && valueStart + 2 < methodEnd &&
@@ -528,7 +531,7 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
                 "  ret i32 %ret\n}\n\n";
         }
     }
-    char* raw = csec_generate_llvm_function_definition(tokens, methodStart);
+    char* raw = csec_generate_llvm_function_until(tokens, methodStart, limit);
     if (!raw) return "";
     std::string definition(raw);
     // These String fast-paths emit a `(ptr %arg.this)` field-accessor signature, so they are only
@@ -663,8 +666,6 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
     }
     return definition;
 }
-
-static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit);
 
 static std::string csec_object_method_definition(const char* tokens, int objectStart, int methodStart) {
     const std::string objectName = csec_top_level_decl_name(tokens, objectStart);
@@ -1330,6 +1331,12 @@ static int csec_local_instance_class(const char* tokens, int ordinal, const char
                 if (param.first == name) return csec_find_class_declaration(tokens, param.second.c_str());
             }
         }
+        const int owner = csec_enclosing_class_declaration(tokens, ordinal);
+        if (owner >= 0) {
+            for (const auto& field : csec_class_constructor_params(tokens, owner)) {
+                if (field.first == name) return csec_find_class_declaration(tokens, field.second.c_str());
+            }
+        }
         return -1;
     }
     if (csec_native_token_is(tokens, declaration + 2, 'O', ":")) {
@@ -1461,6 +1468,10 @@ static bool csec_expression_is_double(const char* tokens, int start, int end) {
     return false;
 }
 
+extern "C++" {
+static std::string csec_emit_value_of_llvm_type(const char*, int, int, const std::string&, const std::string&);
+}
+
 static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, const std::string& resultName, std::string& output) {
     if (csec_token_kind_at(tokens, start) != 'I' || start + 3 >= end ||
         !csec_native_token_is(tokens, start + 1, 'O', ".") || csec_token_kind_at(tokens, start + 2) != 'I' ||
@@ -1517,13 +1528,10 @@ static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, 
                     const std::string value = resultName + ".marg" + std::to_string(index);
                     const std::string parameterType = index < static_cast<int>(methodParameters.size())
                         ? methodParameters[index].second : std::string("Int");
-                    if (std::strcmp(csec_llvm_type_for_name(parameterType), "ptr") == 0) {
-                        output += csec_emit_ptr_expression(tokens, itemStart, cursor, value);
-                        arguments += (arguments.empty() ? "" : ", ") + std::string("ptr ") + value;
-                    } else {
-                        output += csec_emit_i32_expression(tokens, itemStart, cursor, value);
-                        arguments += (arguments.empty() ? "" : ", ") + std::string("i32 ") + value;
-                    }
+                    const std::string type = csec_llvm_type_for_name(parameterType);
+                    output += csec_emit_value_of_llvm_type(tokens, itemStart, cursor, type, value);
+                    if (!arguments.empty()) arguments += ", ";
+                    arguments += type + " " + value;
                     ++index;
                 }
                 itemStart = cursor + 1;

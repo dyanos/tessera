@@ -744,8 +744,7 @@ static bool csec_lex_is_keyword(const std::string& text) {
         "reduce", "return", "super", "template", "this", "true", "typename",
         "unatomic", "unsafe", "val", "var", "while", "xor", "and", "or",
         "to", "until", "inner", "outer", "tensor", "box", "extends", "mut",
-        "null", "ode", "molecule", "cfd", "protein", "cpu", "openmp", "gpu",
-        "simd", "async", "await", "go", "enum"
+        "null", "ode", "molecule", "cfd", "protein", "async", "await", "go", "enum"
     };
     for (const char* keyword : keywords) {
         if (text == keyword) return true;
@@ -775,7 +774,7 @@ static size_t csec_lex_block_comment_end(const std::string& source, size_t index
             ++cursor;
         }
     }
-    return cursor;
+    return depth ? std::string::npos : cursor;
 }
 
 static size_t csec_lex_quoted_end(const std::string& source, size_t index) {
@@ -789,13 +788,28 @@ static size_t csec_lex_quoted_end(const std::string& source, size_t index) {
         }
     }
     if (cursor < source.size()) return cursor + 1;
-    return cursor;
+    return quote == '"' ? std::string::npos : cursor;
+}
+
+static size_t csec_lex_unicode_width(const std::string& source, size_t cursor) {
+    const unsigned char first = source[cursor];
+    size_t width = (first & 0xe0) == 0xc0 ? 2 : (first & 0xf0) == 0xe0 ? 3 : (first & 0xf8) == 0xf0 ? 4 : 0;
+    if (!width || cursor + width > source.size()) return 0;
+    for (size_t i = 1; i < width; ++i)
+        if ((source[cursor + i] & 0xc0) != 0x80) return 0;
+    if (first == 0xe2) {
+        const unsigned char second = source[cursor + 1];
+        if ((second >= 0x88 && second <= 0x8b) || (second >= 0xa8 && second <= 0xab)) return 0;
+    }
+    return width;
 }
 
 static size_t csec_lex_identifier_end(const std::string& source, size_t index) {
-    size_t cursor = index + 1;
-    while (cursor < source.size() && csec_lex_is_identifier_part(source[cursor])) {
-        ++cursor;
+    size_t cursor = index;
+    while (cursor < source.size()) {
+        size_t width = csec_lex_is_identifier_part(source[cursor]) ? 1 : csec_lex_unicode_width(source, cursor);
+        if (!width) break;
+        cursor += width;
     }
     return cursor;
 }
@@ -896,7 +910,10 @@ static char* csec_strip_contract_clauses(char* tokens) {
         stripped = true;
         int depth = 0;
         size_t expression = items.size();
-        for (; i < items.size() && !is(i, 'O', "%]"); ++i) {
+        size_t specs = 0;
+        for (; i < items.size(); ++i) {
+            if (is(i, 'O', "[%")) ++specs;
+            if (is(i, 'O', "%]") && --specs == 0) break;
             if (depth == 0 && clauseWord(i, true)) expression = i + 1;
             if (depth == 0 && is(i, 'O', ";")) expression = items.size();
             if (depth == 0 && metadata(i) && (is(i - 1, 'O', "[%") || is(i - 1, 'O', ";") ||
@@ -909,7 +926,12 @@ static char* csec_strip_contract_clauses(char* tokens) {
             else if (depth > 0 && (is(i, 'O', "}") || is(i, 'O', ")") || is(i, 'O', "]"))) --depth;
             keep[i] = false;
         }
-        if (i < items.size()) keep[i] = false;
+        if (i == items.size()) {
+            std::fprintf(stderr, "unterminated specification block\n");
+            tokens[0] = '\0';
+            return tokens;
+        }
+        keep[i] = false;
     }
     auto skipDropped = [&](size_t i) {
         while (i < items.size() && !keep[i]) ++i;
@@ -992,6 +1014,13 @@ char* csec_tokenize_source(const char* sourceText) {
         return empty;
     }
 
+    auto unterminated = [&](const char* kind, size_t offset) {
+        std::fprintf(stderr, "Lexer error: unterminated %s at byte %zu\n", kind, offset);
+        char* invalid = csec_token_builder_finish(builder);
+        if (invalid) invalid[0] = 0;
+        return invalid;
+    };
+
     size_t cursor = 0;
     while (cursor < source.size()) {
         char ch = source[cursor];
@@ -1000,7 +1029,9 @@ char* csec_tokenize_source(const char* sourceText) {
         } else if (csec_lex_starts_with(source, cursor, "//")) {
             cursor = csec_lex_line_comment_end(source, cursor);
         } else if (csec_lex_starts_with(source, cursor, "/*")) {
-            cursor = csec_lex_block_comment_end(source, cursor);
+            size_t end = csec_lex_block_comment_end(source, cursor);
+            if (end == std::string::npos) return unterminated("comment", cursor);
+            cursor = end;
         } else if ((ch == 'r' || ch == 'R') && cursor + 1 < source.size() &&
                    csec_lex_is_identifier_part(source[cursor + 1])) {
             size_t end = csec_lex_identifier_end(source, cursor);
@@ -1013,21 +1044,25 @@ char* csec_tokenize_source(const char* sourceText) {
         } else if ((ch == 'r' || ch == 'R') && cursor + 1 < source.size() &&
                    !csec_lex_is_identifier_part(source[cursor + 1]) && source[cursor + 1] == '"') {
             size_t end = csec_lex_quoted_end(source, cursor + 1);
+            if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 2, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'R', text.c_str());
             cursor = end;
         } else if ((ch == 'u' || ch == 'U') && cursor + 1 < source.size() && source[cursor + 1] == '"') {
             size_t end = csec_lex_quoted_end(source, cursor + 1);
+            if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 2, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'S', text.c_str());
             cursor = end;
         } else if (ch == '"') {
             size_t end = csec_lex_quoted_end(source, cursor);
+            if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 1, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'S', text.c_str());
             cursor = end;
         } else if (ch == '\'') {
             size_t end = csec_lex_quoted_end(source, cursor);
+            if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 1, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'C', text.c_str());
             cursor = end;
@@ -1047,7 +1082,7 @@ char* csec_tokenize_source(const char* sourceText) {
             }
             csec_token_builder_append(builder, kind, text.c_str());
             cursor = end;
-        } else if (csec_lex_is_identifier_start(ch)) {
+        } else if (csec_lex_is_identifier_start(ch) || csec_lex_unicode_width(source, cursor)) {
             size_t end = csec_lex_identifier_end(source, cursor);
             std::string text = csec_lex_slice(source, cursor, end);
             if (ch == 'r' || ch == 'R') {

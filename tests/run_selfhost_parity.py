@@ -151,7 +151,7 @@ def main():
     args = parser.parse_args()
     native = args.native.resolve(strict=True)
     selfhost = args.selfhost.resolve(strict=True)
-    env = dict(os.environ, PATH=str(native.parent) + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, CSEC_LIB_PATH=str(ROOT / "lib"), PATH=str(native.parent) + os.pathsep + os.environ["PATH"])
     cases = grammar_cases() if args.all else {case: int("negative/" in case) for case in SMOKE}
 
     def run(*command, stdin=b"", cache=None):

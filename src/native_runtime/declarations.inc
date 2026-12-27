@@ -23,19 +23,36 @@ struct SelfhostDeclarations {
             if (k == 'I') identifiers.emplace(word.back(), true);
             close.push_back(i);
             parent.push_back(scope);
-            if (word[i] == "{" || word[i] == "(" || word[i] == "[") scope = i;
-            if (word[i] == "}" || word[i] == ")" || word[i] == "]") {
+            if (word[i] == "{" || word[i] == "(" || word[i] == "[" || word[i] == "[@" || word[i] == "[%") scope = i;
+            if (word[i] == "}" || word[i] == ")" || word[i] == "]" || word[i] == "%]") {
                 if (scope < 0 || (word[i] == "}" && word[scope] != "{") ||
-                    (word[i] == ")" && word[scope] != "(") || (word[i] == "]" && word[scope] != "[")) {
+                    (word[i] == ")" && word[scope] != "(") || (word[i] == "%]" && word[scope] != "[%") ||
+                    (word[i] == "]" && word[scope] != "[" && word[scope] != "[@")) {
                     error = "unbalanced delimiters";
                     break;
+                }
+                if (word[scope] == "[@") {
+                    auto name = csec_token_kind_at(input, scope + 1);
+                    if ((name != 'K' && name != 'I') || (i != scope + 2 &&
+                        (word[scope + 2] != "(" || close[scope + 2] != i - 1))) {
+                        error = "invalid attribute";
+                        break;
+                    }
+                    if (csec_native_token_is(input, i + 1, 'O', "[@")) {
+                        error = "multiple attributes on a declaration";
+                        break;
+                    }
+                    if (csec_native_token_is(input, i + 1, 'K', "import")) {
+                        error = "imports cannot have attributes";
+                        break;
+                    }
                 }
                 opens[i] = scope;
                 close[scope] = i;
                 scope = parent[scope];
             }
         }
-        if (scope >= 0) error = "unbalanced delimiters";
+        if (scope >= 0 && error.empty()) error = "unbalanced delimiters";
         word.resize(word.size() + 5);
     }
 
@@ -416,7 +433,7 @@ struct SelfhostDeclarations {
             if (parent[i] == t.body) {
                 if (word[i] == "val" || word[i] == "var" || word[i] == "def" ||
                     word[i] == "class" || word[i] == "struct" || word[i] == ";") {
-                    field = word[i] == "val" || word[i] == "var";
+                    field = (word[i] == "val" || word[i] == "var") && word[i - 1] != "def";
                     initializer = false;
                 }
                 if (field && word[i] == "=") initializer = true;
@@ -429,6 +446,15 @@ struct SelfhostDeclarations {
                 after += 2;
             }
             if (word[after] != "[" && resolve(t.path, key) == names.at(t.path)) {
+                bool instantiated = false;
+                for (int j = 0; j < static_cast<int>(close.size()); ++j) {
+                    if (j == t.body) { j = t.end; continue; }
+                    if (word[j] == "new" && (word[j + 1] == word[t.start + 1] || word[j + 1] == key)) {
+                        instantiated = true;
+                        break;
+                    }
+                }
+                if (!instantiated) continue;
                 error = "class '" + t.path + "' eagerly constructs its own type in a field initializer "
                         "(infinite construction); reference or nullable fields are not yet supported";
                 return;
@@ -478,7 +504,12 @@ struct SelfhostDeclarations {
         }
     }
 
+    #include "selfhost_checks.inc"
+
     void collect() {
+        if (!error.empty()) return;
+        checkSource();
+        if (!error.empty()) return;
         const int n = static_cast<int>(close.size());
         for (int i = 0; i < n && error.empty(); ++i) {
             if (word[i] == "return" && i + 3 < n) collectStringMatch(i);
@@ -535,6 +566,8 @@ struct SelfhostDeclarations {
                 deferred.emplace_back(i + 1, j + (word[j] == ";"));
             }
         }
+        if (!error.empty()) return;
+        checkInterfaces();
         if (!error.empty()) return;
         bool nested = false;
         for (const auto& pair : types) {

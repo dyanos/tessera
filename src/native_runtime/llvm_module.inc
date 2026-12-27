@@ -53,6 +53,8 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             csec_find_top_level_operator(tokens, cursor, match, 1) < 0) {
             const int end = csec_find_closing_token(tokens, match + 1, next, "{", "}");
             const auto label = "match." + std::to_string(cursor);
+            bool allTerminate = true;
+            bool exhaustive = false;
             output += csec_emit_i32_expression(tokens, cursor, match, "%" + label + ".subject");
             for (int arm = match + 2; arm < end;) {
                 if (!csec_native_token_is(tokens, arm, 'K', "case")) { ++arm; continue; }
@@ -72,12 +74,20 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
                 }
                 const auto body = csec_generate_llvm_flat_body_typed(tokens, arrow + (block ? 2 : 1), finish, resultType);
                 output += body;
-                if (!csec_body_is_terminated(body)) output += "  br label %" + label + ".end\n";
+                if (!csec_body_is_terminated(body)) {
+                    allTerminate = false;
+                    output += "  br label %" + label + ".end\n";
+                }
+                if (fallback) {
+                    exhaustive = true;
+                    break;
+                }
                 output += branch + ".next:\n";
-                if (fallback) break;
                 arm = finish + (block ? 1 : 0);
             }
-            output += "  br label %" + label + ".end\n" + label + ".end:\n";
+            if (exhaustive && allTerminate) return output;
+            if (!exhaustive) output += "  br label %" + label + ".end\n";
+            output += label + ".end:\n";
         } else if (csec_native_token_is(tokens, cursor, 'K', "if")) {
             const int openParen = csec_find_statement_paren_start(tokens, cursor, next);
             const int closeParen = csec_find_statement_paren_end(tokens, cursor, next);
@@ -233,6 +243,9 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             const std::string storage = name + ".addr." + std::to_string(cursor);
             const int initializer = csec_find_top_level_operator(tokens, cursor, next, 1);
             auto localType = csec_c_local_type(tokens, cursor, next, initializer);
+            if (initializer == cursor + 2 && csec_native_token_is(tokens, initializer + 1, 'O', "$") &&
+                csec_expression_is_double(tokens, initializer + 2, initializer + 3))
+                localType = "Double";
             if (localType == "Int" && initializer == cursor + 2 && csec_lambda_identifier(tokens, initializer + 1)) {
                 const auto inferred = csec_binding_type(tokens, cursor + 1, name);
                 if (!inferred.empty()) localType = inferred;
@@ -255,7 +268,7 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             } else if (csec_is_ptr_array_initializer(tokens, initializer, next)) {
                 output += csec_emit_ptr_array_local(tokens, cursor, next);
             } else if (csec_is_i32_array_initializer(tokens, initializer, next)) {
-                output += csec_emit_i32_array_local(tokens, cursor, next);
+                output += csec_emit_i32_array_local(tokens, cursor, next, {}, std::strcmp(resultType, "ptr") == 0);
             } else if (initializer >= cursor && csec_native_token_is(tokens, initializer + 1, 'K', "new") &&
                        csec_token_kind_at(tokens, initializer + 2) == 'I' && csec_native_token_is(tokens, initializer + 3, 'O', "(")) {
                 const char* className = csec_token_text_at(tokens, initializer + 2);
@@ -545,6 +558,13 @@ static std::string csec_generate_llvm_flat_body_typed(const char* tokens, int bo
             output += csec_emit_i32_expression(tokens, cursor, next, "%discard." + std::to_string(cursor));
         } else if (!csec_emit_assert_statement(tokens, cursor, next).empty()) {
             output += csec_emit_assert_statement(tokens, cursor, next);
+        } else if (csec_native_token_is(tokens, cursor, 'I', "setParallelThreads") &&
+                   csec_native_token_is(tokens, cursor + 1, 'O', "(")) {
+            const int close = csec_find_closing_token(tokens, cursor + 1, next, "(", ")");
+            if (close <= cursor + 2) return "";
+            const std::string value = "%threads." + std::to_string(cursor);
+            output += csec_emit_i32_expression(tokens, cursor + 2, close, value);
+            output += "  call void @csec_parallel_set_num_threads(i32 " + value + ")\n";
         } else if (!csec_emit_println_statement(tokens, cursor, next).empty()) {
             output += csec_emit_println_statement(tokens, cursor, next);
         } else if (csec_native_token_is(tokens, cursor, 'I', "free") &&
@@ -676,6 +696,37 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
         const char* buffer;
         ~TokenScope() { if (buffer) clearTokenCachesFor(buffer); }
     };
+    std::string encoded;
+    TokenScope identifierScope{nullptr};
+    if (tokens) {
+        const std::string_view source(tokens);
+        constexpr std::string_view prefix = "__tess_utf8_";
+        constexpr char hex[] = "0123456789abcdef";
+        size_t copied = 0;
+        for (size_t pos = 0; pos < source.size();) {
+            size_t end = source.find('\n', pos);
+            if (end == std::string_view::npos) break;
+            if (source[pos] == 'I' && end >= pos + 2 && source[pos + 1] == ':') {
+                auto name = source.substr(pos + 2, end - pos - 2);
+                bool escape = name.substr(0, prefix.size()) == prefix;
+                for (unsigned char c : name) if (c >= 128) { escape = true; break; }
+                if (escape) {
+                    encoded.append(tokens + copied, pos + 2 - copied);
+                    encoded.append(prefix.data(), prefix.size());
+                    for (unsigned char c : name) {
+                        encoded += hex[c >> 4];
+                        encoded += hex[c & 15];
+                    }
+                    copied = end;
+                }
+            }
+            pos = end + 1;
+        }
+        if (copied) {
+            encoded.append(tokens + copied);
+            tokens = identifierScope.buffer = encoded.c_str();
+        }
+    }
     std::string specialized;
     TokenScope templateScope{nullptr};
     if (tokens && std::strstr(tokens, "K:template\n")) {
@@ -750,6 +801,17 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
         "declare ptr @csec_string_to_lower(ptr)\n"
         "declare ptr @csec_string_to_upper(ptr)\n"
         "declare ptr @csec_string_trim(ptr)\n"
+        "declare i32 @csec_parallel_get_num_threads()\n"
+        "declare void @csec_parallel_set_num_threads(i32)\n"
+        "declare i32 @csec_parallel_backend_available(ptr)\n"
+        "declare i32 @csec_parallel_backend_implemented(ptr)\n"
+        "declare ptr @csec_read_line()\n"
+        "declare i8 @csec_read_char()\n"
+        "declare i32 @csec_read_int()\n"
+        "declare double @csec_read_double()\n"
+        "declare void @csec_print_double(double)\n"
+        "declare void @csec_print_bool(i32)\n"
+        "declare void @csec_print_char(i8)\n"
         "declare void @csec_print_i64(i64)\n"
         "declare void @csec_print_newline()\n"
         "declare void @csec_print_string(ptr)\n"
@@ -780,7 +842,9 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
     if (csec_string_builder_append(builder, managedHeader) != 0) return -1;
     auto appendManagedDefinition = [&](const char* definition, int declaration) {
         if (!definition) return -1;
-        const bool managedReturn = csec_returns_closure(tokens, declaration) || csec_selfhost_future_type(csec_function_return_type_at(tokens, declaration));
+        const std::string resultType = csec_function_return_type_at(tokens, declaration);
+        const bool managedReturn = csec_returns_closure(tokens, declaration) || csec_selfhost_future_type(resultType) ||
+            csec_returns_int_array(resultType);
         if (!managedReturn && !std::strstr(definition, "%tess.managed.scope")) {
             return csec_string_builder_append(builder, definition);
         }

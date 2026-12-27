@@ -429,7 +429,11 @@ static std::string csec_emit_ptr_array_index(const char* tokens, int start, int 
         "  " + resultName + " = load ptr, ptr " + element + "\n";
 }
 
-static std::string csec_emit_i32_array_local(const char* tokens, int declaration, int end, const std::string& target = {}) {
+static bool csec_returns_int_array(const std::string& type) {
+    return type == "Array[Int]" || type == "Vector[Int]";
+}
+
+static std::string csec_emit_i32_array_local(const char* tokens, int declaration, int end, const std::string& target = {}, bool escaping = false) {
     const std::string name = csec_token_text_at(tokens, declaration + target.empty());
     const std::string storage = target.empty() ? name + ".addr." + std::to_string(declaration) : target;
     const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
@@ -466,7 +470,15 @@ static std::string csec_emit_i32_array_local(const char* tokens, int declaration
         output += "  " + count + " = add i32 0, " + std::to_string(countItems) + "\n";
     }
     const std::string data = "%" + name + ".data." + std::to_string(declaration);
-    output += "  " + data + " = alloca i32, i32 " + count + "\n";
+    if (escaping) {
+        output += "  " + data + ".n = zext i32 " + count + " to i64\n"
+            "  " + data + ".bytes = mul i64 " + data + ".n, 4\n"
+            "  " + data + " = call ptr @csec_alloc(i64 " + data + ".bytes)\n"
+            "  call void @csec_rc_adopt_with(ptr " + data + ", ptr null)\n"
+            "  " + data + ".owner = call ptr @csec_selfhost_scope_slot(ptr %tess.managed.scope, i32 " + std::to_string(declaration) + ")\n"
+            "  call void @csec_selfhost_scope_store(ptr " + data + ".owner, ptr " + data + ")\n"
+            "  call void @csec_rc_release(ptr " + data + ")\n";
+    } else output += "  " + data + " = alloca i32, i32 " + count + "\n";
     output += "  store ptr " + data + ", ptr %" + storage + "\n";
     if (!allocated) {
         itemStart = open + 1;

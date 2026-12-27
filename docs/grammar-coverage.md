@@ -56,7 +56,10 @@ REPL behavior, generated combinations, declarations, and positive execution
 expectations. The CI option `--quick` selects the index, parity smoke cases
 and all 64 generated programs. The generator checks every pair across five
 four-valued axes and every triple of seed, storage and transformation.
-It checks the program output against an independently calculated value.
+The full run uses all 1,024 combinations of these five axes. It distributes
+a sixth fixed-width arithmetic axis across the set and checks pairwise
+coverage. It also tests 256 invalid variants for a diagnostic and no IR.
+Valid program output is checked against an independently calculated value.
 Use `--case` with the printed case name in `generate_grammar_cases.py` to
 reproduce failures. It saves both the original and a simplified input.
 
@@ -79,7 +82,7 @@ python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfho
 
 The builder compiles selfhost/src/compiler.csec. This path shares runtime
 declaration processing and LLVM helpers. Each compiler runs the subset
-probe. The final two compilers must emit identical subset IR and identical
+probe. Stages 2, 3 and 4 must emit identical subset IR and identical
 IR when compiling the compiler source. The Stage 1 output can differ.
 
 The parity runner reports failures even if two stages agree on a wrong
@@ -89,12 +92,28 @@ failures, and timeouts. A rejection checks for a diagnostic and no artifact.
 A verified IR result only establishes acceptance by llvm-as. Ordinary grammar
 fixtures additionally run with the native JIT and must return zero.
 The stage comparison checks status, exit code and available artifact digest.
-The bootstrap still has known failures, so this check is opt-in.
+With `--strict`, the full runner requests `--execute --diagnostics` from the
+bootstrap runner. This compares diagnostics with those of the native compiler
+and executes verified positive fixtures with recorded expectations. The
+network example is reserved for the differential suite with a local server.
+The strict mode distinguishes a rejected input with different diagnostics
+from an exact diagnostic match. A diagnostic mismatch is a failure.
+Each stage has a separate report. The Windows scheduled and release jobs
+retain these reports on failure.
+
+To detect regressions, compare reports made with the same options. Missing
+inputs and new failures return a nonzero status. The standalone summary
+groups failures by observed symptom. A group can have multiple root causes.
+
+```sh
+python tests/summarize_bootstrap.py current.json --baseline previous.json --output summary.md
+```
 
 ### Branch accounting
 
 Use a Clang build with `-fprofile-instr-generate -fcoverage-mapping` on
-the front end and the profile runtime linked. Place the native runtime next
+the front end and the profile runtime linked. For the full runner also instrument
+type_checker, codegen, BlockNode, BinaryExpressionNode and FunctionCallNode. Place the native runtime next
 to the instrumented executable. Use the corresponding llvm-profdata and
 llvm-cov versions. Run from the same checkout used to compile the binary.
 
@@ -103,7 +122,11 @@ python tests/collect_branch_coverage.py path/to/tess .worklog/frontend.profdata
 python tests/check_branch_coverage.py path/to/tess .worklog/frontend.profdata --report .worklog/branches.json
 ```
 
-Alternatively pass `--coverage path/to/tess` to the full runner. Use
+The full runner with `--coverage path/to/tess` passes `--emit-ir --extended`
+to the collector and generates a second report for the five analysis and
+code generation files. Summary counts come from llvm-cov export. The list
+of source locations from llvm-cov show may repeat a template condition
+for different instantiations. Use
 `--max-missed N` to enforce a ceiling for the same compiler version and
 source revision. Each row records the condition location, missing direction
 and source line. When both directions are missing, the condition was never

@@ -533,6 +533,18 @@ int executeModule(
     const std::string& preferredEntry,
     std::vector<std::string> arguments,
     bool hotReload = false) {
+#ifdef _WIN32
+    if (module->getFunction("csec_rc_release") && runtime.symbol("csec_alloc") && runtime.symbol("csec_free")) {
+        auto bindAllocator = [&](const char* from, const char* to) {
+            auto* declaration = module->getFunction(from);
+            if (!declaration || !declaration->isDeclaration() || declaration->use_empty()) return;
+            auto replacement = module->getOrInsertFunction(to, declaration->getFunctionType());
+            declaration->replaceAllUsesWith(replacement.getCallee());
+        };
+        bindAllocator("malloc", "csec_alloc");
+        bindAllocator("free", "csec_free");
+    }
+#endif
     // The host compiler emits numeric string-global identifiers (for example
     // @0). LLVM preserves those as unnamed GlobalValues, which the legacy
     // Interpreter backend rejects during module setup. Give them stable names

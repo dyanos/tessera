@@ -27,7 +27,7 @@ def build(native, clang, output, runtime, timeout):
             fresh.replace(ir)
 
     previous = None
-    for stage in range(1, 4):
+    for stage in range(1, 5):
         exe = output / f"stage{stage}.exe"
         print(f"Building {exe}", flush=True)
         if previous is None:
@@ -41,15 +41,15 @@ def build(native, clang, output, runtime, timeout):
         run(native, "--run-ir", probe, expected=10)
         print(f"Stage {stage} subset passed", flush=True)
         previous = exe
-    if (output / "subset2.ll").read_bytes() != (output / "subset3.ll").read_bytes():
-        raise SystemExit("Stages 2 and 3 generated different subset IR")
+    if any((output / "subset2.ll").read_bytes() != (output / f"subset{i}.ll").read_bytes() for i in (3, 4)):
+        raise SystemExit("Stages 2 through 4 generated different subset IR")
     if (output / "stage2.ll").read_bytes() != (output / "stage3.ll").read_bytes():
         print("Stage 1 and 2 compiler IR outputs differ", flush=True)
-    check = output / "stage3-recompile.ll"
+    check = output / "stage4-recompile.ll"
     emit(previous, source, check)
-    if check.read_bytes() != (output / "stage3.ll").read_bytes():
-        raise SystemExit("Stages 2 and 3 generated different compiler IR")
-    print("Stages 2 and 3 generated identical compiler and subset IR")
+    if not (check.read_bytes() == (output / "stage4.ll").read_bytes() == (output / "stage3.ll").read_bytes()):
+        raise SystemExit("Stages 2 through 4 generated different compiler IR")
+    print("Stages 2 through 4 generated identical compiler and subset IR")
 
 
 if __name__ == "__main__":
