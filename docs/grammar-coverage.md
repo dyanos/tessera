@@ -16,7 +16,20 @@ From the repository root, with both executables built, run
 ```sh
 python tests/check_grammar_coverage.py
 python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --all --cli
+python tests/run_selfhost_parity.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe --all --frontend
 ```
+
+The last command runs both drivers with `--syntax-only` and compares exit
+status and diagnostics. It checks that the selfhost AST dump contains a
+program for positive fixtures and creates no artifact for syntax failures.
+A semantic error may pass this phase. Keep the IR
+comparison above to check those errors as well.
+
+The selfhost positional `ast` mode validates syntax through the shared passes
+before generating its source-level declaration summary. It preserves source
+expressions before constant folding. The `tokens` dump preserves the spelling
+of each string, including nested interpolations. The extended suite checks
+both dumps separately from native and selfhost LLVM output.
 
 The first command checks the mappings for 186 productions, validates
 fixture paths and compares 53 reserved spellings and 65 operators with
@@ -156,7 +169,7 @@ python tests/check_branch_coverage.py path/to/tess .worklog/frontend.profdata --
 
 The full runner with `--coverage path/to/tess` passes `--emit-ir --extended`
 to the collector and generates one combined report covering the front
-end, the number and UTF-8 scanners and the eight analysis and code generation
+end, the number, UTF-8 and interpolation scanners and the eight analysis and code generation
 files. See [branch coverage](branch-coverage.md) for the measurements. Summary counts come from llvm-cov export. The list
 of source locations from llvm-cov show may repeat a template condition
 for different instantiations. Use

@@ -35,11 +35,15 @@ def coverage_cases(folder, emit_ir):
         source = folder / f"eof_{name}.t"
         source.write_bytes(b'val a = "' + suffix.encode())
         expected[source] = "Lexing failed: unknown token"
+    for name, prefix in (("plain", ""), ("lower", "u"), ("upper", "U")):
+        source = folder / f"eof_escape_{name}.t"
+        source.write_bytes(b'val a = ' + prefix.encode() + b'"abc\\')
+        expected[source] = f"""Lexing failed: unknown token '{prefix}"' at line 1, column 9"""
     source = folder / "eof_nested_quote.t"
     source.write_bytes(b'val a = "${42 + "abc\\')
     expected[source] = "Expected expression"
     source = folder / "eof_line_comment.t"
-    source.write_bytes(b'def main(): Int = 0 // eof')
+    source.write_bytes(b'def main(): Int { val s = "${"; return s.length - 2; } // $')
     expected[source] = None
     return expected
 

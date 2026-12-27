@@ -457,13 +457,14 @@ def parseFunctionMetadata(t: String, dump: Boolean): String {
     }
     tmCopy(builder, t, copied, i);
     appendTokenTo(builder, kindEof(), "<eof>");
-    csec_token_buffer_release(t);
     val clean: String = csec_token_builder_finish(builder);
     if (dump) {
         val output: String = generateAST(clean) + summary;
         csec_token_buffer_release(clean);
+        csec_token_buffer_release(t);
         return output;
     }
+    csec_token_buffer_release(t);
     return clean;
 }
 
@@ -471,6 +472,13 @@ external def csec_validate_balanced(tokens: String): Int;
 
 def validateBalanced(tokens: String): Boolean {
     return csec_validate_balanced(tokens) != 0;
+}
+
+def contextualDeclaration(tokens: String, ordinal: Int): Boolean {
+    if (tokenKindAt(tokens, ordinal) != kindIdentifier()) { return false; }
+    val text = tokenTextAt(tokens, ordinal);
+    return strEq(text, "interface") or strEq(text, "prefix") or strEq(text, "infix") or
+        strEq(text, "precedencegroup") or strEq(text, "macro") or strEq(text, "typed");
 }
 
 def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
@@ -482,8 +490,9 @@ def startsTopLevelDeclaration(tokens: String, ordinal: Int): Boolean {
     if (kind == kindOperator() and strEq(text, "[@")) {
         return true;
     }
+    if (contextualDeclaration(tokens, ordinal)) { return true; }
     return kind == kindKeyword() and
-        (strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "object") or
+        (strEq(text, "async") or strEq(text, "enum") or strEq(text, "import") or strEq(text, "class") or strEq(text, "struct") or strEq(text, "object") or
          strEq(text, "external") or strEq(text, "def") or strEq(text, "template") or
          strEq(text, "val") or strEq(text, "var") or strEq(text, "unsafe") or
          strEq(text, "unatomic") or strEq(text, "constexpr"));
@@ -547,9 +556,15 @@ def topLevelDeclKind(tokens: String, ordinal: Int): String {
     if (tokenKindAt(tokens, ordinal) == kindOperator() and strEq(text, "[@")) {
         return "attribute";
     }
+    if (contextualDeclaration(tokens, ordinal)) {
+        if (strEq(text, "typed")) { return "typed-macro"; }
+        return text;
+    }
     if (tokenKindAt(tokens, ordinal) != kindKeyword()) {
         return "unknown";
     }
+    if (strEq(text, "enum")) { return "enum"; }
+    if (strEq(text, "async")) { return topLevelDeclKind(tokens, ordinal + 1); }
     if (strEq(text, "external")) {
         val next: String = tokenTextAt(tokens, ordinal + 1);
         if (strEq(next, "class")) { return "external-class"; }
@@ -572,6 +587,17 @@ def topLevelDeclKind(tokens: String, ordinal: Int): String {
 
 def topLevelDeclName(tokens: String, ordinal: Int): String {
     val kind: String = topLevelDeclKind(tokens, ordinal);
+    if (tokenIs(tokens, ordinal, kindKeyword(), "async") or tokenIs(tokens, ordinal, kindKeyword(), "unsafe") or
+        tokenIs(tokens, ordinal, kindKeyword(), "unatomic") or tokenIs(tokens, ordinal, kindKeyword(), "constexpr")) {
+        return topLevelDeclName(tokens, ordinal + 1);
+    }
+    if (strEq(kind, "prefix") or strEq(kind, "infix") or strEq(kind, "typed-macro")) {
+        return tokenTextAt(tokens, ordinal + 2);
+    }
+    if (strEq(kind, "precedencegroup")) { return tokenTextAt(tokens, ordinal + 1); }
+    if (strEq(kind, "interface") or strEq(kind, "enum") or strEq(kind, "macro")) {
+        return tokenTextAt(tokens, ordinal + 1);
+    }
     if (strEq(kind, "external-class") or strEq(kind, "external-object") or strEq(kind, "external-function")) {
         return topLevelDeclName(tokens, ordinal + 1);
     }
@@ -1878,7 +1904,7 @@ def generateSymbolTable(tokens: String): String {
 }
 
 def generateAST(tokens: String): String {
-    if (!parseProgram(tokens)) {
+    if (!validateBalanced(tokens)) {
         return "error: parse failed\n";
     }
     var output: String = "Program\n";

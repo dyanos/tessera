@@ -248,6 +248,7 @@ def main():
     parser.add_argument("native", type=Path)
     parser.add_argument("selfhost", type=Path)
     parser.add_argument("--all", action="store_true", help="compare all grammar suites and run targeted fixtures")
+    parser.add_argument("--frontend", action="store_true", help="compare syntax status and diagnostics before IR generation")
     parser.add_argument("--cli", action="store_true", help="also compare native-style command-line modes")
     parser.add_argument("--static", action="store_true", help="also build and run statically linked programs")
     args = parser.parse_args()
@@ -270,11 +271,22 @@ def main():
         expected = cases[case]
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                if case.endswith(".parse.t"):
-                    for compiler in (native, selfhost):
-                        parsed = run(compiler, "--syntax-only", source)
-                        if parsed.returncode:
-                            return f"syntax check failed: {parsed!r}"
+                if args.frontend or case.endswith(".parse.t"):
+                    a, b = (run(compiler, "--syntax-only", source, cache=tmp) for compiler in (native, selfhost))
+                    if a.returncode not in (0, 1) or (a.returncode and not expected):
+                        return f"unexpected native syntax result: {a.returncode}, {diagnostics(a)[:300]!r}"
+                    if a.returncode and not diagnostics(a).strip():
+                        return "missing native syntax diagnostic"
+                    if (a.returncode, diagnostics(a)) != (b.returncode, diagnostics(b)):
+                        return (f"syntax mismatch: native {a.returncode} {diagnostics(a)[:300]!r}, "
+                                f"selfhost {b.returncode} {diagnostics(b)[:300]!r}")
+                    if args.frontend and (not expected or a.returncode):
+                        output = Path(tmp) / "source.ast"
+                        ast = run(selfhost, source, output, "ast", cache=tmp)
+                        if ast.returncode != a.returncode or output.exists() != (not a.returncode):
+                            return f"AST status {ast.returncode}, output {output.exists()}, {diagnostics(ast)[:300]!r}"
+                        if not a.returncode and b"Program" not in output.read_bytes().splitlines():
+                            return "missing AST program"
                     return None
                 left = Path(tmp) / "native.ll"
                 right = Path(tmp) / "selfhost.ll"
@@ -307,7 +319,8 @@ def main():
             if error:
                 print(case, error)
                 failed += 1
-    print(f"Selfhost parity: {len(cases) - failed}/{len(cases)} passed")
+    label = "Frontend" if args.frontend else "Selfhost"
+    print(f"{label} parity: {len(cases) - failed}/{len(cases)} passed")
     if args.cli or args.static:
         compare_cli(native, selfhost, run, args.static)
         compare_repl(native, selfhost, run)

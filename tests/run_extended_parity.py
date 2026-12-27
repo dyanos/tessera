@@ -91,6 +91,58 @@ def compare_verifier_modes(run, compilers, folder):
             raise AssertionError((compiler, wrap))
 
 
+def check_frontend_dumps(run, compiler, folder):
+    output = folder / "frontend.dump"
+    markers = {
+        "enum_interfaces": [b"Decl interface A", b"Decl enum State"],
+        "expr_front_enum": [b"Decl enum Flag"],
+        "global_prefix": [b"Decl prefix !"],
+        "function_types": [b"Decl variable answer", b"Decl function identity"],
+        "macro_front": [b"Decl macro literalValue"],
+        "format_spaces": [b"Decl function main"],
+    }
+    for source in sorted((TESTS / "coverage/positive").glob("*.t")):
+        output.unlink(missing_ok=True)
+        result = run(compiler, source, output, "ast")
+        if result.returncode or not output.exists():
+            raise AssertionError((compiler, source, diagnostics(result)))
+        lines = output.read_bytes().splitlines()
+        if not lines or any(marker not in lines for marker in markers.get(source.stem, [])):
+            raise AssertionError((compiler, source, lines[:10]))
+
+    source = TESTS / "grammar/declarations/metadata.t"
+    for _ in range(8):
+        output.unlink(missing_ok=True)
+        result = run(compiler, source, output, "ast")
+        tree = output.read_bytes() if output.is_file() else b""
+        if (result.returncode or not tree.startswith(b"Program") or b"Metadata checked " not in tree
+                or b"Metadata get " not in tree):
+            raise AssertionError((compiler, source, tree[:160], diagnostics(result)))
+
+    source = folder / "invalid_initializer.t"
+    source.write_text("def main(): Int { val x = ; return 0; }", encoding="utf8")
+    output.unlink(missing_ok=True)
+    result = run(compiler, source, output, "ast")
+    if result.returncode != 1 or output.exists() or b"Expected expression" not in diagnostics(result):
+        raise AssertionError((compiler, source, diagnostics(result)))
+
+    source = TESTS / "coverage/positive/format_spaces.t"
+    result = run(compiler, source, output, "tokens")
+    expected = {b'S:${42 /* " } */:>4d}', b'S:${"x${42:{>4d}"}', b'S:${42:">4d}'}
+    if result.returncode or not expected.issubset(output.read_bytes().splitlines()):
+        raise AssertionError((compiler, source, diagnostics(result)))
+
+    source = folder / "operator_tokens.t"
+    operators = ["**=", "<<=", ">>=", "&=", "|=", "^=", "??", "<:", "<%", ">:", "\u2295", "\u2a01"]
+    source.write_text(" ".join(operators) + " f'(1) f''(2) 'x'", encoding="utf8")
+    output.unlink()
+    result = run(compiler, source, output, "tokens")
+    lines = output.read_bytes().splitlines() if output.is_file() else []
+    if (result.returncode or lines[:len(operators)] != [b"O:" + op.encode() for op in operators]
+            or lines.count(b"O:'") != 3 or b"C:x" not in lines):
+        raise AssertionError((compiler, source, lines, diagnostics(result)))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("native", type=Path)
@@ -182,6 +234,8 @@ def main():
 
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(compare, targets.items()))
+        for compiler in compilers[1:]:
+            check_frontend_dumps(run, compiler, folder)
         for source in (TESTS / "macros/expand").glob("*.t"):
             for compiler in compilers:
                 check_expansion(source, run(compiler, "--expand", source))

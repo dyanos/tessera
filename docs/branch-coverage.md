@@ -11,10 +11,10 @@ Build the compiler with Clang source coverage enabled for the files below.
 Use `-fprofile-instr-generate -fcoverage-mapping` for compilation and link
 the profile runtime. Keep the native runtime beside the executable. Run from
 the project root. The report covers 17 translation units and the shared
-number and UTF-8 scanner headers.
+number, UTF-8 and interpolation scanner headers.
 
 ```sh
-sources="lexer number_literal identifier_utf8 parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
+sources="lexer number_literal identifier_utf8 interpolation parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
 python tests/collect_branch_coverage.py path/to/tess .worklog/baseline.profdata --emit-ir --extended --baseline
 python tests/check_branch_coverage.py path/to/tess .worklog/baseline.profdata --report .worklog/baseline.json --sources $sources
 python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata --emit-ir --extended
@@ -23,7 +23,7 @@ python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --
 
 The collector includes [29 positive programs](../tests/coverage/positive),
 [220 syntax errors](../tests/coverage/syntax.json),
-[9 malformed UTF-8 inputs and 7 truncated strings and a final line comment](../tests/collect_branch_coverage.py) and
+[9 malformed UTF-8 inputs and 10 truncated strings and a final line comment](../tests/collect_branch_coverage.py) and
 [14 semantic errors](../tests/coverage/semantic.json). It also verifies
 the expansion of the macro fixture against its expected output.
 In syntax-only mode, semantic errors must pass parsing. In IR mode, all
@@ -33,7 +33,35 @@ zero. The execution profiles are kept separate from compilation counters.
 The console alias fixture compiles the input functions without reading stdin.
 Memory-region probes contain invalid declarations only.
 
-## Measurement
+## Lexer regression check
+
+After collecting the extended profile above, run the following command
+to fail on any missed outcome in the four lexer sources.
+
+```sh
+python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --sources lexer identifier_utf8 number_literal interpolation --report .worklog/lexer.json --max-missed 0
+```
+
+The Windows clang-cl 22 build with LLVM 23 libraries recorded 2,476
+inputs, including 818 rejections, and one macro
+expansion. The collector writes the truncated inputs as bytes so that
+no final newline masks the last character. The final dollar sign tests
+lookahead during an unsuccessful interpolation scan. A dangling backslash
+in a plain, `u` or `U` string must report the opening token and its position.
+
+| Source | Observed | Total |
+| --- | ---: | ---: |
+| `lexer` | 188 | 188 |
+| `interpolation` | 98 | 98 |
+| `identifier_utf8` | 44 | 44 |
+| `number_literal` | 114 | 114 |
+
+The current front end covers 4,082 of 4,654 outcomes
+(87.71%). The combined report covers 10,346
+of 13,786 (75.05%). These counts describe this
+build and test corpus. They do not prove that every input is handled correctly.
+
+## Historical comparison at `5155f17`
 
 The Windows clang-cl 22 probe used LLVM 23 libraries. Both columns use
 the same updated binary. The first used the collector and fixtures from
@@ -71,7 +99,7 @@ numeric values and both directions of comparisons. The results of `\pm`
 and `\mp` still need a separate language design decision. Their existing
 behavior is unchanged.
 
-## Review the remaining outcomes
+## Review of the remaining outcomes at `5155f17`
 
 The companion `branches.summary.json` records LLVM's per-file
 `export -summary-only` counts. These drive the optional `--max-missed`

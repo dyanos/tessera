@@ -2,9 +2,11 @@
 #include "lexer.h"
 #include "number_literal.h"
 #include "identifier_utf8.h"
+#include "interpolation.h"
 #include <algorithm>
 #include <cctype>
 #include <string_view>
+#include <utility>
 
 namespace {
 using tess::lex::isAsciiIdentifierStart;
@@ -20,111 +22,18 @@ bool isBlank(std::string_view text) {
     return true;
 }
 
-struct Interpolation {
-    size_t end = std::string::npos;
-    size_t separator = std::string::npos;
-};
-
-Interpolation interpolationEnd(const std::string& text, size_t open);
-
-size_t quotedEnd(const std::string& text, size_t quote) {
-    size_t k = quote + 1;
-    while (k < text.size() && text[k] != '"') {
-        if (text[k] == '\n') return std::string::npos;
-        if (text[k] == '\\') {
-            k += 2;
-            continue;
-        }
-        if (text[k] == '$' && k + 1 < text.size() && text[k + 1] == '{') {
-            const size_t close = interpolationEnd(text, k + 1).end;
-            if (close != std::string::npos) {
-                k = close + 1;
-                continue;
-            }
-        }
-        ++k;
+void appendEscape(const std::string& text, size_t& cursor, std::string& decoded) {
+    if (++cursor == text.size()) return;
+    const char escaped = text[cursor++];
+    switch (escaped) {
+    case 'n': decoded.push_back('\n'); break;
+    case 'r': decoded.push_back('\r'); break;
+    case 't': decoded.push_back('\t'); break;
+    case '\\': decoded.push_back('\\'); break;
+    case '"': decoded.push_back('"'); break;
+    case '0': decoded.push_back('\0'); break;
+    default: decoded.push_back(escaped); break;
     }
-    return k < text.size() ? k : std::string::npos;
-}
-
-size_t interpolationTokenEnd(const std::string& text, size_t k) {
-    if (text[k] == '"') return quotedEnd(text, k);
-    if (text[k] == '\'') {
-        const size_t close = k + (text[k + 1] == '\\' ? 3 : 2);
-        if (close < text.size() && text[close] == '\'') return close;
-    }
-    if (text[k] == '/' && text[k + 1] == '*') {
-        const size_t close = text.find("*/", k + 2);
-        if (close == std::string::npos) return close;
-        return close + 1;
-    }
-    return k;
-}
-
-size_t formatEnd(const std::string& text, size_t start) {
-    auto isAlign = [](char ch) { return ch == '<' || ch == '>' || ch == '^'; };
-    auto isDigit = [](char ch) { return ch >= '0' && ch <= '9'; };
-    size_t i = start;
-    if (i < text.size() && isAlign(text[i + 1])) i += 2;
-    else if (isAlign(text[i])) ++i;
-    if (text[i] == '+' || text[i] == ' ') ++i;
-    while (isDigit(text[i])) ++i;
-    if (text[i] == '.') {
-        const size_t digits = ++i;
-        while (isDigit(text[i])) ++i;
-        if (i == digits) return std::string::npos;
-    }
-    if (std::string_view("dxXobfFeEgGs%").find(text[i]) != std::string_view::npos) ++i;
-    return i != start && text[i] == '}' ? i : std::string::npos;
-}
-
-Interpolation interpolationEnd(const std::string& text, size_t open) {
-    int braces = 1;
-    int groups = 0;
-    for (size_t k = open + 1; k < text.size(); ++k) {
-        const char ch = text[k];
-        if (ch == '\n') return {};
-        const size_t end = interpolationTokenEnd(text, k);
-        if (end != k) {
-            if (end == std::string::npos) return {};
-            k = end;
-            continue;
-        }
-        if (ch == '{') ++braces;
-        else if (ch == '}' && --braces == 0) return {k};
-        else if (ch == '(' || ch == '[') ++groups;
-        else if (ch == ')' || ch == ']') --groups;
-        else if (ch == ':' && braces == 1 && groups == 0) {
-            const size_t close = formatEnd(text, k + 1);
-            if (close != std::string::npos) return {close, k};
-        }
-    }
-    return {};
-}
-
-std::string decodeStringEscapes(const std::string& text) {
-    std::string decoded;
-    decoded.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '\\' || i + 1 >= text.size()) {
-            decoded.push_back(text[i]);
-            continue;
-        }
-
-        char escaped = text[++i];
-        switch (escaped) {
-        case 'n': decoded.push_back('\n'); break;
-        case 'r': decoded.push_back('\r'); break;
-        case 't': decoded.push_back('\t'); break;
-        case '\\': decoded.push_back('\\'); break;
-        case '"': decoded.push_back('"'); break;
-        case '0': decoded.push_back('\0'); break;
-        default:
-            decoded.push_back(escaped);
-            break;
-        }
-    }
-    return decoded;
 }
 }
 
@@ -281,25 +190,25 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
     struct Part { bool expression; std::string text; std::string spec{}; };
     std::vector<Part> parts;
     size_t i = position + 1;
-    size_t segmentStart = i;
+    std::string segment;
     while (i < source.size() && source[i] != '"') {
         if (source[i] == '\\') {
-            i += 2;
+            appendEscape(source, i, segment);
             continue;
         }
         if (source[i] == '$' && i + 1 < source.size() && source[i + 1] == '{') {
-            const auto [close, separator] = interpolationEnd(source, i + 1);
+            const auto [close, separator] = tess::lex::interpolationEnd(source, i + 1);
             if (close != std::string::npos && !isBlank(std::string_view(source).substr(i + 2, close - i - 2))) {
-                parts.push_back({ false, source.substr(segmentStart, i - segmentStart) });
+                parts.push_back({ false, std::move(segment) });
                 const auto end = std::min(close, separator);
                 parts.push_back({ true, source.substr(i + 2, end - i - 2),
                     end == close ? std::string{} : source.substr(end + 1, close - end - 1) });
                 i = close + 1;
-                segmentStart = i;
+                segment.clear();
                 continue;
             }
         }
-        ++i;
+        segment.push_back(source[i++]);
     }
     if (i >= source.size()) {
         advance(static_cast<int>(source.size() - position));
@@ -307,24 +216,24 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
         return true;
     }
     const size_t literalEnd = i;
-    parts.push_back({ false, source.substr(segmentStart, literalEnd - segmentStart) });
+    parts.push_back({ false, std::move(segment) });
     advance(static_cast<int>(literalEnd + 1 - position));
 
     auto push = [&](TokenType type, const std::string& value) {
         tokens.push_back(Token{ type, value, startLine, startColumn });
     };
     if (parts.size() == 1) {
-        push(TokenType::STRING_LITERAL, decodeStringEscapes(parts[0].text));
+        push(TokenType::STRING_LITERAL, parts[0].text);
         return true;
     }
     push(TokenType::OPERATOR, "(");
-    push(TokenType::STRING_LITERAL, decodeStringEscapes(parts[0].text));
+    push(TokenType::STRING_LITERAL, parts[0].text);
     for (size_t k = 1; k < parts.size(); ++k) {
         const Part& part = parts[k];
         if (!part.expression) {
             if (part.text.empty()) continue;
             push(TokenType::OPERATOR, "+");
-            push(TokenType::STRING_LITERAL, decodeStringEscapes(part.text));
+            push(TokenType::STRING_LITERAL, part.text);
             continue;
         }
         const auto& spec = part.spec;
@@ -362,26 +271,22 @@ bool Lexer::matchPrefixedStringLiteral(std::vector<Token>& tokens) {
     const bool raw = prefix == 'r' || prefix == 'R';
     const int startLine = line, startColumn = column;
     size_t start = position;
-    advance(2);
-    while (peek() != '"' && peek() != '\0') {
-        if (!raw && peek() == '\\') {
-            advance(2);
+    std::string literal;
+    size_t cursor = start + 2;
+    while (source[cursor] != '"' && source[cursor] != '\0') {
+        if (!raw && source[cursor] == '\\') {
+            appendEscape(source, cursor, literal);
         }
         else {
-            advance();
+            literal.push_back(source[cursor++]);
         }
     }
-
+    advance(static_cast<int>(cursor - start));
     if (peek() != '"') {
         tokens.push_back(Token{TokenType::UNKNOWN, source.substr(start, 2), startLine, startColumn});
         return true;
     }
     advance();
-
-    std::string literal = source.substr(start + 2, position - start - 3);
-    if (!raw) {
-        literal = decodeStringEscapes(literal);
-    }
     tokens.push_back(Token{ raw ? TokenType::REGEX_LITERAL : TokenType::STRING_LITERAL, literal, line, column });
     return true;
 }

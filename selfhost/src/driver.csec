@@ -901,10 +901,10 @@ def compileSource(source: String, mode: String): String {
     if (mode.startsWith("tokens")) {
         return tokens;
     }
+    if (mode.startsWith("ast")) { return parseFunctionMetadata(tokens, true); }
     if (unsupportedMemorySyntax(tokens)) { return ""; }
     val expanded: String = ceFold(tokens, "", source);
     if (expanded.length == 0) { return ""; }
-    if (mode.startsWith("ast")) { return parseFunctionMetadata(expanded, true); }
     val folded: String = csec_prepare_declarations(parseFunctionMetadata(collectionPipes(expanded), false));
     if (folded.length == 0) { return ""; }
     val output: String = compileTokenBuffer(folded, mode);

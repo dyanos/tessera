@@ -68,11 +68,22 @@ def runCompilerPasses(): Int {
     return 1;
 }
 
+def validateAstSource(path: String): Int {
+    val options: Array[String] = ["--syntax-only", path];
+    val status = tess_pass_begin(commandLineArg(0), options.length, &options, false);
+    if (status >= 0) { return status; }
+    return tess_pass_end(runCompilerPasses());
+}
+
 def main(args: Array[String]): Int {
     var positional = false;
     if (args.length >= 3 and !args[0].startsWith("-") and !args[1].startsWith("-")) {
         val mode = args[2];
         positional = strEq(mode, "llvm");
+        if (strEq(mode, "ast") and validateAstSource(args[0]) != 0) {
+            System.Console.WriteLine("error: parse failed");
+            return 1;
+        }
         if (strEq(mode, "tokens") or strEq(mode, "tokenlen") or strEq(mode, "ast") or
             strEq(mode, "symbols") or strEq(mode, "ir") or strEq(mode, "c")) {
             return compileFile(args[0], args[1], mode);

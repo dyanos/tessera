@@ -2,6 +2,7 @@
 #include "script_engine.h"
 #include "number_literal.h"
 #include "identifier_utf8.h"
+#include "interpolation.h"
 
 #include <cmath>
 #include <cctype>

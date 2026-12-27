@@ -777,18 +777,25 @@ static size_t csec_lex_block_comment_end(const std::string& source, size_t index
     return depth ? std::string::npos : cursor;
 }
 
-static size_t csec_lex_quoted_end(const std::string& source, size_t index) {
-    char quote = source[index];
+static size_t csec_lex_quoted_end(const std::string& source, size_t index, char prefix = 0) {
+    const char quote = source[index];
     size_t cursor = index + 1;
     while (cursor < source.size() && source[cursor] != quote) {
-        if (source[cursor] == '\\' && cursor + 1 < source.size()) {
+        if (source[cursor] == '\\' && prefix != 'r' && prefix != 'R') {
             cursor += 2;
-        } else {
-            ++cursor;
+            continue;
         }
+        if (!prefix && quote == '"' && source[cursor] == '$' && source[cursor + 1] == '{') {
+            const auto close = tess::lex::interpolationEnd(source, cursor + 1).end;
+            if (close != std::string::npos) {
+                cursor = close + 1;
+                continue;
+            }
+        }
+        ++cursor;
     }
     if (cursor < source.size()) return cursor + 1;
-    return quote == '"' ? std::string::npos : cursor;
+    return std::string::npos;
 }
 
 static size_t csec_lex_unicode_width(const std::string& source, size_t cursor) {
@@ -807,13 +814,17 @@ static size_t csec_lex_identifier_end(const std::string& source, size_t index) {
 }
 
 static size_t csec_lex_operator_width(const std::string& source, size_t index) {
-    if (csec_lex_starts_with(source, index, ">>|") || csec_lex_starts_with(source, index, "<<|")) return 3;
+    if (tess::lex::isMathOperator(source, index)) return 3;
+    for (const char* op : {">>|", "<<|", "**=", "<<=", ">>="}) {
+        if (csec_lex_starts_with(source, index, op)) return 3;
+    }
     // Multi-character operators for the self-host lexer. The canonical set lives in docs/grammar.md and
     // the tess lexer's initializeOperators() (src/lexer.cpp); keep the three in sync. Single-character
     // operators are handled separately by the caller.
     static const char* const operators[] = {
         "[@", "[%", "%]", "=>", "<-", "->", "<=", ">=", "==", "&&", "||", "++", "--",
-        "!=", "+=", "-=", "*=", "/=", "%=", "<<", ">>", "..", "$$", "**"
+        "!=", "+=", "-=", "*=", "/=", "%=", "<<", ">>", "..", "$$", "**",
+        "<:", "<%", ">:", "&=", "|=", "^=", "??"
     };
     for (const char* op : operators) {
         if (csec_lex_starts_with(source, index, op)) return 2;
@@ -1020,13 +1031,13 @@ char* csec_tokenize_source(const char* sourceText) {
             cursor = end;
         } else if ((ch == 'r' || ch == 'R') && cursor + 1 < source.size() &&
                    !csec_lex_is_identifier_part(source[cursor + 1]) && source[cursor + 1] == '"') {
-            size_t end = csec_lex_quoted_end(source, cursor + 1);
+            size_t end = csec_lex_quoted_end(source, cursor + 1, ch);
             if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 2, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'R', text.c_str());
             cursor = end;
         } else if ((ch == 'u' || ch == 'U') && cursor + 1 < source.size() && source[cursor + 1] == '"') {
-            size_t end = csec_lex_quoted_end(source, cursor + 1);
+            size_t end = csec_lex_quoted_end(source, cursor + 1, ch);
             if (end == std::string::npos) return unterminated("string", cursor);
             std::string text = csec_lex_slice(source, cursor + 2, end > 0 ? end - 1 : end);
             csec_token_builder_append(builder, 'S', text.c_str());
@@ -1038,11 +1049,15 @@ char* csec_tokenize_source(const char* sourceText) {
             csec_token_builder_append(builder, 'S', text.c_str());
             cursor = end;
         } else if (ch == '\'') {
-            size_t end = csec_lex_quoted_end(source, cursor);
-            if (end == std::string::npos) return unterminated("string", cursor);
-            std::string text = csec_lex_slice(source, cursor + 1, end > 0 ? end - 1 : end);
-            csec_token_builder_append(builder, 'C', text.c_str());
-            cursor = end;
+            const size_t close = cursor + (source[cursor + 1] == '\\' ? 3 : 2);
+            if (close < source.size() && source[close] == '\'') {
+                std::string text = csec_lex_slice(source, cursor + 1, close);
+                csec_token_builder_append(builder, 'C', text.c_str());
+                cursor = close + 1;
+            } else {
+                csec_token_builder_append(builder, 'O', "'");
+                ++cursor;
+            }
         } else if (csec_lex_is_digit(ch)) {
             const auto number = tess::lex::scanNumber(source.c_str() + cursor);
             const size_t end = cursor + number.length;
