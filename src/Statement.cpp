@@ -47,11 +47,9 @@ void Parser::parseContractClauses(ASTNode& node, bool functionClauses, FunctionM
 				++specificationParseDepth;
 				auto definition = parseFunctionDeclaration();
 				--specificationParseDepth;
-				if (definition) {
-					definition->isSpecification = true;
-					if (!node.contracts) node.contracts = std::make_shared<ContractClauses>();
-					node.contracts->definitions.push_back(std::shared_ptr<ASTNode>(std::move(definition)));
-				}
+				definition->isSpecification = true;
+				if (!node.contracts) node.contracts = std::make_shared<ContractClauses>();
+				node.contracts->definitions.push_back(std::shared_ptr<ASTNode>(std::move(definition)));
 				continue;
 			}
 			const size_t before = position;
@@ -141,7 +139,6 @@ void Parser::parseSpecificationDeclarations(std::vector<std::unique_ptr<ASTNode>
 		++specificationParseDepth;
 		auto function = parseFunctionDeclaration();
 		--specificationParseDepth;
-		if (!function) continue;
 		function->isSpecification = true;
 		function->isLemma = lemma;
 		out.push_back(std::move(function));
@@ -187,7 +184,7 @@ void Parser::parseContractClauseList(ASTNode& node, bool functionClauses) {
 		--specificationParseDepth;
 		clause.line = line;
 		const Token* before = nullptr;
-		for (size_t i = first; i < position && i < tokens.size(); ++i) {
+		for (size_t i = first; i < position; ++i) {
 			const Token& t = tokens[i];
 			if (t.type == TokenType::COMMENT) continue;
 			const bool closing = t.type == TokenType::OPERATOR && (t.value == ")" || t.value == "]" || t.value == ",");
@@ -254,17 +251,13 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 		}
 		expect(TokenType::OPERATOR, "{");
 		auto block = parseBlock();
-		if (block) {
-			block->isUnsafeContext = true;
-		}
+		block->isUnsafeContext = true;
 		return block;
 	}
 	else if (match(TokenType::KEYWORD, "unatomic")) {
 		expect(TokenType::OPERATOR, "{");
 		auto block = parseBlock();
-		if (block) {
-			block->isUnatomic = true;
-		}
+		block->isUnatomic = true;
 		return block;
 	}
 	else if (match(TokenType::KEYWORD, "val") || match(TokenType::KEYWORD, "var")) {
@@ -292,7 +285,7 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 	}
 	else if (match(TokenType::KEYWORD, "return")) {
 		std::unique_ptr<ASTNode> expr = nullptr;
-		if (!check(TokenType::END_OF_FILE) && !check(TokenType::OPERATOR, ";")) {
+		if (!isAtEnd() && !check(TokenType::OPERATOR, ";")) {
 			expr = parseExpression();
 				if (check(TokenType::OPERATOR, ",")) {
 					auto tuple = std::make_unique<TupleExpressionNode>();
@@ -339,24 +332,23 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 			saveTokenPosition();
 			std::vector<DestructuringAssignmentNode::Target> targets;
 			bool destructuring = false;
-			if (match(TokenType::IDENTIFIER)) {
-				targets.push_back({ previous().value, false });
-				if (check(TokenType::OPERATOR, ",")) {
-					destructuring = true;
-					while (match(TokenType::OPERATOR, ",")) {
-						if (match(TokenType::IDENTIFIER)) {
-							targets.push_back({ previous().value, false });
-						} else { destructuring = false; break; }
-					}
-					if (destructuring && match(TokenType::OPERATOR, "=")) {
-						auto rhs = parseExpression();
-						match(TokenType::OPERATOR, ";");
-						auto node = std::make_unique<DestructuringAssignmentNode>();
-						node->targets = std::move(targets);
-						node->value = std::move(rhs);
-						discardTokenPosition();
-						return node;
-					}
+			advance();
+			targets.push_back({ previous().value, false });
+			if (check(TokenType::OPERATOR, ",")) {
+				destructuring = true;
+				while (match(TokenType::OPERATOR, ",")) {
+					if (match(TokenType::IDENTIFIER)) {
+						targets.push_back({ previous().value, false });
+					} else { destructuring = false; break; }
+				}
+				if (destructuring && match(TokenType::OPERATOR, "=")) {
+					auto rhs = parseExpression();
+					match(TokenType::OPERATOR, ";");
+					auto node = std::make_unique<DestructuringAssignmentNode>();
+					node->targets = std::move(targets);
+					node->value = std::move(rhs);
+					discardTokenPosition();
+					return node;
 				}
 			}
 			restoreTokenPosition();

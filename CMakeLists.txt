@@ -699,6 +699,13 @@ function(configure_compiler_component target)
 endfunction()
 
 configure_compiler_component(tess_compiler)
+add_executable(tess-frontend-tests EXCLUDE_FROM_ALL
+    tests/coverage/frontend_unit.cpp
+    tests/coverage/parser_unit.cpp
+    tests/coverage/expr_unit.cpp
+    tests/coverage/expand_unit.cpp
+    tests/coverage/math_unit.cpp)
+configure_compiler_component(tess-frontend-tests)
 set_target_properties(tess_passes PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(tess_bootstrap_passes SHARED selfhost/compiler_bridge.cpp)
 configure_compiler_component(tess_bootstrap_passes)

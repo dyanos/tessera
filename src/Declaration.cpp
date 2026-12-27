@@ -1,7 +1,7 @@
 #include "parser.h"
 #include "all_ast.h"
 
-std::unique_ptr<ASTNode> Parser::parseAnnotationStatement() {
+std::unique_ptr<AttributeNode> Parser::parseAnnotationStatement() {
 	if (match(TokenType::OPERATOR, "[@")) {
 		if (check(TokenType::IDENTIFIER) || check(TokenType::KEYWORD)) {
 			auto simpleExpr = parseAnnotationExpression();
@@ -19,7 +19,7 @@ std::unique_ptr<ASTNode> Parser::parseAnnotationStatement() {
 	return nullptr;
 }
 
-std::unique_ptr<ASTNode> Parser::parseImportStatement() {
+std::unique_ptr<ImportNode> Parser::parseImportStatement() {
 	std::vector<std::string> pathComponents;
 
 	do {
@@ -101,7 +101,7 @@ std::string Parser::parseTypeName() {
 	return name;
 }
 
-std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
+std::unique_ptr<ClassDeclarationNode> Parser::parseClassDeclaration(bool isExternal) {
 	const bool structDeclaration = previous().value == "struct";
 	if (matchIdentifierName()) {
 		std::string className = previous().value;
@@ -154,8 +154,8 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 
 		if (classBody) {
 			for (auto it = classBody->fields.begin(); it != classBody->fields.end();) {
-				auto* field = dynamic_cast<VariableDeclarationNode*>(it->get());
-				if (!field || field->initializer || field->isMutable || !field->type) {
+				auto* field = static_cast<VariableDeclarationNode*>(it->get());
+				if (field->initializer) {
 					++it;
 					continue;
 				}
@@ -163,8 +163,8 @@ std::unique_ptr<ASTNode> Parser::parseClassDeclaration(bool isExternal) {
 					if (param->name == field->name) error("Duplicate constructor field '" + field->name + "'");
 				}
 				for (const auto& other : classBody->fields) {
-					auto* sibling = dynamic_cast<VariableDeclarationNode*>(other.get());
-					if (sibling && sibling != field && sibling->name == field->name)
+					auto* sibling = static_cast<VariableDeclarationNode*>(other.get());
+					if (sibling != field && sibling->name == field->name)
 						error("Duplicate constructor field '" + field->name + "'");
 				}
 				auto param = std::make_unique<ParameterNode>(field->name, std::move(field->type));
@@ -195,10 +195,11 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 	if (match(TokenType::OPERATOR, "$")) {
 		auto nameNode = parseInlineMathLatex();
 		auto* identifier = dynamic_cast<IdentifierNode*>(nameNode.get());
-		if (!identifier || !match(TokenType::OPERATOR, "$")) {
+		if (!identifier) {
 			error("Expected a single LaTeX name between '$' and '$' after 'val' or 'var'");
 			return nullptr;
 		}
+		advance();
 		latexName = identifier->value;
 	}
 	if (!latexName.empty() || matchIdentifierName()) {
@@ -225,17 +226,7 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 			error("Expected '=' in variable declaration");
 		}
 
-		// TODO: initializer?? ???? ??? ?????? ?????? ??
-		if (varType == nullptr) {
-			if (initializer) {
-				varType = initializer->getType();
-
-				if (!varType) {
-					//error("Cannot infer type of '" + varName + "'");
-					varType = std::make_unique<UnknownType>();
-				}
-			}
-		}
+		if (!varType) varType = initializer->getType();
 
 		auto varDecl = std::make_unique<VariableDeclarationNode>();
 		varDecl->line = declarationLine;
@@ -318,7 +309,7 @@ std::unique_ptr<FunctionDeclarationNode> Parser::parseFunctionDeclaration(bool i
 	return function;
 }
 
-std::unique_ptr<ASTNode> Parser::parseObjectDeclaration(bool isExternal) {
+std::unique_ptr<ObjectDeclarationNode> Parser::parseObjectDeclaration(bool isExternal) {
 	if (matchIdentifierName()) {
 		std::string objectName = previous().value;
 		std::unique_ptr<ASTNode> body = nullptr;

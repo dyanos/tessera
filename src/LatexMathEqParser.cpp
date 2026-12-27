@@ -235,7 +235,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseRelational() {
 		// 행 구분자 \\ 또는 \end 확인
 		{
 			std::string cmd = tryPeekLatexCommand();
-			if (cmd == "end" || cmd == "\\") break;
+			if (cmd == "end") break;
 			if (check(TokenType::OPERATOR, "\\") && *position + 1 < tokens->size() &&
 				(*tokens)[*position + 1].type == TokenType::OPERATOR && (*tokens)[*position + 1].value == "\\") {
 				break;
@@ -290,7 +290,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseAdditive() {
 		// 행 구분자 \\ 또는 \end 확인
 		{
 			std::string cmd = tryPeekLatexCommand();
-			if (cmd == "end" || cmd == "\\") break;
+			if (cmd == "end") break;
 			if (check(TokenType::OPERATOR, "\\") && *position + 1 < tokens->size() &&
 				(*tokens)[*position + 1].type == TokenType::OPERATOR && (*tokens)[*position + 1].value == "\\") {
 				break;
@@ -333,7 +333,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMultiplicative() {
 		// 행 구분자 \\ 또는 \end 확인
 		{
 			std::string cmd = tryPeekLatexCommand();
-			if (cmd == "end" || cmd == "\\") break;
+			if (cmd == "end") break;
 			if (check(TokenType::OPERATOR, "\\") && *position + 1 < tokens->size() &&
 				(*tokens)[*position + 1].type == TokenType::OPERATOR && (*tokens)[*position + 1].value == "\\") {
 				break;
@@ -356,7 +356,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMultiplicative() {
 				if (op == "cdot" || op == "times") {
 					op = "*";
 				}
-				else if (op == "div") {
+				else {
 					op = "/";
 				}
 			}
@@ -391,21 +391,12 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 			auto subscript = parseArg();
 
 			// 식별자에 첨자가 붙으면 이름에 합침: x_i → "x_i"
-			if (node && node->nodeType == ASTNodeType::IDENTIFIER &&
-				subscript && subscript->nodeType == ASTNodeType::IDENTIFIER) {
-				auto* idNode = dynamic_cast<IdentifierNode*>(node.get());
-				auto* subNode = dynamic_cast<IdentifierNode*>(subscript.get());
-				if (idNode && subNode) {
-					node = std::make_unique<IdentifierNode>(idNode->value + "_" + subNode->value);
-				}
-			}
-			else if (node && node->nodeType == ASTNodeType::IDENTIFIER &&
-				subscript && subscript->nodeType == ASTNodeType::VALUE) {
-				auto* idNode = dynamic_cast<IdentifierNode*>(node.get());
-				auto* valNode = dynamic_cast<ValueNode*>(subscript.get());
-				if (idNode && valNode) {
-					node = std::make_unique<IdentifierNode>(idNode->value + "_" + valNode->value);
-				}
+			auto* idNode = dynamic_cast<IdentifierNode*>(node.get());
+			auto* subNode = dynamic_cast<IdentifierNode*>(subscript.get());
+			auto* valNode = dynamic_cast<ValueNode*>(subscript.get());
+			if (idNode && (subNode || valNode)) {
+				const auto& suffix = subNode ? subNode->value : valNode->value;
+				node = std::make_unique<IdentifierNode>(idNode->value + "_" + suffix);
 			}
 			else {
 				throw std::runtime_error("Expected a named value and a simple subscript in LaTeX expression.");
@@ -475,9 +466,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				auto arg = parseArg(true);
 
 				// 인자가 식별자인 경우 특수 심볼로 매핑
-				if (arg && arg->nodeType == ASTNodeType::IDENTIFIER) {
-					auto* idArg = dynamic_cast<IdentifierNode*>(arg.get());
-					if (!idArg) return std::move(arg);
+				if (auto* idArg = dynamic_cast<IdentifierNode*>(arg.get())) {
 					std::string letter = idArg->value;
 
 					// \mathbb{X} → 수학적 수 집합 매핑
@@ -799,8 +788,6 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseArg(bool isBrace) {
 		auto terminal = parseTerminal();
 		return terminal ? std::move(terminal) : std::make_unique<UnitNode>();
 	}
-
-	return nullptr;
 }
 
 // ===== LaTeX 심볼 인식 함수들 =====
@@ -905,25 +892,10 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMatrixEnvironment(const std::st
 		auto row = std::make_unique<ArrayLiteralNode>();
 
 		// 첫 번째 셀 파싱
-		auto cell = parseExpr();
-		if (!cell) {
-			throw std::runtime_error("Expected matrix cell expression in \\begin{" + envType + "}");
-		}
-		row->elements.push_back(std::move(cell));
-
-		// 나머지 셀 파싱 (& 구분자)
+		row->elements.push_back(parseExpr());
 		while (match(TokenType::OPERATOR, "&")) {
-			cell = parseExpr();
-			if (!cell) {
-				throw std::runtime_error("Expected matrix cell expression after '&' in \\begin{" + envType + "}");
-			}
-			row->elements.push_back(std::move(cell));
+			row->elements.push_back(parseExpr());
 		}
-
-		if (row->elements.empty()) {
-			throw std::runtime_error("Empty matrix row in \\begin{" + envType + "}");
-		}
-
 		matrix->elements.push_back(std::move(row));
 
 		// 행 구분자 \\ 확인 (연속 OPERATOR '\' 토큰 두 개)
@@ -934,15 +906,6 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMatrixEnvironment(const std::st
 			continue;
 		}
 
-		// \\ 가 LaTeX 명령어로 처리되는 경우
-		{
-			std::string cmd = tryPeekLatexCommand();
-			if (cmd == "\\") {
-				advance(); // consume '\'
-				advance(); // consume '\\'
-				continue;
-			}
-		}
 
 		// \end 확인 (행 구분자 없이 마지막 행)
 		{

@@ -11,14 +11,13 @@ bool Parser::isAtEnd() const {
 }
 
 const Token& Parser::peek(int pos) const {
-	if (pos < 0)
-		return tokens[position];
-	else if (position + pos < tokens.size())
-		return tokens[position + pos];
-	else {
-		// END_OF_FILE
-		return tokens[tokens.size() - 1];
-	}
+    const auto offset = pos < 0 ? 0u : static_cast<size_t>(pos);
+    if (position < tokens.size() && offset < tokens.size() - position)
+        return tokens[position + offset];
+    if (!tokens.empty() && tokens.back().type == TokenType::END_OF_FILE)
+        return tokens.back();
+    static const Token end{TokenType::END_OF_FILE, "", 0, 0};
+    return end;
 }
 
 const Token& Parser::advance() {

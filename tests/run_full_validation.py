@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--bootstrap", type=Path, help="directory containing the four bootstrap executables")
     parser.add_argument("--llvm-as", default="llvm-as")
     parser.add_argument("--coverage", type=Path, help="instrumented compiler with its runtime")
+    parser.add_argument("--frontend-tests", type=Path, help="instrumented frontend tests, require full frontend branch coverage")
     parser.add_argument("--reports", type=Path, default=ROOT / ".worklog/validation-reports")
     parser.add_argument("--max-missed", type=int)
     parser.add_argument("--require-verifier", action="store_true", help="require successful Z3 fixture execution")
@@ -27,6 +28,8 @@ def main():
         parser.error("--strict requires --bootstrap")
     if args.max_missed is not None and not args.coverage:
         parser.error("--max-missed requires --coverage")
+    if args.frontend_tests and not args.coverage:
+        parser.error("--frontend-tests requires --coverage")
     pair = [args.native.resolve(strict=True), args.selfhost.resolve(strict=True)]
     reports = args.reports.resolve()
     failures = []
@@ -43,7 +46,11 @@ def main():
         reports.mkdir(exist_ok=True, parents=True)
         profile = reports / "coverage.profdata"
         binary = args.coverage.resolve(strict=True)
-        if run("collect_branch_coverage.py", binary, profile, "--emit-ir", "--extended"):
+        units = ["--frontend-tests", args.frontend_tests.resolve(strict=True)] if args.frontend_tests else []
+        if run("collect_branch_coverage.py", binary, profile, "--emit-ir", "--extended", *units):
+            if units:
+                run("check_branch_coverage.py", binary, profile, "--report", reports / "frontend.json",
+                    "--max-missed", "0")
             limit = [] if args.max_missed is None else ["--max-missed", str(args.max_missed)]
             run("check_branch_coverage.py", binary, profile, "--report", reports / "branches.json",
                 "--sources", *SOURCES, *BACKEND, *limit)

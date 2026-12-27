@@ -162,7 +162,7 @@ size_t parseRepetition(const std::vector<Token>& tokens, size_t dollar, size_t e
         out.op = tokens[i].value;
         return i + 1;
     }
-    if (i + 1 < end && !isOpenDelimiter(tokens[i]) && !isCloseDelimiter(tokens[i]) && isRepeatOp(tokens[i + 1])) {
+    if (i + 1 < end && !isOpenDelimiter(tokens[i]) && isRepeatOp(tokens[i + 1])) {
         out.hasSeparator = true;
         out.separator = tokens[i];
         out.op = tokens[i + 1].value;
@@ -221,7 +221,6 @@ std::vector<Node> parseTree(const std::vector<Token>& tokens, size_t begin, size
         }
         if (isOpenDelimiter(t)) {
             size_t close = matchingClose(tokens, i);
-            if (close >= end) throw MacroError("unclosed '" + t.value + "'", t.line, t.column);
             Node node;
             node.kind = Node::Kind::Group;
             node.tok = t;
@@ -231,9 +230,6 @@ std::vector<Node> parseTree(const std::vector<Token>& tokens, size_t begin, size
             nodes.push_back(std::move(node));
             i = close + 1;
             continue;
-        }
-        if (isCloseDelimiter(t)) {
-            throw MacroError("unexpected '" + t.value + "'", t.line, t.column);
         }
         Node node;
         node.tok = t;
@@ -435,7 +431,7 @@ bool registerTypedModule(const std::string& source) {
     auto tokens = Lexer(source).tokenize();
     bool found = false;
     bool onlyTyped = true;
-    for (size_t i = 0; i < tokens.size() && tokens[i].type != TokenType::END_OF_FILE;) {
+    for (size_t i = 0; tokens.at(i).type != TokenType::END_OF_FILE;) {
         if (typedStart(tokens, i)) {
             i = collectTyped(tokens, i);
             found = true;
@@ -536,8 +532,9 @@ private:
             return matchVar(n, pos, end, b);
         case Node::Kind::Rep:
             return matchRep(n, pos, end, b);
+        default:
+            return fail(pos, "invalid macro pattern node");
         }
-        return false;
     }
 
     bool matchVar(const Node& n, size_t& pos, size_t end, Bindings& b) {
@@ -629,8 +626,8 @@ private:
         case FragmentKind::Item: return "item";
         case FragmentKind::Literal: return "literal";
         case FragmentKind::TT: return "token tree";
+        default: return "valid macro fragment";
         }
-        return "fragment";
     }
 };
 
@@ -647,10 +644,7 @@ const Binding* lookup(const Bindings& b, const std::string& name, const std::vec
     const Binding* binding = &it->second;
     for (size_t idx : path) {
         if (binding->leaf) break;
-        if (idx >= binding->reps.size()) return nullptr;
-        auto inner = binding->reps[idx].find(name);
-        if (inner == binding->reps[idx].end()) return nullptr;
-        binding = &inner->second;
+        binding = &binding->reps.at(idx).at(name);
     }
     return binding;
 }
@@ -702,16 +696,8 @@ void transcribe(const std::vector<Node>& nodes, const Bindings& b, std::vector<s
             collectVarNames(n.children, names);
             long count = -1;
             for (const auto& name : names) {
-                auto it = b.find(name);
-                if (it == b.end()) continue;
-                const Binding* binding = &it->second;
-                bool found = true;
-                for (size_t idx : path) {
-                    if (binding->leaf) break;
-                    if (idx >= binding->reps.size()) { found = false; break; }
-                    binding = &binding->reps[idx].at(name);
-                }
-                if (!found || binding->leaf) continue;
+                const Binding* binding = lookup(b, name, path);
+                if (!binding || binding->leaf) continue;
                 long c = static_cast<long>(binding->reps.size());
                 if (count >= 0 && c != count) {
                     throw MacroError("metavariables in one repetition repeat a different number of times",
@@ -730,6 +716,8 @@ void transcribe(const std::vector<Node>& nodes, const Bindings& b, std::vector<s
             }
             break;
         }
+        default:
+            throw MacroError("invalid macro body node", ctx.line, ctx.column);
         }
     }
 }
@@ -891,11 +879,6 @@ bool expandBuiltin(const std::string& name, const std::vector<Token>& input, con
     return false;
 }
 
-bool isBuiltinName(const std::string& name) {
-    return name == "stringify" || name == "line" || name == "column" || name == "file" || name == "concat" ||
-        name == "compile_error" || name == "ident_concat" || name == "quote";
-}
-
 void resolveIdentConcat(std::vector<Token>& tokens, const Token& callSite, int expansion) {
     for (size_t i = 0; i + 2 < tokens.size(); ++i) {
         if (tokens[i].type != TokenType::IDENTIFIER || baseName(tokens[i].value) != "ident_concat") continue;
@@ -932,8 +915,7 @@ std::vector<Token> expand(const MacroDef& def, const std::vector<Token>& rawInpu
     }
     int expansion = pushExpansion(def.name, callSite, callExpansion);
     std::vector<Token> out;
-    if (def.rules.empty() && isBuiltinName(def.name)) {
-        expandBuiltin(def.name, input, callSite, expansion, out);
+    if (def.rules.empty() && expandBuiltin(def.name, input, callSite, expansion, out)) {
         return out;
     }
     std::vector<std::string> failures;
@@ -1057,7 +1039,7 @@ std::string formatExpanded(const std::vector<Token>& tokens) {
         else {
             char last = out.back();
             bool attachLeft = piece == "," || piece == ";" || piece == ")" || piece == "]" || piece == "." || piece == ":" ||
-                piece == "!" && i > 0 && tokens[i - 1].type == TokenType::IDENTIFIER ||
+                piece == "!" && tokens[i - 1].type == TokenType::IDENTIFIER ||
                 (piece == "(" || piece == "[") && (std::isalnum(static_cast<unsigned char>(last)) || last == '_' ||
                                                    last == '\'' || last == ')' || last == ']' || last == '!');
             bool attachRight = last == '(' || last == '[' || last == '.';

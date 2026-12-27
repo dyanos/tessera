@@ -1,4 +1,5 @@
 #include "macro_proc.h"
+#include "macro_proc_internal.h"
 
 #include "all_ast.h"
 #include "lexer.h"
@@ -72,6 +73,14 @@ bool validIndex(Stream* s, int32_t i) {
 void pushToken(Stream* s, const Token& t, int origin) {
     s->tokens.push_back(t);
     s->origin.push_back(origin);
+}
+
+}
+
+namespace detail {
+
+std::map<std::string, uint64_t>& procEntries() {
+    return state().entries;
 }
 
 int64_t tess_ts_new() { return newStream(); }
@@ -194,6 +203,8 @@ void tess_ts_error(const char* message, int64_t h, int32_t i) {
     if (st.failed) return;
     st.failed = true;
     st.errorMessage = message ? message : "procedural macro failed";
+    st.errorLine = 0;
+    st.errorColumn = 0;
     Stream* s = stream(h);
     if (validIndex(s, i)) {
         st.errorLine = s->tokens[static_cast<size_t>(i)].line;
@@ -335,6 +346,12 @@ std::vector<Token> invokeProc(const MacroDef& def, const std::vector<Token>& arg
     return out;
 }
 
+const char* readProcList(ProcList list, const std::string& irPath, std::string& error) {
+    const char* manifest = list ? list() : nullptr;
+    if (!manifest) error = "macro module " + irPath + " has no macro list";
+    return manifest;
+}
+
 }
 
 std::vector<std::string>& procModulePaths() {
@@ -343,6 +360,7 @@ std::vector<std::string>& procModulePaths() {
 }
 
 bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbol, std::string& error) {
+    using namespace detail;
     LLVMLinkInMCJIT();
     llvm::InitializeNativeTarget();
     llvm::InitializeNativeTargetAsmPrinter();
@@ -357,7 +375,7 @@ bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbo
         return false;
     }
 
-    std::vector<std::pair<std::string, void*>> mappings;
+    std::vector<std::pair<llvm::Function*, void*>> mappings;
     std::string listSymbol;
     std::map<std::string, std::string> wrapperSymbols;
     for (llvm::Function& function : *module) {
@@ -370,7 +388,7 @@ bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbo
             else address = runtimeSymbol(name);
             if (address) {
                 llvm::sys::DynamicLibrary::AddSymbol(name, address);
-                mappings.emplace_back(name, address);
+                mappings.emplace_back(&function, address);
             }
             continue;
         }
@@ -395,19 +413,16 @@ bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbo
         return false;
     }
     st.engines.emplace_back(engine);
-    for (const auto& [name, address] : mappings) {
-        if (llvm::GlobalValue* symbol = engine->FindFunctionNamed(name)) engine->addGlobalMapping(symbol, address);
+    for (const auto& [symbol, address] : mappings) {
+        engine->addGlobalMapping(symbol, address);
     }
     engine->finalizeObject();
     engine->runStaticConstructorsDestructors(false);
 
-    using ListFn = const char* (*)();
-    auto list = reinterpret_cast<ListFn>(engine->getFunctionAddress(listSymbol));
-    if (!list) {
-        error = "macro module " + irPath + " has no macro list";
-        return false;
-    }
-    std::istringstream lines(list());
+    auto list = reinterpret_cast<ProcList>(engine->getFunctionAddress(listSymbol));
+    const char* manifest = readProcList(list, irPath, error);
+    if (!manifest) return false;
+    std::istringstream lines(manifest);
     std::string line;
     while (std::getline(lines, line)) {
         if (line.size() < 3 || line[1] != ':') continue;

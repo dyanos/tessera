@@ -9,6 +9,10 @@
 #include "operator_groups.h"
 
 class ClassBodyNode;
+class ObjectDeclarationNode;
+class ClassDeclarationNode;
+class AttributeNode;
+class ImportNode;
 class FunctionDeclarationNode;
 struct FunctionMetadata;
 class VariableDeclarationNode;
@@ -32,6 +36,7 @@ public:
     std::vector<std::string> inheritedTemplateTypeParams;
 
 private:
+    friend struct ParserTestAccess;
     struct SyntaxError : std::runtime_error { using std::runtime_error::runtime_error; };
     bool recoverErrors = false;
     size_t syntaxErrors = 0;
@@ -97,17 +102,17 @@ private:
 	std::unique_ptr<ASTNode> parseTopStatement();
     std::vector<std::string> parseTemplateParameters();
 
-    std::unique_ptr<ASTNode> parseAnnotationStatement();
+    std::unique_ptr<AttributeNode> parseAnnotationStatement();
 	std::unique_ptr<ASTNode> parseAnnotationExpression();
-	std::unique_ptr<ASTNode> parseImportStatement();
-	std::unique_ptr<ASTNode> parseClassDeclaration(bool isExternal=false);
+	std::unique_ptr<ImportNode> parseImportStatement();
+	std::unique_ptr<ClassDeclarationNode> parseClassDeclaration(bool isExternal=false);
     std::unique_ptr<ClassBodyNode> parseClassBody();
     std::vector<std::string> classScopes;
     std::unordered_set<std::string> nestedTypeNames;
     std::vector<std::unique_ptr<ASTNode>> nestedDeclarations;
     void collectNestedTypeNames();
     std::string parseTypeName();
-    std::unique_ptr<ASTNode> parseObjectDeclaration(bool isExternal=false);
+    std::unique_ptr<ObjectDeclarationNode> parseObjectDeclaration(bool isExternal=false);
 
 
     std::unique_ptr<ASTNode> parseStatement();
@@ -134,13 +139,11 @@ private:
     std::unique_ptr<ASTNode> parseInlineMathLatex();
     std::unique_ptr<ASTNode> parseBlockMathLatex();
     std::unique_ptr<ASTNode> parseLatexCommand();
-    std::unique_ptr<ASTNode> parseAssignmentExpression();
 	std::unique_ptr<ASTNode> parsePrimaryExpression();
 	std::unique_ptr<ASTNode> parseStringBuildExpression();
 	std::unique_ptr<ASTNode> parseComparisonExpression();
     std::unique_ptr<ASTNode> parseShiftExpression(const std::string& parent = {});
 	std::unique_ptr<ASTNode> parseEqualityExpression();
-    std::unique_ptr<ASTNode> parseConditionExpression();
 	std::unique_ptr<ASTNode> parseAndExpression();
 	std::unique_ptr<ASTNode> parseOrExpression();
 	std::unique_ptr<ASTNode> parseXorExpression();
@@ -166,7 +169,6 @@ private:
 
     std::vector<std::unique_ptr<ASTNode>> parseCallParameterList();
     std::vector<std::unique_ptr<ParameterNode>> parseParameterList(bool constructor = false);
-    std::unique_ptr<ParameterNode> parseParameter();
     std::unique_ptr<Type> parseType();
     std::unique_ptr<Type> parseTypePrimary();
     std::unique_ptr<BlockNode> parseBlock();

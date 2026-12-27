@@ -17,7 +17,9 @@ number, UTF-8 and interpolation scanner headers.
 sources="lexer number_literal identifier_utf8 interpolation parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
 python tests/collect_branch_coverage.py path/to/tess .worklog/baseline.profdata --emit-ir --extended --baseline
 python tests/check_branch_coverage.py path/to/tess .worklog/baseline.profdata --report .worklog/baseline.json --sources $sources
-python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata --emit-ir --extended
+cmake --build build --target tess-frontend-tests
+python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata --emit-ir --extended --frontend-tests path/to/tess-frontend-tests
+python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/frontend.json --max-missed 0
 python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/branches.json --sources $sources
 ```
 
@@ -31,7 +33,15 @@ negative cases require exit code 1, the specified diagnostic fragment and
 no IR output. Positive fixtures must emit nonempty IR that exits with code
 zero. The execution profiles are kept separate from compilation counters.
 The console alias fixture compiles the input functions without reading stdin.
-Memory-region probes contain invalid declarations only.
+CLI memory-region probes contain invalid declarations only. The unit tests
+parse valid regions without accessing memory.
+
+Build both targets from the same instrumented `tess_passes` objects. The
+collector runs the unit executable in the repository root so it can load the
+LLVM IR fixtures. It requires a successful exit and a fresh raw profile.
+The full validation runner also accepts `--coverage path/to/tess` together
+with `--frontend-tests path/to/tess-frontend-tests` to enforce zero missed
+front-end outcomes independently of the combined report.
 
 ## Lexer regression check
 
@@ -55,31 +65,37 @@ in a plain, `u` or `U` string must report the opening token and its position.
 | `identifier_utf8` | 44 | 44 |
 | `number_literal` | 114 | 114 |
 
-The current front end covers 4,255 of 4,666 outcomes
-(91.19%). The combined report covers 10,553
-of 13,798 (76.48%). These counts describe this
-build and test corpus. They do not prove that every input is handled correctly.
+## Front-end outcomes
 
-## Remaining front-end outcomes
+The extended CLI corpus and the [direct API tests](../tests/coverage/frontend_unit.cpp)
+together exercised 4,492 of 4,492 branch outcomes across the twelve tracked
+front-end sources. The four scanner sources above contribute 444 outcomes.
 
-| Source | Observed | Total | Missed |
-| --- | ---: | ---: | ---: |
-| `macro_expander` | 711 | 820 | 109 |
-| `parser` | 607 | 676 | 69 |
-| `macro_proc` | 199 | 252 | 53 |
-| `Expression` | 870 | 922 | 52 |
-| `macro_parser` | 170 | 214 | 44 |
-| `LatexMathEqParser` | 550 | 585 | 35 |
-| `Statement` | 514 | 547 | 33 |
-| `Declaration` | 190 | 206 | 16 |
+| Source | Observed | Total |
+| --- | ---: | ---: |
+| `macro_expander` | 782 | 782 |
+| `parser` | 622 | 622 |
+| `macro_proc` | 254 | 254 |
+| `Expression` | 902 | 902 |
+| `macro_parser` | 214 | 214 |
+| `LatexMathEqParser` | 549 | 549 |
+| `Statement` | 535 | 535 |
+| `Declaration` | 190 | 190 |
 
-The previous build at `2fe58fb` missed 572 outcomes. The changed parser
-and macro checks brought the denominator from 4,654 to 4,666. Of the
-411 remaining review entries, 42 describe conditions never reached, 347
-identify a missing direction and 22 share a source location. All remain
-in the counts. The profile measures the instrumented C++ front end.
-Use the [grammar suite](grammar-coverage.md) to compare the drivers
-and test the Tessera-specific inspection modes separately.
+At `fc18054` the same source list recorded 4,255 of 4,666 outcomes.
+Removing duplicate parsing paths and using concrete declaration return types
+changed the number of branch outcomes. No files or branch locations were
+excluded from the previous measurement scope. The tests also exercise
+partial token streams, macro fragments, parser recovery, synthetic ASTs and
+failed macro loads. These paths may be unreachable through the CLI alone.
+
+Including the type checker and seven code generation files gives 10,791 of
+13,624 outcomes (79.21%) in the combined report.
+
+The 100% measurement applies to the instrumented shared C++ front end. It
+does not measure the Tessera driver, prove semantic correctness, or cover
+all possible branch combinations. Use the [grammar suite](grammar-coverage.md)
+to compare compiler behavior.
 
 ## Historical comparison at `5155f17`
 

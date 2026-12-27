@@ -325,20 +325,6 @@ std::unique_ptr<Type> Parser::parseTypePrimary() {
 
 		return baseType;
 	}
-	else if (match(TokenType::OPERATOR, "(")) {
-		// ?⑥닔 ????뚯떛
-		std::vector<std::unique_ptr<Type>> paramTypes;
-		if (!check(TokenType::OPERATOR, ")")) {
-			do {
-				auto paramType = parseType();
-				paramTypes.push_back(std::move(paramType));
-			} while (match(TokenType::OPERATOR, ","));
-		}
-		expect(TokenType::OPERATOR, ")");
-		expect(TokenType::OPERATOR, "=>");
-		auto returnType = parseType();
-		return std::make_unique<FunctionType>(paramTypes, returnType);
-	}
 	else {
 		error("Expected type after ':'");
 		return std::make_unique<UnknownType>();
@@ -435,10 +421,6 @@ std::unique_ptr<ASTNode> Parser::parseEnumDeclaration() {
 		const bool isOverride = match(TokenType::KEYWORD, "override");
 		expect(TokenType::KEYWORD, "def");
 		auto method = parseFunctionDeclaration();
-		if (!method) {
-			error("Expected a method in enum '" + node->name + "'");
-			return nullptr;
-		}
 		method->isOverride = isOverride;
 		node->methods.push_back(std::move(method));
 	}
@@ -574,7 +556,7 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		return nullptr;
 	}
 
-	std::unique_ptr<ASTNode> attributeNode = parseAnnotationStatement();
+	auto attributeNode = parseAnnotationStatement();
 
 	// Handle template declarations
 	if (match(TokenType::KEYWORD, "template")) {
@@ -597,11 +579,7 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		}
 		else if (match(TokenType::KEYWORD, "struct")) {
 			auto structNode = parseClassDeclaration();
-			if (structNode) {
-				if (auto* classNode = dynamic_cast<ClassDeclarationNode*>(structNode.get())) {
-					classNode->isStruct = true;
-				}
-			}
+			structNode->isStruct = true;
 			templateNode->declaration = std::move(structNode);
 		}
 		else {
@@ -627,7 +605,8 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 	const auto marker = peek();
 	bool isConstexpr = false;
 	if (check(TokenType::KEYWORD, "constexpr") && peek(1).value != "(") {
-		if (peek(1).value != "val" && peek(1).value != "var" && peek(1).value != "def")
+        if (peek(1).type != TokenType::KEYWORD ||
+            (peek(1).value != "val" && peek(1).value != "var" && peek(1).value != "def"))
 			error("Expected def, val or var after constexpr");
 		isConstexpr = true;
 		advance();
@@ -656,10 +635,6 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		}
 	}
 
-	if (isAsyncFunction && !check(TokenType::KEYWORD, "def")) {
-		error("'async' modifier is only valid on function declarations");
-	}
-
 	std::unique_ptr<ASTNode> node = nullptr;
 	if (match(TokenType::KEYWORD, "import")) {
 		if (isExternal) {
@@ -671,47 +646,28 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		}
 
         const auto token = previous();
-        node = parseImportStatement();
-        if (auto* importNode = dynamic_cast<ImportNode*>(node.get());
-            importNode && importNode->path == std::vector<std::string>{"std", "memory"}) {
+        auto importNode = parseImportStatement();
+        if (importNode->path == std::vector<std::string>{"std", "memory"}) {
             const auto source = sourceLocationOf(token.line);
             if (token.expansion || !tessmem::compilation.directImports.count({source.file, source.line}))
                 error("std.memory requires a direct standard library import");
             tessmem::compilation.imports.insert(source.file);
             return nullptr;
         }
-	}
-	else if (match(TokenType::KEYWORD, "class")) {
-		node = parseClassDeclaration(isExternal);
-
-		ClassDeclarationNode* classNode = dynamic_cast<ClassDeclarationNode*>(node.get());
-		if (!classNode) {
-			error("Expected class declaration node");
-			return nullptr;
-		}
-		classNode->isExternal = isExternal;
-	}
-	else if (match(TokenType::KEYWORD, "struct")) {
-		node = parseClassDeclaration(isExternal);
-
-		ClassDeclarationNode* classNode = dynamic_cast<ClassDeclarationNode*>(node.get());
-		if (!classNode) {
-			error("Expected struct declaration node");
-			return nullptr;
-		}
-		classNode->isExternal = isExternal;
-		classNode->isStruct = true;
-	}
-	else if (match(TokenType::KEYWORD, "object")) {
-		node = parseObjectDeclaration(isExternal);
-
-		ObjectDeclarationNode* objectNode = dynamic_cast<ObjectDeclarationNode*>(node.get());
-		if (!objectNode) {
-			error("Expected object declaration node");
-			return nullptr;
-		}
-		objectNode->isExternal = isExternal;
-	}
+        node = std::move(importNode);
+    }
+    else if (match(TokenType::KEYWORD, "class") || match(TokenType::KEYWORD, "struct")) {
+        const bool isStruct = previous().value == "struct";
+        auto declaration = parseClassDeclaration(isExternal);
+        declaration->isExternal = isExternal;
+        declaration->isStruct = isStruct;
+        node = std::move(declaration);
+    }
+    else if (match(TokenType::KEYWORD, "object")) {
+        auto declaration = parseObjectDeclaration(isExternal);
+        declaration->isExternal = isExternal;
+        node = std::move(declaration);
+    }
 	else if (match(TokenType::KEYWORD, "def")) {
         const bool isOperator = check(TokenType::KEYWORD, "operator");
 		auto targetNode = parseFunctionDeclaration(isExternal);
@@ -724,29 +680,19 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 		node = std::move(targetNode);
 	}
 	else {
-		if (isUnsafeFunction) {
-			error("Expected 'def' after 'unsafe' at top level");
-		}
-		// constexpr can precede val/var in top-level statements
-		if (isConstexpr) {
-			if (match(TokenType::KEYWORD, "val") || match(TokenType::KEYWORD, "var")) {
-				bool isMutable = previous().value == "var";
-				auto varDecl = parseVariableDeclaration(isMutable);
-				varDecl->isConstexpr = isConstexpr;
-				if (isConstexpr) varDecl->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};
-				match(TokenType::OPERATOR, ";");
-				return varDecl;
-			}
-		}
+        if (isConstexpr) {
+            const bool isMutable = advance().value == "var";
+            auto varDecl = parseVariableDeclaration(isMutable);
+            varDecl->isConstexpr = true;
+            varDecl->mandatory = {marker.line, marker.column, marker.line, marker.column + 9};
+            match(TokenType::OPERATOR, ";");
+            return varDecl;
+        }
 		return parseStatement();
 	}
 
 	if (attributeNode) {
-		auto* attrNode = dynamic_cast<AttributeNode*>(attributeNode.get());
-		if (!attrNode) {
-			error("Expected attribute node");
-			return nullptr;
-		}
+        auto* attrNode = attributeNode.get();
 		attrNode->target = std::move(node);
 		// `[@Intrinsic] external def name(...)` enables the compiler intrinsic `name` (see intrinsics.h).
 		if (auto* function = dynamic_cast<FunctionDeclarationNode*>(attrNode->target.get())) {
@@ -765,30 +711,12 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
 }
 
 std::unique_ptr<ASTNode> Parser::parseAnnotationExpression() {
-	if (match(TokenType::IDENTIFIER) || match(TokenType::KEYWORD)) {
-		auto identifierNode = std::make_unique<IdentifierNode>(previous().value);
-		if (!match(TokenType::OPERATOR, "(")) {
-			return identifierNode;
-		}
-		else {
-			auto callNode = std::make_unique<FunctionCallNode>();
-			callNode->functionName = identifierNode->value;
-			callNode->arguments = parseCallParameterList();
-			return callNode;
-		}
-	}
-	else if (match(TokenType::STRING_LITERAL)) {
-		auto stringNode = std::make_unique<ValueNode>(previous().value, previous().type);
-		return stringNode;
-	}
-	else if (match(TokenType::INTEGER_LITERAL)) {
-		auto intNode = std::make_unique<ValueNode>(previous().value, previous().type);
-		return intNode;
-	}
-	else {
-		error("Expected simple expression in attribute");
-		return nullptr;
-	}
+    auto name = advance().value;
+    if (!match(TokenType::OPERATOR, "(")) return std::make_unique<IdentifierNode>(name);
+    auto call = std::make_unique<FunctionCallNode>();
+    call->functionName = std::move(name);
+    call->arguments = parseCallParameterList();
+    return call;
 }
 
 std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
@@ -824,9 +752,7 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 		else if (match(TokenType::KEYWORD, "override")) {
 			expect(TokenType::KEYWORD, "def");
 			auto method = parseFunctionDeclaration();
-			if (method) {
-				method->isOverride = true;
-			}
+			method->isOverride = true;
 			classBody->methods.push_back(std::move(method));
             match(TokenType::OPERATOR, ";");
 		}
@@ -852,8 +778,7 @@ std::unique_ptr<ClassBodyNode> Parser::parseClassBody() {
 // One call argument. `name = value` is a named argument, matched to a parameter by name before
 // type checking (default_arguments.cpp).
 std::unique_ptr<ASTNode> Parser::parseCallArgument() {
-	if (check(TokenType::IDENTIFIER) && position + 1 < tokens.size() &&
-		tokens[position + 1].type == TokenType::OPERATOR && tokens[position + 1].value == "=") {
+    if (check(TokenType::IDENTIFIER) && peek(1).type == TokenType::OPERATOR && peek(1).value == "=") {
 		auto named = std::make_unique<AssignmentExpressionNode>();
 		named->line = peek().line;
 		named->column = peek().column;
@@ -913,22 +838,6 @@ std::vector<std::unique_ptr<ParameterNode>> Parser::parseParameterList(bool cons
 	}
 
 	return parameters;
-}
-
-std::unique_ptr<ParameterNode> Parser::parseParameter() {
-	if (match(TokenType::IDENTIFIER)) {
-		std::string paramName = previous().value;
-		expect(TokenType::OPERATOR, ":");
-		std::unique_ptr<Type> paramType = parseType();
-		auto param = std::make_unique<ParameterNode>();
-		param->name = paramName;
-		param->type = paramType ? paramType->clone() : std::make_unique<UnknownType>();
-		return param;
-	}
-	else {
-		error("Expected parameter name");
-		return nullptr;
-	}
 }
 
 std::vector<std::unique_ptr<ASTNode>> Parser::parseArgumentList() {

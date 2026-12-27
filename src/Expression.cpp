@@ -26,10 +26,6 @@ std::string lowerAscii(std::string value) {
 }
 
 std::string mapSystemPathToBuiltin(const std::vector<std::string>& pathComponents) {
-    if (pathComponents.empty()) {
-        return "";
-    }
-
     auto equalsPath = [&](std::initializer_list<const char*> parts) {
         if (pathComponents.size() != parts.size()) return false;
         size_t index = 0;
@@ -222,32 +218,29 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 			const bool stackTensor = pathComponents.front() == "Tensor";
 			bool isTemplateCall = false;
 			// Try to parse template arg list followed by '>' and '('
-			auto firstType = parseTemplateArgumentAsType();
-			if (firstType && firstType->getKind() != Type::Kind::UNKNOWN) {
-				typeArgs.push_back(std::move(firstType));
-				while (match(TokenType::OPERATOR, ",")) {
-					typeArgs.push_back(parseAllocationTypeArgument(stackTensor));
+			typeArgs.push_back(parseTemplateArgumentAsType());
+			while (match(TokenType::OPERATOR, ",")) {
+				typeArgs.push_back(parseAllocationTypeArgument(stackTensor));
+			}
+			if (match(TokenType::OPERATOR, ">")) {
+				if (match(TokenType::OPERATOR, "(")) {
+					isTemplateCall = true;
 				}
-				if (match(TokenType::OPERATOR, ">")) {
+				else if (check(TokenType::OPERATOR, ".") && peek(1).type == TokenType::IDENTIFIER) {
+					// `Option<Int>.None`, `Result<Int, String>.Ok(1)`: a variant of a generic enum.
+					advance();  // '.'
+					discardTokenPosition();
+					auto construct = std::make_unique<EnumConstructNode>();
+					construct->enumName = pathComponents[0];
+					construct->variantName = advance().value;
+					construct->typeArguments = std::move(typeArgs);
+					construct->qualified = true;
+					construct->line = previous().line;
+					construct->column = previous().column;
 					if (match(TokenType::OPERATOR, "(")) {
-						isTemplateCall = true;
+						construct->arguments = parseCallParameterList();
 					}
-					else if (check(TokenType::OPERATOR, ".") && peek(1).type == TokenType::IDENTIFIER) {
-						// `Option<Int>.None`, `Result<Int, String>.Ok(1)`: a variant of a generic enum.
-						advance();  // '.'
-						discardTokenPosition();
-						auto construct = std::make_unique<EnumConstructNode>();
-						construct->enumName = pathComponents[0];
-						construct->variantName = advance().value;
-						construct->typeArguments = std::move(typeArgs);
-						construct->qualified = true;
-						construct->line = previous().line;
-						construct->column = previous().column;
-						if (match(TokenType::OPERATOR, "(")) {
-							construct->arguments = parseCallParameterList();
-						}
-						return construct;
-					}
+					return construct;
 				}
 			}
 			if (isTemplateCall) {
@@ -491,15 +484,6 @@ std::unique_ptr<ASTNode> Parser::parseSimpleExpressionBody() {
 	return expr;
 }
 
-std::unique_ptr<ASTNode> Parser::parseAssignmentExpression() {
-	if (match(TokenType::OPERATOR, "=")) {
-		return std::make_unique<AssignmentExpressionNode>(parseExpression(), parseExpression());
-	}
-	else {
-		return parseSimpleExpression();
-	}
-}
-
 std::unique_ptr<ASTNode> Parser::parsePrimaryExpression() {
 	if (match(TokenType::KEYWORD, "constexpr")) {
         auto call = std::make_unique<FunctionCallNode>();
@@ -662,16 +646,6 @@ std::unique_ptr<ASTNode> Parser::parseEqualityExpression() {
 	return expr;
 }
 
-std::unique_ptr<ASTNode> Parser::parseConditionExpression() {
-	auto expr = parseEqualityExpression();
-	while (match(TokenType::KEYWORD, "and") || match(TokenType::KEYWORD, "or") || match(TokenType::KEYWORD, "xor")) {
-		std::string op = previous().value;
-		auto rightCopy = requireOperand(parseEqualityExpression(), op);
-		expr = std::make_unique<BinaryExpressionNode>(std::move(expr), op, std::move(rightCopy));
-	}
-	return expr;
-}
-
 std::unique_ptr<ASTNode> Parser::parseOrExpression() {
 	std::unique_ptr<ASTNode> expr = parseAndExpression();
 	while (match(TokenType::KEYWORD, "or") || check(TokenType::IDENTIFIER, "implies")) {
@@ -809,7 +783,7 @@ std::unique_ptr<ASTNode> Parser::parsePostfixExpression() {
                         spec->index = std::move(first);
                     }
                 }
-                if (!accessNode->index && !spec->isSlice && spec->index) {
+                if (!accessNode->index && !spec->isSlice) {
                     accessNode->index = spec->index->clone();
                 }
                 accessNode->indices.push_back(std::move(spec));
@@ -901,7 +875,6 @@ std::unique_ptr<ASTNode> Parser::parseStringBuildExpression() {
     std::unique_ptr<ASTNode> result = std::make_unique<ValueNode>("", TokenType::STRING_LITERAL);
     while (!check(TokenType::OPERATOR, "}") && !isAtEnd()) {
         auto segment = parseExpression();
-        if (!segment) return nullptr;
         result = std::make_unique<BinaryExpressionNode>(std::move(result), "+", std::move(segment));
         match(TokenType::OPERATOR, ";");
     }

@@ -53,6 +53,7 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("profile", type=Path)
     parser.add_argument("--llvm-profdata", default="llvm-profdata")
+    parser.add_argument("--frontend-tests", type=Path)
     parser.add_argument("--emit-ir", action="store_true")
     parser.add_argument("--extended", action="store_true")
     parser.add_argument("--baseline", action="store_true", help="omit targeted probes and macro expansion")
@@ -109,6 +110,12 @@ def main():
                        CSEC_CACHE=str(folder / "cache-expand"))
             check_expansion(source, subprocess.run([binary, "--expand", source], cwd=ROOT, env=env,
                                                    input=b"", capture_output=True, timeout=60))
+        if args.frontend_tests:
+            env = dict(os.environ, LLVM_PROFILE_FILE=str(folder / "frontend.profraw"),
+                       CSEC_CACHE=str(folder / "cache-unit"))
+            subprocess.run([args.frontend_tests.resolve(strict=True)], cwd=ROOT, env=env, check=True, timeout=90)
+            if not (folder / "frontend.profraw").is_file():
+                raise RuntimeError("Missing frontend unit profile")
         print(f"Probes {len(sources)}, rejected {errors}, macro expansions {len(expansions)}")
         args.profile.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([args.llvm_profdata, "merge", "-sparse", *folder.glob("*.profraw"),
