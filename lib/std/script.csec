@@ -1,6 +1,11 @@
 external def csec_script_create(): Long;
 external def csec_script_create_with(level: Int): Long;
 external def csec_script_ready(handle: Long): Int;
+external def csec_script_is_full(handle: Long): Int;
+external def csec_script_bind_object_value(handle: Long, name: String, id: Long, access: Int): Int;
+external def csec_script_bind_object(handle: Long, name: String, fn: (Long) => Long, access: Int): Int;
+external def csec_script_bind_object_int(handle: Long, name: String, fn: (Long) => Int, access: Int): Int;
+external def csec_script_eval_object(handle: Long, expression: String): Long;
 external def csec_script_exec(handle: Long, source: String): Int;
 external def csec_script_bind(handle: Long, name: String, fn: (Int) => Int, access: Int): Int;
 external def csec_script_bind_int2(handle: Long, name: String, fn: (Int, Int) => Int, access: Int): Int;
@@ -32,6 +37,11 @@ def scriptSensitive(): Int = 0
 
 class ScriptEngine(handle: Long) {
     def ready(): Boolean = csec_script_ready(handle) != 0
+    def isFull(): Boolean = csec_script_is_full(handle) != 0
+    def bindObjectValue(name: String, id: Long, access: Int): Boolean = csec_script_bind_object_value(handle, name, id, access) != 0
+    def bindObject(name: String, fn: (Long) => Long, access: Int): Boolean = csec_script_bind_object(handle, name, fn, access) != 0
+    def bindObjectInt(name: String, fn: (Long) => Int, access: Int): Boolean = csec_script_bind_object_int(handle, name, fn, access) != 0
+    def evalObject(expression: String): Long = csec_script_eval_object(handle, expression)
     def exec(source: String): Boolean = csec_script_exec(handle, source) != 0
     def bindSafe(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 1) != 0
     def bindSensitive(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 0) != 0

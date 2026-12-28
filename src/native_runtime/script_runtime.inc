@@ -55,11 +55,12 @@ struct BoundFunction {
 struct Handle {
     std::vector<std::unique_ptr<BoundFunction>> callbacks;
     const Api& api;
+    const bool full;
     TessScriptEngine* engine = nullptr;
     std::string failure;
     std::recursive_mutex mutex;
 
-    Handle(const Api& api, const int* level) : api(api) {
+    Handle(const Api& api, const int* level) : api(api), full(level && *level == TESS_FULL) {
         if (!api.loaded) {
             failure = "Cannot load Tessera.Engine beside System.Native";
             return;
@@ -97,6 +98,10 @@ static int bindTyped(long long id, const char* name, const void* closure, int ac
     auto item = lookup(id);
     if (!item || !item->engine) return 0;
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (!item->full && std::strchr(signature, 'o')) {
+        item->failure = "Object callbacks require Full mode";
+        return 0;
+    }
     if (!item->api.bindTyped) {
         item->failure = "Engine does not support typed callbacks";
         return 0;
@@ -126,6 +131,10 @@ static int bindValue(long long id, const char* name, TessValue value, int access
     auto item = lookup(id);
     if (!item || !item->engine) return 0;
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (value.type == 'o' && (!item->full || value.o <= 0)) {
+        item->failure = "Object bindings require Full mode and a positive ID";
+        return 0;
+    }
     if (!item->api.bindValue) {
         item->failure = "Engine does not support value bindings";
         return 0;
@@ -139,6 +148,10 @@ static T evaluate(long long id, const char* expression, char expected, Read read
     auto item = lookup(id);
     if (!item || !item->engine) return T{};
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (!item->full && expected == 'o') {
+        item->failure = "Object evaluation requires Full mode";
+        return T{};
+    }
     if (!item->api.evalValue) {
         item->failure = "Engine does not support typed evaluation";
         return T{};
@@ -165,6 +178,44 @@ long long csec_script_create_with(int level) {
 int csec_script_ready(long long handle) {
     auto item = csec_script::lookup(handle);
     return item && item->engine ? 1 : 0;
+}
+
+int csec_script_is_full(long long handle) {
+    auto item = csec_script::lookup(handle);
+    return item && item->engine && item->full ? 1 : 0;
+}
+
+int csec_script_bind_object_value(long long handle, const char* name, long long id, int access) {
+    TessValue input{};
+    input.type = 'o';
+    input.o = id;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+int csec_script_bind_object(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "oo",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<long long (*)(void*, long long)>(target.code);
+            out->type = 'o';
+            out->o = fn(target.env, args[0].o);
+            return 1;
+        });
+}
+
+int csec_script_bind_object_int(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "io",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<int (*)(void*, long long)>(target.code);
+            out->type = 'i';
+            out->i = fn(target.env, args[0].o);
+            return 1;
+        });
+}
+
+long long csec_script_eval_object(long long handle, const char* expression) {
+    return csec_script::evaluate<long long>(handle, expression, 'o', [](TessValue v) { return v.o; });
 }
 
 int csec_script_exec(long long handle, const char* source) {

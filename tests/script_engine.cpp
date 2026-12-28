@@ -51,6 +51,32 @@ static void testBindings(TessScriptEngine* e, int level, Player& player) {
           "no partial grants", e);
     check(tess_script_bind_struct(e, "hit", fields, 2, TESS_SAFE) == enabled, "snapshot", e);
     check(tess_script_bind_object(e, "player", &player, members, 3) == enabled, "object", e);
+    bool full = level == TESS_FULL;
+    TessRecord record{fields, 2};
+    TessField nested[] = {{"base", fields[0].value}, {"position", {}}};
+    nested[1].value.type = 'r';
+    nested[1].value.record = &record;
+    check(tess_script_bind_struct(e, "spawn", nested, 2, TESS_SAFE) == full, "nested access", e);
+    check(tess_script_eval_value(e, "spawn.base", &result) == full, "nested group permission", e);
+    check(tess_script_bind_value(e, "map.origin.x", fields[0].value, TESS_SAFE) == full,
+          "nested path permission", e);
+    auto identity = [](void*, const TessValue* args, int32_t, TessValue* out) {
+        *out = args[0];
+        return 1;
+    };
+    check(tess_script_bind_typed(e, "identityOf", "oo", identity, nullptr, TESS_SAFE) == full,
+          "object signature permission", e);
+    check(tess_script_eval_value(e, "player", &result) == full, "object exposure", e);
+    check(tess_script_eval_value(e, "identityOf(player)", &result) == full, "object call", e);
+    if (full) {
+        check(result.type == 'o' && tess_script_object_ptr(e, result.o) == &player, "object identity", e);
+        check(tess_script_exec(e, "val savedActor = identityOf(player);"), "retain object", e);
+        check(tess_script_eval_value(e, "identityOf(savedActor)", &result) &&
+              tess_script_object_ptr(e, result.o) == &player, "retained identity", e);
+        check(!tess_script_eval_value(e, "identityOf(savedActor - savedActor)", &result),
+              "unknown object denied", e);
+    }
+    check(tess_script_eval_value(e, "spawn.position.x", &result) == full, "nested field", e);
     if (!enabled) return;
     check(!tess_script_bind_typed(e, "hit.x=", "vf", members[1].callback, &player, TESS_SAFE),
           "snapshot setter rejected", e);
@@ -58,6 +84,8 @@ static void testBindings(TessScriptEngine* e, int level, Player& player) {
           "duplicate getter", e);
     fields[0].value.f = 0;
     label[0] = 'X';
+    if (full) check(tess_script_eval_value(e, "spawn.position.name", &result) && result.type == 's' &&
+                    !std::strcmp(result.s, "ice: bolt"), "nested copy", e);
     check(!tess_script_bind_typed(e, "badSig", "iv", members[0].callback, &player, TESS_SAFE), "signature", e);
     check(!tess_script_exec(e, "player.damage(4);") && player.hp == 100, "bad arity", e);
     check(tess_script_exec(e, "player.hp = player.hp - 10; player.damage(48, hit.name, hit.x, true);")

@@ -15,3 +15,10 @@
 ## 검증
 
 Windows Debug에서 check-script-engine, tess-selfhost-stage2 --run tests/script_engine.t, tess --leak-check --run tests/script_engine.t를 통과했다. 다른 운영체제는 실행하지 않았다.
+
+## 후속 요청
+
+- 기존에는 단일 단계 필드만 복사하고 등록한 멤버만 호출했다. 중첩 구조체와 객체 자체의 인자 및 반환을 Full에서만 허용하도록 요청받았다.
+- ScriptStruct와 C의 TessRecord를 중첩 경로로 복사한다. C 객체는 엔진의 ID로 원본 포인터를 조회하며 Tessera에서는 Host가 관리하는 양의 ID를 등록한다. 콜백 인자와 결과를 세션에 등록된 ID와 대조한다.
+- Isolated, Restricted, MemoryLimited에서는 중첩 경로와 객체 등록을 차단한다. 기존 단일 단계 멤버 권한은 유지한다. 객체 ID는 워커 직렬화 대상에서 제외한다.
+- Windows Debug에서 check-script-engine, selfhost stage2, --leak-check와 git diff --check를 통과했다. 원본 포인터 일치, 중첩 문자열 복사, 미등록 ID 거부, 세 제한 모드에서 부분 등록 방지를 확인했다.

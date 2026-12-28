@@ -43,6 +43,7 @@ namespace {
 const char* scriptType(char kind) {
     switch (kind) {
         case 'i': return "Int";
+        case 'o': return "Long";
         case 'f': return "Float";
         case 'd': return "Double";
         case 'b': return "Boolean";
@@ -173,7 +174,7 @@ struct Session {
         if (result) {
             auto* value = dynamic_cast<VariableDeclarationNode*>(combined.statements.back().get());
             if (value && value->type) {
-                for (char kind : std::string("ifdbsv"))
+                for (char kind : std::string("ifdbsvo"))
                     if (value->type->getName() == scriptType(kind)) resultKind = kind;
                 if (value->type->isVoidTy()) resultKind = 'v';
             }
@@ -306,6 +307,7 @@ struct Session {
             switch (resultKind) {
                 case 'v': *result = std::monostate{}; break;
                 case 'i': *result = *static_cast<int32_t*>(slot); break;
+                case 'o': *result = *static_cast<int64_t*>(slot); break;
                 case 'f': *result = *static_cast<float*>(slot); break;
                 case 'd': *result = *static_cast<double*>(slot); break;
                 case 'b': *result = *static_cast<uint8_t*>(slot) != 0; break;

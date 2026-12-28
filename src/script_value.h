@@ -9,10 +9,10 @@
 #include <variant>
 
 namespace tess_script {
-using Value = std::variant<std::monostate, int32_t, float, double, bool, std::string>;
+using Value = std::variant<std::monostate, int32_t, float, double, bool, std::string, int64_t>;
 
 inline char kind(const Value& value) {
-    return "vifdbs"[value.index()];
+    return "vifdbso"[value.index()];
 }
 
 template<class T>
@@ -50,6 +50,7 @@ inline Value scalar(char type, uint64_t bits) {
 }
 
 inline std::string encode(const Value& value) {
+    if (kind(value) == 'o') throw std::runtime_error("Host objects require Full mode");
     if (auto text = std::get_if<std::string>(&value)) {
         if (text->size() > 65520 || text->find('\0') != std::string::npos)
             throw std::runtime_error("Invalid script string");

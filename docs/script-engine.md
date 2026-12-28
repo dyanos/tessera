@@ -105,7 +105,22 @@ def main(): Int {
 
 The generated function copies each field in declaration order. Close the session if setup fails since earlier registrations can remain. For a live class, expose a host interface and return closures capturing the interface by value. The [Tessera integration test](../tests/script_engine.t) binds `avatar.hp` for reads, `avatar.hp=` for writes and `avatar.damage` for calls. The script can execute `avatar.hp = 50; avatar.damage(8);` and the host sees 42. Register only the operations the script needs.
 
-These names refer to one registered object or snapshot. The engine translates member access into calls at token level. Use simple assignments as standalone statements. Reserve the binding names and the `tessHost` prefix in script code. Member paths have one level. Whole records cannot be placed in script variables, passed as callback arguments or returned through scalar evaluation. Class members require explicit registration. Full uses a JIT adapter with the host context. Worker modes send the registered name and scalar values over IPC and the host checks the signature and access before dispatch. Neither path assumes matching object memory layouts.
+The engine translates member access into calls at token level. Use simple assignments as standalone statements. Reserve the binding names and the `tessHost` prefix in script code. Class members require explicit registration. Worker modes send registered names and scalar values over IPC. Only Full supports nested paths and object references, even when a binding is marked safe.
+
+### Full mode only
+
+Derive ScriptStruct on each nested type. For example, given the Position declaration above, the following host declaration generates `bindSpawn`. A successful call to `bindSpawn(&engine, "spawn", &spawn, scriptSafe())` makes `spawn.position.x` available in the script. The generated binder checks `engine.isFull()` before publishing any field of a nested struct.
+
+```scala
+[@Derive(ScriptStruct)]
+struct Spawn(rank: Int, position: Position) {}
+```
+
+In C, use a TessField with type `r` and a pointer to a TessRecord in `value.record` inside `tess_script_bind_struct`. The engine copies the leaves. Paths can also be registered directly. Limits are 16 components after the root, 128 bytes for the generated symbol and 256 leaves per C registration. Snapshots expose fields by path and do not transfer record memory.
+
+In Full, `tess_script_bind_object` with a non-null object also binds the root name as a reference. Use the signature tag `o` for arguments or results and access `TessValue.o`. For example, a function registered with `oo` can take and return `player` in `val saved = identityOf(player);`. Resolve the ID with `tess_script_object_ptr(engine, id)` while the host object is alive. The lookup returns null for unknown IDs and application-managed IDs. Only the original registered path has member syntax.
+
+Tessera hosts can use `bindObjectValue("hero", 42, scriptSafe())` with a positive application-managed ID, `bindObject` with a (Long) => Long callback, `bindObjectInt` with a (Long) => Int callback, and `evalObject` to retrieve the ID. Keep the host mapping alive until close. The JIT uses Long for references and checks IDs against the session registry at callback and evaluation boundaries. IDs can be computed in trusted scripts and are not access credentials. The worker protocol does not accept object IDs as a value type.
 
 ## Typed C API
 

@@ -57,6 +57,7 @@ struct TessScriptEngine {
     struct Binding { TessUnary fn; TessContextUnary contextual; void* context; int access; };
     std::map<std::string, Binding> bindings;
     std::map<std::string, TypedBinding> typed;
+    std::map<int64_t, void*> objects;
     Value last;
     std::string callbackError;
     bool busy = false;
@@ -151,6 +152,12 @@ struct TessScriptEngine {
     }
 };
 
+void* tess_script_object_ptr(const TessScriptEngine* engine, int64_t id) {
+    if (!engine || !engine->full) return nullptr;
+    auto it = engine->objects.find(id);
+    return it == engine->objects.end() ? nullptr : it->second;
+}
+
 TessScriptEngine* tess_script_create(void) { return tess_script_create_with(TESS_ISOLATED); }
 
 TessScriptEngine* tess_script_create_with(int level) {
@@ -217,9 +224,29 @@ int tess_script_eval_value(TessScriptEngine* engine, const char* expression, Tes
         bool ok = engine->full ? engine->full->evaluateTyped(expression, engine->last, engine->error)
                                : engine->request(std::string("Q") + expression, nullptr, &engine->last);
         if (!ok || !engine->callbackError.empty()) return false;
+        if (kind(engine->last) == 'o' && !engine->objects.count(std::get<int64_t>(engine->last)))
+            throw Error("Unknown host object result");
         *result = view(engine->last);
         return true;
     });
+}
+
+using Leaves = std::vector<std::pair<std::string, TessValue>>;
+
+static void flatten(const TessField* fields, int32_t count, const std::string& prefix,
+                    bool full, Leaves& leaves, size_t depth = 1) {
+    if (!fields || count < 1 || count > 256 || depth > maxHostFields)
+        throw Error("Invalid host record");
+    for (int32_t i = 0; i < count; ++i) {
+        if (!fields[i].name || !*fields[i].name || leaves.size() >= 256)
+            throw Error("Invalid host record field");
+        auto path = prefix + fields[i].name;
+        const auto& value = fields[i].value;
+        if (value.type == 'r') {
+            if (!full || !value.record) throw Error("Nested records require Full mode");
+            flatten(value.record->fields, value.record->count, path + ".", full, leaves, depth + 1);
+        } else leaves.emplace_back(path, value);
+    }
 }
 
 static int publish(TessScriptEngine* engine, const char* name, void* context, const TessMember* members,
@@ -228,17 +255,41 @@ static int publish(TessScriptEngine* engine, const char* name, void* context, co
         if (!name || count < 1 || count > 256 || (!members && !fields) || (group && !identifier(name)))
             throw Error("Invalid host binding");
         std::map<std::string, TypedBinding> pending;
+        Leaves leaves;
+        if (fields) {
+            if (!engine->allows(access)) throw Error("Host binding denied by isolation policy");
+            if (!group && fields->value.type == 'r') throw Error("Use tess_script_bind_struct for records");
+            flatten(fields, count, "", engine->full != nullptr, leaves);
+            count = static_cast<int32_t>(leaves.size());
+        }
+        std::map<int64_t, void*> additions;
+        if (engine->full && group && members && context) {
+            int64_t key = -1 - static_cast<int64_t>(engine->objects.size());
+            for (auto& entry : engine->objects)
+                if (entry.second == context) { key = entry.first; break; }
+            auto id = bindingName(name, "o", true, true);
+            if (engine->typed.count(id) || engine->bindings.count(name) || engine->typed.count(name))
+                throw Error("Duplicate host object");
+            additions.emplace(key, context);
+            pending.emplace(id, TypedBinding{"o", nullptr, nullptr, TESS_SENSITIVE, key,
+                                            &engine->callbackError, &engine->objects});
+        }
         for (int32_t i = 0; i < count; ++i) {
-            auto member = members ? members[i].name : fields[i].name;
+            auto member = members ? members[i].name : leaves[i].first.c_str();
             if (!member || (group && !*member)) throw Error("Invalid host member");
             auto permission = members ? members[i].access : access;
             if (!engine->allows(permission)) throw Error("Host binding denied by isolation policy");
             if (members && (!members[i].signature || !members[i].callback)) throw Error("Invalid callback");
-            auto value = fields ? copyValue(fields[i].value) : Value{};
+            auto value = fields ? copyValue(leaves[i].second) : Value{};
+            if (kind(value) == 'o') {
+                auto key = std::get<int64_t>(value);
+                if (!engine->full || key <= 0) throw Error("Object IDs require Full mode and positive IDs");
+                additions.emplace(key, nullptr);
+            }
             if (fields && kind(value) == 'v') throw Error("Invalid field value");
             std::string signature = fields ? std::string(1, kind(value)) : members[i].signature;
             auto path = group ? std::string(name) + "." + member : std::string(name);
-            auto id = bindingName(path, signature, fields != nullptr);
+            auto id = bindingName(path, signature, fields != nullptr, engine->full != nullptr);
             auto dot = path.find('.');
             if (dot == path.npos) {
                 if (engine->bindings.count(path) || engine->typed.count(path) ||
@@ -259,7 +310,7 @@ static int publish(TessScriptEngine* engine, const char* name, void* context, co
             }
             if (engine->bindings.count(id) || engine->typed.count(id) ||
                 !pending.emplace(id, TypedBinding{signature, members ? members[i].callback : nullptr,
-                    context, permission, std::move(value), &engine->callbackError}).second)
+                    context, permission, std::move(value), &engine->callbackError, &engine->objects}).second)
                 throw Error("Duplicate host binding");
         }
         std::vector<TypedBinding*> installed;
@@ -275,6 +326,7 @@ static int publish(TessScriptEngine* engine, const char* name, void* context, co
             }
             installed.push_back(&target);
         }
+        engine->objects.merge(additions);
         for (auto* binding : installed) binding->active = true;
         return true;
     });

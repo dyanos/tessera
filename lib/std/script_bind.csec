@@ -8,15 +8,23 @@ def deriveScriptStruct(item: TokenStream): TokenStream {
     val name = item.structName();
     var out = tokens().code("def").callSiteIdent("bind" + name).code("(engine: &").callSiteIdent("ScriptEngine");
     out = out.code(", name: String, value: &").callSiteIdent(name).code(", access: Int): Boolean {");
+    var body = tokens();
+    var nested = false;
     for (i <- 0 until item.fieldCount()) {
         if (!item.fieldHasType(i)) { return item.error("ScriptStruct requires explicit field types", 0); }
         val t = item.fieldType(i);
         val field = item.fieldName(i);
-        if (t != "Int" && t != "Float" && t != "Double" && t != "Boolean" && t != "String") {
+        if (t == "Int" || t == "Float" || t == "Double" || t == "Boolean" || t == "String") {
+            body = body.code("if (!engine.").callSiteIdent("bind" + t + "Value").code("(name +").str("." + field);
+            body = body.code(", value.").callSiteIdent(field).code(", access)) { return false; }");
+        } else if (item.fieldTypeName(i) == t && t != "Long" && t != "Byte" && t != "Short" && t != "Char" && t != "Unit") {
+            nested = true;
+            body = body.code("if (!").callSiteIdent("bind" + t).code("(&engine, name +").str("." + field);
+            body = body.code(", &value.").callSiteIdent(field).code(", access)) { return false; }");
+        } else {
             return item.error("ScriptStruct cannot bind field " + field + " of type " + t, 0);
         }
-        out = out.code("if (!engine.").callSiteIdent("bind" + t + "Value").code("(name +").str("." + field);
-        out = out.code(", value.").callSiteIdent(field).code(", access)) { return false; }");
     }
-    return out.code("return true; }");
+    if (nested) { out = out.code("if (!engine.").callSiteIdent("isFull").code("()) { return false; }"); }
+    return out.append(body).code("return true; }");
 }

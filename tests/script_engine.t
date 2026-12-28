@@ -4,6 +4,37 @@ import macro std.script_bind;
 [@Derive(ScriptStruct)]
 struct Snapshot(id: Int, title: String) {}
 
+[@Derive(ScriptStruct)]
+struct Profile(rank: Int, owner: Snapshot) {}
+
+def passObject(id: Long): Long = id
+
+def objectScore(id: Long): Int {
+    if (id == 42) { return 91; }
+    return 0;
+}
+
+def checkObjects(engine: &ScriptEngine, full: Boolean): Boolean {
+    if (engine.isFull() != full) { return false; }
+    if (engine.bindObjectValue("hero", 42, scriptSafe()) != full) { return false; }
+    if (engine.bindObject("passObject", passObject, scriptSafe()) != full) { return false; }
+    if (engine.bindObjectInt("objectScore", objectScore, scriptSafe()) != full) { return false; }
+    if (full) {
+        return engine.evalObject("passObject(hero)") == 42 && engine.evalInt("objectScore(passObject(hero))") == 91;
+    }
+    return engine.evalObject("passObject(hero)") == 0 && engine.error() != "";
+}
+
+def checkProfile(engine: &ScriptEngine, full: Boolean): Boolean {
+    val profile = new Profile(1, new Snapshot(42, "Ada"));
+    if (bindProfile(&engine, "profile", &profile, scriptSafe()) != full) { return false; }
+    if (full) {
+        return engine.evalInt("profile.rank + profile.owner.id") == 43 && engine.evalString("profile.owner.title") == "Ada";
+    }
+    if (engine.evalInt("profile.rank") != 0 || engine.error() == "") { return false; }
+    return engine.evalInt("profile.owner.id") == 0 && engine.error() != "";
+}
+
 def hostDouble(n: Int): Int = n * 2
 def addInts(a: Int, b: Int): Int = a + b
 def addFloats(a: Float, b: Float): Float = a + b
@@ -82,6 +113,8 @@ def checkBindings(level: Int): Int {
     val stats = new Snapshot(77, "Ada");
     if (!bindSnapshot(&engine, "stats", &stats, safe)) { return 45; }
     if (engine.evalString("stats.title") != "Ada" || engine.evalInt("stats.id") != 77) { return 46; }
+    if (!checkProfile(&engine, level == scriptFull())) { println(engine.error()); return 47; }
+    if (!checkObjects(&engine, level == scriptFull())) { println(engine.error()); return 49; }
     engine.close();
     return 0;
 }
@@ -89,6 +122,8 @@ def checkBindings(level: Int): Int {
 def main(): Int {
     val isolated = newScriptEngine();
     if (!isolated.ready()) { println(isolated.error()); return 1; }
+    if (!checkProfile(&isolated, false)) { return 48; }
+    if (!checkObjects(&isolated, false)) { return 50; }
     if (isolated.bindSafe("doubleIt", hostDouble)) { return 11; }
     if (isolated.bindInt2("add", addInts, scriptSafe())) { return 19; }
     if (!isolated.exec("val base = 6;")) { println(isolated.error()); return 2; }
