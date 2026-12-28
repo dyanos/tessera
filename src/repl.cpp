@@ -3,6 +3,7 @@
 #include "NativeRuntime.h"
 #include "repl_input.h"
 #include "lexer.h"
+#include "script_members.h"
 #include "parser.h"
 #include "ProgramNode.h"
 #include "FunctionDeclarationNode.h"
@@ -26,6 +27,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <stdexcept>
 #include <unordered_set>
 #include <llvm/Support/DynamicLibrary.h>
 #ifdef _WIN32
@@ -38,6 +40,51 @@
 #endif
 
 namespace {
+const char* scriptType(char kind) {
+    switch (kind) {
+        case 'i': return "Int";
+        case 'f': return "Float";
+        case 'd': return "Double";
+        case 'b': return "Boolean";
+        case 's': return "String";
+        case 'v': return "Unit";
+        default: throw std::invalid_argument("Invalid host signature");
+    }
+}
+
+void emitTypedCallback(llvm::Function& fn, void* dispatch, void* context) {
+    auto& ctx = fn.getContext();
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx, "entry", &fn));
+    auto* ptr = llvm::PointerType::getUnqual(ctx);
+    auto* word = b.getInt64Ty();
+    auto address = [&](void* value) {
+        return llvm::ConstantExpr::getIntToPtr(b.getInt64(reinterpret_cast<uintptr_t>(value)), ptr);
+    };
+    auto* result = b.CreateAlloca(word);
+    b.CreateStore(b.getInt64(0), result);
+    auto* args = b.CreateAlloca(word, b.getInt64(fn.arg_size() + 1));
+    for (auto& arg : fn.args()) {
+        llvm::Value* value = &arg;
+        auto* type = arg.getType();
+        if (type->isPointerTy()) value = b.CreatePtrToInt(value, word);
+        if (type->isFloatTy()) value = b.CreateBitCast(value, b.getInt32Ty());
+        if (type->isDoubleTy()) value = b.CreateBitCast(value, word);
+        b.CreateStore(b.CreateZExtOrTrunc(value, word), b.CreateGEP(word, args, b.getInt64(arg.getArgNo())));
+    }
+    auto* call = llvm::FunctionType::get(b.getVoidTy(), {ptr, ptr, ptr}, false);
+    b.CreateCall(call, address(dispatch), {address(context), args, result});
+    auto* type = fn.getReturnType();
+    if (type->isVoidTy()) {
+        b.CreateRetVoid();
+        return;
+    }
+    auto* bits = b.CreateLoad(word, result);
+    if (type->isPointerTy()) b.CreateRet(b.CreateIntToPtr(bits, ptr));
+    else if (type->isFloatTy()) b.CreateRet(b.CreateBitCast(b.CreateTrunc(bits, b.getInt32Ty()), type));
+    else if (type->isDoubleTy()) b.CreateRet(b.CreateBitCast(bits, type));
+    else b.CreateRet(b.CreateTruncOrBitCast(bits, type));
+}
+
 struct Cell {
     std::unique_ptr<CodeGenerator> generator;
     std::unique_ptr<llvm::ExecutionEngine> engine;
@@ -47,6 +94,7 @@ struct Session {
     std::vector<Cell> cells;
     std::map<std::string, void*> addresses;
     std::map<std::string, void*> contexts;
+    std::map<std::string, std::string> signatures;
     ProgramNode declarations;
     std::vector<void**> strings;
 
@@ -56,6 +104,7 @@ struct Session {
         declarations.statements.clear();
         addresses.clear();
         contexts.clear();
+        signatures.clear();
         cells.clear();
     }
 
@@ -63,7 +112,8 @@ struct Session {
 
     bool evaluate(const std::string& source, llvm::TargetMachine& target,
                   const std::function<void*(const std::string&)>& resolve,
-                  int32_t* result = nullptr, std::string* diagnostic = nullptr) {
+                  tess_script::Value* result = nullptr, std::string* diagnostic = nullptr, bool requireInt = false,
+                  const std::string& binding = {}) {
         auto fail = [&](const std::string& reason) {
             if (diagnostic) *diagnostic = reason;
             else std::cerr << reason << '\n';
@@ -71,6 +121,8 @@ struct Session {
         };
         macros::registry().resetUserMacros();
         auto tokens = Lexer(source).tokenize();
+        if (!signatures.empty())
+            tess_script::lowerMembers(tokens, [&](const std::string& name) { return signatures.count(name) != 0; });
         for (const auto& token : tokens) {
             if (token.type == TokenType::UNKNOWN) {
                 return fail("Unknown token at line " + std::to_string(token.line) + ", column " + std::to_string(token.column));
@@ -117,9 +169,16 @@ struct Session {
         TypeChecker checker;
         combined.accept(checker);
         if (checker.hasErrors()) return fail("Type checking failed (" + std::to_string(checker.getErrorCount()) + " errors)");
+        char resultKind = 0;
         if (result) {
             auto* value = dynamic_cast<VariableDeclarationNode*>(combined.statements.back().get());
-            if (!value || !value->type || value->type->getName() != "Int") return fail("Expected an Int expression");
+            if (value && value->type) {
+                for (char kind : std::string("ifdbsv"))
+                    if (value->type->getName() == scriptType(kind)) resultKind = kind;
+                if (value->type->isVoidTy()) resultKind = 'v';
+            }
+            if (requireInt && resultKind != 'i') return fail("Expected an Int expression");
+            if (!resultKind) return fail("Unsupported script result type");
         }
         stripSpecifications(&combined);
         cg.generatingCode = true;
@@ -128,8 +187,14 @@ struct Session {
         cg.builder.SetInsertPoint(&entry);
         std::vector<std::string> exports;
         std::vector<std::string> stringNames;
+        for (const auto& item : signatures)
+            if (item.second.front() == 's') cg.markStringFunction(item.first, true);
         for (size_t i = 0; i < combined.statements.size(); ++i) {
             auto* node = combined.statements[i].get();
+            if (resultKind == 'v' && i == previous) {
+                program.statements.push_back(std::move(combined.statements[i]));
+                continue;
+            }
             if (auto* var = dynamic_cast<VariableDeclarationNode*>(node)) {
                 auto* type = var->type ? cg.getLLVMType(var->type.get()) : nullptr;
                 if (!type || !(type->isIntegerTy() || type->isFloatingPointTy() || var->type->getName() == "String") ||
@@ -157,6 +222,8 @@ struct Session {
                 program.statements.push_back(std::move(combined.statements[i]));
             }
         }
+        if (!binding.empty() && cg.module->getNamedValue(binding))
+            return fail("Host callback conflicts with an existing symbol: " + binding);
         std::vector<std::string> functions;
         for (auto& node : program.statements) {
             auto* fn = dynamic_cast<FunctionDeclarationNode*>(node.get());
@@ -187,6 +254,10 @@ struct Session {
         for (const auto& item : contexts) {
             auto* fn = cg.module->getFunction(item.first);
             if (!fn || fn->use_empty()) continue;
+            if (signatures.count(item.first)) {
+                emitTypedCallback(*fn, addresses.at(item.first), item.second);
+                continue;
+            }
             llvm::IRBuilder<> builder(llvm::BasicBlock::Create(cg.context, "entry", fn));
             auto* ptr = llvm::PointerType::getUnqual(cg.context);
             auto address = [&](void* value) {
@@ -231,7 +302,19 @@ struct Session {
         }
         reinterpret_cast<int(*)(int, char**)>(start)(0, nullptr);
         if (result) {
-            *result = *static_cast<int32_t*>(symbols.at("__tess.result"));
+            void* slot = resultKind == 'v' ? nullptr : symbols.at("__tess.result");
+            switch (resultKind) {
+                case 'v': *result = std::monostate{}; break;
+                case 'i': *result = *static_cast<int32_t*>(slot); break;
+                case 'f': *result = *static_cast<float*>(slot); break;
+                case 'd': *result = *static_cast<double*>(slot); break;
+                case 'b': *result = *static_cast<uint8_t*>(slot) != 0; break;
+                case 's': {
+                    std::unique_ptr<char, decltype(&csec_rc_release)> text(*static_cast<char**>(slot), csec_rc_release);
+                    *result = std::string(text ? text.get() : "");
+                    break;
+                }
+            }
             return true;
         }
         if (!diagnostic) std::fflush(nullptr);
@@ -281,8 +364,9 @@ struct FullSession::Impl {
     std::unique_ptr<llvm::TargetMachine> machine;
     Session session;
 
-    bool run(const std::string& source, int32_t* result, std::string& error,
-             void* callback = nullptr, bool contextual = false, void* context = nullptr) {
+    bool run(const std::string& source, Value* result, std::string& error,
+             void* callback = nullptr, bool contextual = false, void* context = nullptr,
+             const std::string& signature = {}, bool requireInt = false) {
         std::lock_guard<std::recursive_mutex> lock(compilerMutex());
         if (compiling) {
             error = "Recursive FullSession execution is unsupported";
@@ -314,14 +398,24 @@ struct FullSession::Impl {
                     error = "Invalid or duplicate binding: " + source;
                     return false;
                 }
-                declaration = "external def " + source + "(arg: Int): Int;";
+                const std::string types = signature.empty() ? "ii" : signature;
+                declaration = "external def " + source + "(";
+                for (size_t i = 1; i < types.size(); ++i) {
+                    if (i > 1) declaration += ", ";
+                    declaration += "arg" + std::to_string(i) + ": " + scriptType(types[i]);
+                }
+                declaration += "): ";
+                declaration += scriptType(types.front());
+                declaration += ";";
             }
-            if (!session.evaluate(callback ? declaration : source, *machine, nativeSymbol, result, &error)) {
+            if (!session.evaluate(callback ? declaration : source, *machine, nativeSymbol, result, &error,
+                                  requireInt, callback ? source : std::string{})) {
                 if (error.empty()) error = "Tessera compilation failed";
                 return false;
             }
             if (callback) session.addresses.emplace(source, callback);
             if (contextual) session.contexts.emplace(source, context);
+            if (!signature.empty()) session.signatures.emplace(source, signature);
             return true;
         } catch (const std::exception& exception) {
             error = exception.what();
@@ -344,7 +438,23 @@ bool FullSession::execute(const std::string& source, std::string& error) {
 }
 
 bool FullSession::evaluate(const std::string& expression, int32_t& result, std::string& error) {
+    Value value;
+    if (!impl->run(expression, &value, error, nullptr, false, nullptr, {}, true)) return false;
+    result = std::get<int32_t>(value);
+    return true;
+}
+
+bool FullSession::evaluateTyped(const std::string& expression, Value& result, std::string& error) {
     return impl->run(expression, &result, error);
+}
+
+bool FullSession::bindTyped(const std::string& name, const std::string& signature, void* context,
+                            void (*dispatch)(void*, const uint64_t*, uint64_t*), std::string& error) {
+    if (!dispatch || signature.empty() || signature.find('v', 1) != std::string::npos) {
+        error = "Invalid host callback";
+        return false;
+    }
+    return impl->run(name, nullptr, error, reinterpret_cast<void*>(dispatch), true, context, signature);
 }
 
 bool FullSession::bind(const std::string& name, int32_t (*fn)(int32_t), std::string& error,

@@ -4,6 +4,9 @@ struct Api {
     decltype(&tess_script_create_with) createWith = nullptr;
     decltype(&tess_script_exec) exec = nullptr;
     decltype(&tess_script_bind_context) bind = nullptr;
+    decltype(&tess_script_bind_typed) bindTyped = nullptr;
+    decltype(&tess_script_bind_value) bindValue = nullptr;
+    decltype(&tess_script_eval_value) evalValue = nullptr;
     decltype(&tess_script_eval) eval = nullptr;
     decltype(&tess_script_error) error = nullptr;
     decltype(&tess_script_close) close = nullptr;
@@ -29,6 +32,9 @@ struct Api {
         createWith = reinterpret_cast<decltype(createWith)>(symbol("tess_script_create_with"));
         exec = reinterpret_cast<decltype(exec)>(symbol("tess_script_exec"));
         bind = reinterpret_cast<decltype(bind)>(symbol("tess_script_bind_context"));
+        bindTyped = reinterpret_cast<decltype(bindTyped)>(symbol("tess_script_bind_typed"));
+        bindValue = reinterpret_cast<decltype(bindValue)>(symbol("tess_script_bind_value"));
+        evalValue = reinterpret_cast<decltype(evalValue)>(symbol("tess_script_eval_value"));
         eval = reinterpret_cast<decltype(eval)>(symbol("tess_script_eval"));
         error = reinterpret_cast<decltype(error)>(symbol("tess_script_error"));
         close = reinterpret_cast<decltype(close)>(symbol("tess_script_close"));
@@ -36,7 +42,18 @@ struct Api {
     }
 };
 
+struct BoundFunction {
+    void* code = nullptr;
+    void* env = nullptr;
+    const void* owner = nullptr;
+
+    ~BoundFunction() {
+        if (owner) csec_rc_release(owner);
+    }
+};
+
 struct Handle {
+    std::vector<std::unique_ptr<BoundFunction>> callbacks;
     const Api& api;
     TessScriptEngine* engine = nullptr;
     std::string failure;
@@ -74,6 +91,67 @@ static std::shared_ptr<Handle> lookup(long long id) {
     auto item = handles.find(id);
     return item == handles.end() ? nullptr : item->second;
 }
+
+static int bindTyped(long long id, const char* name, const void* closure, int access,
+                     const char* signature, TessCallback callback) {
+    auto item = lookup(id);
+    if (!item || !item->engine) return 0;
+    std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (!item->api.bindTyped) {
+        item->failure = "Engine does not support typed callbacks";
+        return 0;
+    }
+    struct Function { void* code; void* env; } fn{};
+    if (closure) std::memcpy(&fn, closure, sizeof fn);
+    if (!fn.code || (fn.env && !csecRcTracked(closure))) {
+        item->failure = "Expected a named function or an owned closure";
+        return 0;
+    }
+    item->failure.clear();
+    auto target = std::make_unique<BoundFunction>();
+    target->code = fn.code;
+    target->env = fn.env;
+    if (fn.env) {
+        csec_rc_retain(closure);
+        target->owner = closure;
+    }
+    item->callbacks.push_back(std::move(target));
+    if (item->api.bindTyped(item->engine, name, signature, callback, item->callbacks.back().get(), access))
+        return 1;
+    item->callbacks.pop_back();
+    return 0;
+}
+
+static int bindValue(long long id, const char* name, TessValue value, int access) {
+    auto item = lookup(id);
+    if (!item || !item->engine) return 0;
+    std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (!item->api.bindValue) {
+        item->failure = "Engine does not support value bindings";
+        return 0;
+    }
+    item->failure.clear();
+    return item->api.bindValue(item->engine, name, value, access);
+}
+
+template<class T, class Read>
+static T evaluate(long long id, const char* expression, char expected, Read read) {
+    auto item = lookup(id);
+    if (!item || !item->engine) return T{};
+    std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    if (!item->api.evalValue) {
+        item->failure = "Engine does not support typed evaluation";
+        return T{};
+    }
+    item->failure.clear();
+    TessValue result{};
+    if (!item->api.evalValue(item->engine, expression, &result)) return T{};
+    if (result.type != expected) {
+        item->failure = "Unexpected script result type";
+        return T{};
+    }
+    return read(result);
+}
 }
 
 long long csec_script_create() {
@@ -93,6 +171,7 @@ int csec_script_exec(long long handle, const char* source) {
     auto item = csec_script::lookup(handle);
     if (!item || !item->engine) return 0;
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    item->failure.clear();
     return item->api.exec(item->engine, source);
 }
 
@@ -100,15 +179,154 @@ int csec_script_bind(long long handle, const char* name, const void* closure, in
     auto item = csec_script::lookup(handle);
     if (!item || !item->engine) return 0;
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    item->failure.clear();
     struct NamedFunction { TessContextUnary code; void* env; } fn{};
     if (closure) std::memcpy(&fn, closure, sizeof fn);
     return item->api.bind(item->engine, name, fn.env ? nullptr : fn.code, nullptr, access);
+}
+
+int csec_script_bind_int2(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "iii",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<int (*)(void*, int, int)>(target.code);
+            out->type = 'i';
+            out->i = fn(target.env, args[0].i, args[1].i);
+            return 1;
+        });
+}
+
+int csec_script_bind_float2(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "fff",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<float (*)(void*, float, float)>(target.code);
+            out->type = 'f';
+            out->f = fn(target.env, args[0].f, args[1].f);
+            return 1;
+        });
+}
+
+int csec_script_bind_double2(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "ddd",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<double (*)(void*, double, double)>(target.code);
+            out->type = 'd';
+            out->d = fn(target.env, args[0].d, args[1].d);
+            return 1;
+        });
+}
+
+int csec_script_bind_string(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "ss",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<const char* (*)(void*, const char*)>(target.code);
+            out->type = 's';
+            static thread_local std::string text;
+            using StringOwner = std::unique_ptr<const char, decltype(&csec_rc_release)>;
+            StringOwner input(csecCopyText(args[0].s), csec_rc_release);
+            if (!input) return 0;
+            csec_rc_adopt(input.get());
+            StringOwner result(fn(target.env, input.get()), csec_rc_release);
+            if (!result) return 0;
+            text = result.get();
+            out->s = text.c_str();
+            return 1;
+        });
+}
+
+int csec_script_bind_boolean(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "bb",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<bool (*)(void*, bool)>(target.code);
+            out->type = 'b';
+            out->b = fn(target.env, args[0].b != 0);
+            return 1;
+        });
+}
+
+int csec_script_bind_int_getter(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "i",
+        [](void* context, const TessValue*, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<int (*)(void*)>(target.code);
+            out->type = 'i';
+            out->i = fn(target.env);
+            return 1;
+        });
+}
+
+int csec_script_bind_int_action(long long handle, const char* name, const void* closure, int access) {
+    return csec_script::bindTyped(handle, name, closure, access, "vi",
+        [](void* context, const TessValue* args, int32_t, TessValue* out) {
+            auto& target = *static_cast<csec_script::BoundFunction*>(context);
+            auto fn = reinterpret_cast<void (*)(void*, int)>(target.code);
+            out->type = 'v';
+            fn(target.env, args[0].i);
+            return 1;
+        });
+}
+
+int csec_script_bind_int_value(long long handle, const char* name, int value, int access) {
+    TessValue input{};
+    input.type = 'i';
+    input.i = value;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+int csec_script_bind_float_value(long long handle, const char* name, float value, int access) {
+    TessValue input{};
+    input.type = 'f';
+    input.f = value;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+int csec_script_bind_double_value(long long handle, const char* name, double value, int access) {
+    TessValue input{};
+    input.type = 'd';
+    input.d = value;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+int csec_script_bind_string_value(long long handle, const char* name, const char* value, int access) {
+    TessValue input{};
+    input.type = 's';
+    input.s = value;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+int csec_script_bind_boolean_value(long long handle, const char* name, int value, int access) {
+    TessValue input{};
+    input.type = 'b';
+    input.b = value;
+    return csec_script::bindValue(handle, name, input, access);
+}
+
+float csec_script_eval_float(long long handle, const char* expression) {
+    return csec_script::evaluate<float>(handle, expression, 'f', [](TessValue v) { return v.f; });
+}
+
+double csec_script_eval_double(long long handle, const char* expression) {
+    return csec_script::evaluate<double>(handle, expression, 'd', [](TessValue v) { return v.d; });
+}
+
+char* csec_script_eval_string(long long handle, const char* expression) {
+    auto text = csec_script::evaluate<char*>(handle, expression, 's', [](TessValue v) { return csecCopyText(v.s); });
+    return text ? text : csecCopyText("");
+}
+
+int csec_script_eval_boolean(long long handle, const char* expression) {
+    return csec_script::evaluate<int>(handle, expression, 'b', [](TessValue v) { return v.b; });
 }
 
 int csec_script_eval_int(long long handle, const char* expression) {
     auto item = csec_script::lookup(handle);
     if (!item || !item->engine) return 0;
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
+    item->failure.clear();
     int32_t value = 0;
     return item->api.eval(item->engine, expression, &value) ? value : 0;
 }
@@ -117,7 +335,7 @@ char* csec_script_error(long long handle) {
     auto item = csec_script::lookup(handle);
     if (!item) return csecCopyText("Closed script engine");
     std::lock_guard<std::recursive_mutex> lock(item->mutex);
-    return csecCopyText(item->engine ? item->api.error(item->engine) : item->failure);
+    return csecCopyText(item->engine && item->failure.empty() ? item->api.error(item->engine) : item->failure);
 }
 
 void csec_script_close(long long handle) {

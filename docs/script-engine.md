@@ -21,7 +21,7 @@ Each engine owns one session. The level is fixed at creation. The zero value and
 
 Full is for trusted code only. Runtime termination, memory faults and nontermination can affect the host. It uses the incremental REPL language, including its limitations on module imports and retained values. Compilation is serialized. Avoid reentry. The engine does not catch process termination.
 
-The three worker modes implement a restricted Tessera dialect with the shared lexer and a small expression evaluator. They support decimal Int literals, parentheses, unary minus, + - * / %, val, var, assignment and Int functions with expression bodies or a single return. Separate statements with semicolons or newlines. Import, external, macros, native calls, pointer operations, strings, general control flow and arbitrary file access are unavailable. To use a script file, the host reads the source and passes it to exec. A rejected worker exec preserves the previous variable and function state. Host callback side effects cannot be undone.
+The three worker modes implement a restricted Tessera dialect with the shared lexer and a small expression evaluator. They support Int, Float (1.5f), Double (1.5), Boolean and String values, parentheses, unary minus, arithmetic, integer remainder, string concatenation, val, var, assignment, calls and functions with expression bodies or a single return. Use matching types for operands and arguments. Separate statements with semicolons or newlines. Imports, external declarations, macros, pointer operations, general control flow and arbitrary file access are unavailable. The host can read a file and pass its source to exec. A rejected worker exec preserves the previous variable and function state. Host callback side effects cannot be undone.
 
 Each worker receives source and scalar values through framed IPC. It receives no host callback addresses. The host checks each requested callback against its own registry. Treat arguments as untrusted, including for functions marked safe. Avoid exposing operations that execute commands, accept unchecked addresses, or return secrets. A callback can block or terminate the host and is outside the worker's resource limits.
 
@@ -66,7 +66,54 @@ def main(): Int {
 }
 ```
 
-Use named top-level functions of type (Int) => Int with bindSafe or bindSensitive. Captured environments are unsupported. evalInt returns zero on failure. Check error() immediately to distinguish failure from a valid zero. Close every handle, including a failed creation, to release its diagnostic. Repeated close is harmless in the Tessera wrapper.
+Use named top-level functions of type (Int) => Int with bindSafe or bindSensitive. Check error() immediately after evaluation to distinguish failure from zero, false or an empty string. Close every handle, including a failed creation, to release its diagnostic. Repeated close is harmless in the Tessera wrapper.
+
+## Typed host data
+
+Restricted, MemoryLimited and Full accept the same explicit bindings. Isolated can evaluate scalar expressions but denies host bindings. The access argument is `scriptSafe()` or `scriptSensitive()`. Typed callbacks accept named functions and reference-counted closures returned by a factory. The engine retains such closures until close. Stack captures are rejected.
+
+| Tessera methods | Supported values |
+| --- | --- |
+| bindInt2, bindFloat2, bindDouble2 | Two arguments and a result of the corresponding type |
+| bindString, bindBoolean | One argument and a result of the corresponding type |
+| bindIntGetter, bindIntAction | () => Int and (Int) => Unit |
+| bindIntValue, bindFloatValue, bindDoubleValue, bindBooleanValue, bindStringValue | Read-only scalar snapshot |
+| evalInt, evalFloat, evalDouble, evalBoolean, evalString | Scalar result of the requested type |
+
+Derive a binder for a nonempty, flat struct with explicitly typed scalar fields in the **host** program.
+
+```scala
+import std.script;
+import macro std.script_bind;
+
+[@Derive(ScriptStruct)]
+struct Position(x: Float, y: Float) {}
+
+def main(): Int {
+    val engine = newScriptEngineWith(scriptRestricted());
+    val p = new Position(1.5f, 2.5f);
+    if (!bindPosition(&engine, "pos", &p, scriptSafe())) {
+        println(engine.error());
+        engine.close();
+        return 1;
+    }
+    println(engine.evalFloat("pos.x + pos.y"));
+    engine.close();
+    return 0;
+}
+```
+
+The generated function copies each field in declaration order. Close the session if setup fails since earlier registrations can remain. For a live class, expose a host interface and return closures capturing the interface by value. The [Tessera integration test](../tests/script_engine.t) binds `avatar.hp` for reads, `avatar.hp=` for writes and `avatar.damage` for calls. The script can execute `avatar.hp = 50; avatar.damage(8);` and the host sees 42. Register only the operations the script needs.
+
+These names refer to one registered object or snapshot. The engine translates member access into calls at token level. Use simple assignments as standalone statements. Reserve the binding names and the `tessHost` prefix in script code. Member paths have one level. Whole records cannot be placed in script variables, passed as callback arguments or returned through scalar evaluation. Class members require explicit registration. Full uses a JIT adapter with the host context. Worker modes send the registered name and scalar values over IPC and the host checks the signature and access before dispatch. Neither path assumes matching object memory layouts.
+
+## Typed C API
+
+Use `tess_script_bind_typed` for up to 32 arguments. The signature starts with the result followed by each parameter. Tags are `i` Int, `f` Float, `d` Double, `b` Boolean (0 or 1), `s` NUL-terminated String and `v` Unit (result only). For example, `visfb` takes Int, String, Float and Boolean and returns Unit. A callback returns 1 on success and sets the matching TessValue result. Unit is preset. Returning 0 fails the operation. Full can continue executing compiled code with a default result after a callback failure. Check the operation status before reusing state.
+
+Use `tess_script_bind_value` for one scalar, `tess_script_bind_struct` for an array of named TessField snapshots and `tess_script_bind_object` for an object pointer and an array of TessMember descriptors. Each group accepts 1–256 entries. Each object callback receives the same host pointer. The [C API integration test](../tests/script_engine.cpp) shows per-member permissions and mutation. Keep callback code and object storage alive through close. String arguments are borrowed during the call. Return stable string storage that the engine can copy immediately after the callback. Copy the String from `tess_script_eval_value` before the next evaluation or close.
+
+Worker requests allow 256 callbacks and 100,000 instructions. Each encoded callback frame must fit in 65,536 bytes. Strings are limited to 65,520 bytes and cumulative string processing to 4 MiB per request.
 
 ## C API
 

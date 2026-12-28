@@ -1,6 +1,7 @@
 #include "script_engine.h"
 #include "script_full.h"
 #include "script_transport.h"
+#include "script_binding.h"
 #include <charconv>
 #include <filesystem>
 #include <map>
@@ -11,6 +12,8 @@
 #else
 #include <dlfcn.h>
 #endif
+
+using namespace tess_script;
 
 namespace {
 thread_local std::string creationError;
@@ -53,6 +56,9 @@ struct TessScriptEngine {
     std::unique_ptr<tess_script::Transport> worker;
     struct Binding { TessUnary fn; TessContextUnary contextual; void* context; int access; };
     std::map<std::string, Binding> bindings;
+    std::map<std::string, TypedBinding> typed;
+    Value last;
+    std::string callbackError;
     bool busy = false;
 
     explicit TessScriptEngine(int mode) : level(mode) {
@@ -72,7 +78,7 @@ struct TessScriptEngine {
                (access == TESS_SENSITIVE && level >= TESS_MEMORY_LIMITED);
     }
 
-    bool request(std::string message, int32_t* out = nullptr) {
+    bool request(std::string message, int32_t* out = nullptr, Value* value = nullptr) {
         if (!worker) throw std::runtime_error("Worker unavailable, recreate engine");
         try {
             for (unsigned calls = 0; calls <= 256; ++calls) {
@@ -87,12 +93,33 @@ struct TessScriptEngine {
                     error = reply.substr(1);
                     return false;
                 }
-                if (!out && reply == "O") return true;
+                if (!out && !value && reply == "O") return true;
+                if (value && reply.rfind("W", 0) == 0) {
+                    std::string_view data(reply);
+                    data.remove_prefix(1);
+                    *value = decode(data);
+                    if (!data.empty()) throw Error("Trailing worker data");
+                    return true;
+                }
                 if (out && reply.rfind("V", 0) == 0) {
                     *out = number(reply.substr(1));
                     return true;
                 }
                 auto space = reply.find(' ');
+                if (calls < 256 && reply.rfind("D", 0) == 0 && space != reply.npos) {
+                    auto found = typed.find(reply.substr(1, space-1));
+                    if (found == typed.end() || !allows(found->second.access))
+                        throw Error("Unauthorized typed callback");
+                    try {
+                        std::string_view data(reply);
+                        data.remove_prefix(space+1);
+                        std::vector<Value> args;
+                        while (!data.empty() && args.size() < 32) args.push_back(decode(data));
+                        if (!data.empty()) throw Error("Too many arguments");
+                        message = "A" + encode(found->second.invoke(args));
+                    } catch (...) { message = "EInvalid host call or result"; }
+                    continue;
+                }
                 if (calls == 256 || reply.rfind("C", 0) != 0 || space == std::string::npos)
                     throw std::runtime_error("Unexpected worker request");
                 auto binding = bindings.find(reply.substr(1, space - 1));
@@ -113,10 +140,12 @@ struct TessScriptEngine {
         if (busy) return 0;
         busy = true;
         error.clear();
+        callbackError.clear();
         bool ok = false;
         try { ok = fn(); }
         catch (const std::exception& e) { error = e.what(); }
         catch (...) { error = "Script operation failed"; }
+        if (!callbackError.empty()) { error = callbackError; ok = false; }
         busy = false;
         return ok ? 1 : 0;
     }
@@ -162,11 +191,12 @@ static int registerFunction(TessScriptEngine* engine, const char* name, TessUnar
     return engine && engine->run([&] {
         if (!engine->allows(access)) throw std::runtime_error("Host function denied by isolation policy");
         std::string id = name ? name : "";
-        if ((!fn && !contextual) || id.empty() || id.size() > 128 || (id[0] >= '0' && id[0] <= '9') ||
-            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos ||
+        if ((!fn && !contextual) || !identifier(id) || engine->typed.count(id) ||
+            engine->typed.count(memberName(id, "", false)) ||
             engine->bindings.count(id)) throw std::runtime_error("Invalid or duplicate function");
-        if (engine->full) return engine->full->bind(id, fn, engine->error, contextual, context);
-        if (!engine->request("B" + id)) return false;
+        if (engine->full) {
+            if (!engine->full->bind(id, fn, engine->error, contextual, context)) return false;
+        } else if (!engine->request("B" + id)) return false;
         engine->bindings.emplace(id, TessScriptEngine::Binding{fn, contextual, context, access});
         return true;
     });
@@ -178,4 +208,95 @@ int tess_script_bind(TessScriptEngine* engine, const char* name, TessUnary fn, i
 
 int tess_script_bind_context(TessScriptEngine* engine, const char* name, TessContextUnary fn, void* context, int access) {
     return registerFunction(engine, name, nullptr, fn, context, access);
+}
+
+int tess_script_eval_value(TessScriptEngine* engine, const char* expression, TessValue* result) {
+    return engine && engine->run([&] {
+        if (!result || !expression || std::strlen(expression) > 65536)
+            throw Error("Invalid expression or result");
+        bool ok = engine->full ? engine->full->evaluateTyped(expression, engine->last, engine->error)
+                               : engine->request(std::string("Q") + expression, nullptr, &engine->last);
+        if (!ok || !engine->callbackError.empty()) return false;
+        *result = view(engine->last);
+        return true;
+    });
+}
+
+static int publish(TessScriptEngine* engine, const char* name, void* context, const TessMember* members,
+                   const TessField* fields, int32_t count, int access, bool group) {
+    return engine && engine->run([&] {
+        if (!name || count < 1 || count > 256 || (!members && !fields) || (group && !identifier(name)))
+            throw Error("Invalid host binding");
+        std::map<std::string, TypedBinding> pending;
+        for (int32_t i = 0; i < count; ++i) {
+            auto member = members ? members[i].name : fields[i].name;
+            if (!member || (group && !*member)) throw Error("Invalid host member");
+            auto permission = members ? members[i].access : access;
+            if (!engine->allows(permission)) throw Error("Host binding denied by isolation policy");
+            if (members && (!members[i].signature || !members[i].callback)) throw Error("Invalid callback");
+            auto value = fields ? copyValue(fields[i].value) : Value{};
+            if (fields && kind(value) == 'v') throw Error("Invalid field value");
+            std::string signature = fields ? std::string(1, kind(value)) : members[i].signature;
+            auto path = group ? std::string(name) + "." + member : std::string(name);
+            auto id = bindingName(path, signature, fields != nullptr);
+            auto dot = path.find('.');
+            if (dot == path.npos) {
+                if (engine->bindings.count(path) || engine->typed.count(path) ||
+                    engine->typed.count(memberName(path, "", false)))
+                    throw Error("Duplicate host name");
+            } else {
+                bool setter = path.back() == '=';
+                auto field = path.substr(dot+1, path.size()-dot-1-setter);
+                auto other = memberName(path.substr(0, dot), field, !setter);
+                const TypedBinding* match = pending.count(other) ? &pending.at(other) :
+                    engine->typed.count(other) ? &engine->typed.at(other) : nullptr;
+                if (match) {
+                    const auto& getter = setter ? match->signature : signature;
+                    const auto& writer = setter ? signature : match->signature;
+                    if (fields || !match->fn || getter.size() != 1 || getter.front() != writer[1])
+                        throw Error("Incompatible field bindings");
+                }
+            }
+            if (engine->bindings.count(id) || engine->typed.count(id) ||
+                !pending.emplace(id, TypedBinding{signature, members ? members[i].callback : nullptr,
+                    context, permission, std::move(value), &engine->callbackError}).second)
+                throw Error("Duplicate host binding");
+        }
+        std::vector<TypedBinding*> installed;
+        while (!pending.empty()) {
+            auto it = engine->typed.insert(pending.extract(pending.begin())).position;
+            auto& target = it->second;
+            bool ok = engine->full ? engine->full->bindTyped(it->first, target.signature, &target,
+                                        TypedBinding::dispatch, engine->error)
+                                   : engine->request("T" + it->first + " " + target.signature);
+            if (!ok) {
+                engine->typed.erase(it);
+                return false;
+            }
+            installed.push_back(&target);
+        }
+        for (auto* binding : installed) binding->active = true;
+        return true;
+    });
+}
+
+int tess_script_bind_typed(TessScriptEngine* engine, const char* name, const char* signature,
+                           TessCallback fn, void* context, int access) {
+    TessMember member{name, signature, fn, access};
+    return publish(engine, name, context, &member, nullptr, 1, access, false);
+}
+
+int tess_script_bind_value(TessScriptEngine* engine, const char* name, TessValue value, int access) {
+    TessField field{name, value};
+    return publish(engine, name, nullptr, nullptr, &field, 1, access, false);
+}
+
+int tess_script_bind_struct(TessScriptEngine* engine, const char* name, const TessField* fields,
+                            int32_t count, int access) {
+    return publish(engine, name, nullptr, nullptr, fields, count, access, true);
+}
+
+int tess_script_bind_object(TessScriptEngine* engine, const char* name, void* object,
+                            const TessMember* members, int32_t count) {
+    return publish(engine, name, object, members, nullptr, count, 0, true);
 }

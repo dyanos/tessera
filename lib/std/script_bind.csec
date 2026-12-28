@@ -1,0 +1,22 @@
+import std.macro;
+
+[@DeriveMacro("ScriptStruct")]
+def deriveScriptStruct(item: TokenStream): TokenStream {
+    if (item.text(0) != "struct" || item.fieldCount() == 0 || item.parentName() != "") {
+        return item.error("ScriptStruct requires a nonempty struct without inheritance", 0);
+    }
+    val name = item.structName();
+    var out = tokens().code("def").callSiteIdent("bind" + name).code("(engine: &").callSiteIdent("ScriptEngine");
+    out = out.code(", name: String, value: &").callSiteIdent(name).code(", access: Int): Boolean {");
+    for (i <- 0 until item.fieldCount()) {
+        if (!item.fieldHasType(i)) { return item.error("ScriptStruct requires explicit field types", 0); }
+        val t = item.fieldType(i);
+        val field = item.fieldName(i);
+        if (t != "Int" && t != "Float" && t != "Double" && t != "Boolean" && t != "String") {
+            return item.error("ScriptStruct cannot bind field " + field + " of type " + t, 0);
+        }
+        out = out.code("if (!engine.").callSiteIdent("bind" + t + "Value").code("(name +").str("." + field);
+        out = out.code(", value.").callSiteIdent(field).code(", access)) { return false; }");
+    }
+    return out.code("return true; }");
+}

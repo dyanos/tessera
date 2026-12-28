@@ -62,6 +62,8 @@ CodeGenerator::CodeGenerator()
     this->builder.CreateRet(this->builder.getInt32(0));
 
     runtimeStringFunctions.insert("csec_string_concat");
+    runtimeStringFunctions.insert("csec_script_eval_string");
+    runtimeStringFunctions.insert("csec_script_error");
     runtimeStringFunctions.insert("csec_string_concat_many");
     runtimeStringFunctions.insert("csec_string_substring");
     runtimeStringFunctions.insert("csec_string_to_upper");

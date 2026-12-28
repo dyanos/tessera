@@ -3,6 +3,22 @@ external def csec_script_create_with(level: Int): Long;
 external def csec_script_ready(handle: Long): Int;
 external def csec_script_exec(handle: Long, source: String): Int;
 external def csec_script_bind(handle: Long, name: String, fn: (Int) => Int, access: Int): Int;
+external def csec_script_bind_int2(handle: Long, name: String, fn: (Int, Int) => Int, access: Int): Int;
+external def csec_script_bind_float2(handle: Long, name: String, fn: (Float, Float) => Float, access: Int): Int;
+external def csec_script_bind_double2(handle: Long, name: String, fn: (Double, Double) => Double, access: Int): Int;
+external def csec_script_bind_string(handle: Long, name: String, fn: (String) => String, access: Int): Int;
+external def csec_script_bind_boolean(handle: Long, name: String, fn: (Boolean) => Boolean, access: Int): Int;
+external def csec_script_bind_int_getter(handle: Long, name: String, fn: () => Int, access: Int): Int;
+external def csec_script_bind_int_action(handle: Long, name: String, fn: (Int) => Unit, access: Int): Int;
+external def csec_script_bind_int_value(handle: Long, name: String, value: Int, access: Int): Int;
+external def csec_script_bind_float_value(handle: Long, name: String, value: Float, access: Int): Int;
+external def csec_script_bind_double_value(handle: Long, name: String, value: Double, access: Int): Int;
+external def csec_script_bind_string_value(handle: Long, name: String, value: String, access: Int): Int;
+external def csec_script_bind_boolean_value(handle: Long, name: String, value: Int, access: Int): Int;
+external def csec_script_eval_float(handle: Long, expression: String): Float;
+external def csec_script_eval_double(handle: Long, expression: String): Double;
+external def csec_script_eval_string(handle: Long, expression: String): String;
+external def csec_script_eval_boolean(handle: Long, expression: String): Int;
 external def csec_script_eval_int(handle: Long, expression: String): Int;
 external def csec_script_error(handle: Long): String;
 external def csec_script_close(handle: Long): Void;
@@ -11,12 +27,33 @@ def scriptIsolated(): Int = 0
 def scriptRestricted(): Int = 1
 def scriptMemoryLimited(): Int = 2
 def scriptFull(): Int = 3
+def scriptSafe(): Int = 1
+def scriptSensitive(): Int = 0
 
 class ScriptEngine(handle: Long) {
     def ready(): Boolean = csec_script_ready(handle) != 0
     def exec(source: String): Boolean = csec_script_exec(handle, source) != 0
     def bindSafe(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 1) != 0
     def bindSensitive(name: String, fn: (Int) => Int): Boolean = csec_script_bind(handle, name, fn, 0) != 0
+    def bindInt2(name: String, fn: (Int, Int) => Int, access: Int): Boolean = csec_script_bind_int2(handle, name, fn, access) != 0
+    def bindFloat2(name: String, fn: (Float, Float) => Float, access: Int): Boolean = csec_script_bind_float2(handle, name, fn, access) != 0
+    def bindDouble2(name: String, fn: (Double, Double) => Double, access: Int): Boolean = csec_script_bind_double2(handle, name, fn, access) != 0
+    def bindString(name: String, fn: (String) => String, access: Int): Boolean = csec_script_bind_string(handle, name, fn, access) != 0
+    def bindBoolean(name: String, fn: (Boolean) => Boolean, access: Int): Boolean = csec_script_bind_boolean(handle, name, fn, access) != 0
+    def bindIntGetter(name: String, fn: () => Int, access: Int): Boolean = csec_script_bind_int_getter(handle, name, fn, access) != 0
+    def bindIntAction(name: String, fn: (Int) => Unit, access: Int): Boolean = csec_script_bind_int_action(handle, name, fn, access) != 0
+    def bindIntValue(name: String, value: Int, access: Int): Boolean = csec_script_bind_int_value(handle, name, value, access) != 0
+    def bindFloatValue(name: String, value: Float, access: Int): Boolean = csec_script_bind_float_value(handle, name, value, access) != 0
+    def bindDoubleValue(name: String, value: Double, access: Int): Boolean = csec_script_bind_double_value(handle, name, value, access) != 0
+    def bindStringValue(name: String, value: String, access: Int): Boolean = csec_script_bind_string_value(handle, name, value, access) != 0
+    def bindBooleanValue(name: String, value: Boolean, access: Int): Boolean {
+        if (value) { return csec_script_bind_boolean_value(handle, name, 1, access) != 0; }
+        return csec_script_bind_boolean_value(handle, name, 0, access) != 0;
+    }
+    def evalFloat(expression: String): Float = csec_script_eval_float(handle, expression)
+    def evalDouble(expression: String): Double = csec_script_eval_double(handle, expression)
+    def evalString(expression: String): String = csec_script_eval_string(handle, expression)
+    def evalBoolean(expression: String): Boolean = csec_script_eval_boolean(handle, expression) != 0
     def evalInt(expression: String): Int = csec_script_eval_int(handle, expression)
     def error(): String = csec_script_error(handle)
     def close(): Unit {
