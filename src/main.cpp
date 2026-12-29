@@ -32,6 +32,7 @@
 #include "partial_types.h"
 #include "macro_expander.h"
 #include "macro_hygiene.h"
+#include "macro_proc.h"
 #include <llvm/Support/Program.h>
 #include "hot_reload.h"
 #include "hot_reload_ir.h"
@@ -1111,6 +1112,10 @@ bool writeExecutableToFile(
 
 namespace tessera {
 
+Invocation::~Invocation() {
+    if (ownsProcModules) macros::releaseProcModules();
+}
+
 int Invocation::options(int argc, char** argv, bool positional, const char* launcher) {
     dispatch::options() = {};
     program = argv[0];
@@ -1466,6 +1471,7 @@ int Invocation::addWrappers() {
 }
 
 int Invocation::loadMacros() {
+    ownsProcModules = !macros::procModulePaths().empty();
     return prepareProcMacros(program.c_str(), inputFile, driverPrefix) ? 0 : 1;
 }
 

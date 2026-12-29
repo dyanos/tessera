@@ -359,6 +359,15 @@ std::vector<std::string>& procModulePaths() {
     return paths;
 }
 
+void releaseProcModules() {
+    auto& st = state();
+    registry().procInvoker = {};
+    registry().resetUserMacros();
+    procModulePaths().clear();
+    st.engines.clear();
+    st = ProcState{};
+}
+
 bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbol, std::string& error) {
     using namespace detail;
     LLVMLinkInMCJIT();

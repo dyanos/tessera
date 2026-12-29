@@ -21,6 +21,7 @@ enum class OutputMode {
 
 class Invocation {
 public:
+    ~Invocation();
     int options(int argc, char** argv, bool positional, const char* launcher = nullptr);
     OutputMode mode() const { return outputMode; }
     bool isMacroModule() const { return procMacroModule; }
@@ -69,6 +70,7 @@ private:
     bool staticRuntime = false;
     bool leakCheck = false;
     bool procMacroModule = false;
+    bool ownsProcModules = false;
     bool hotReload = false;
     std::string hotEntry;
     std::filesystem::path hotBuild;
