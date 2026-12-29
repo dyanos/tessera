@@ -298,6 +298,7 @@
     <ClInclude Include="src/compiler_driver.h" />
     <ClInclude Include="src/compiler_output.h" />
     <ClInclude Include="src/compiler_session.h" />
+    <ClInclude Include="src/ownership_flow.h" />
     <ClInclude Include="src/compiler_invocation.h" />
     <ClInclude Include="src/compiler_services.h" />
     <ClInclude Include="src/mangling.h" />

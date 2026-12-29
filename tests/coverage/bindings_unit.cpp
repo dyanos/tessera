@@ -113,6 +113,124 @@ struct BindingTestAccess {
         checkArg(std::move(local), basic("Int"));
         c.reportError("Error (unterminated");
     }
+    static void branchOwnership() {
+        using Init = TypeChecker::Initialization;
+        enum class Exit { Fallthrough, Return, Break, Continue };
+        add("branchResource", owner());
+        add("branchResult", basic("Int"));
+        for (bool match : {false, true}) {
+            for (auto exit : {Exit::Fallthrough, Exit::Return, Exit::Break, Exit::Continue}) {
+                TypeChecker c;
+                c.loopDepth = 1;
+                c.loopExitStates.emplace_back();
+                c.declareOwnership("branchResource", owner());
+                c.declareOwnership("branchResult", basic("Int"));
+                auto* result = c.findOwnership("branchResult");
+                result->initialization = Init::Pending;
+                result->declarationScope = c.ownershipScopes.size();
+                auto first = std::make_unique<BlockNode>();
+                first->statements.push_back(std::make_unique<PrefixExpressionNode>("<-", id("branchResource")));
+                first->statements.push_back(std::make_unique<AssignmentExpressionNode>(id("branchResult"), value(basic("Int"))));
+                if (exit == Exit::Return) first->statements.push_back(std::make_unique<Fixed<ReturnStatementNode>>());
+                else if (exit == Exit::Fallthrough) first->statements.push_back(value(basic("Unit")));
+                else first->statements.push_back(std::make_unique<LoopControlNode>(exit == Exit::Break));
+                auto other = std::make_unique<BlockNode>();
+                other->statements.push_back(id("branchResource"));
+                other->statements.push_back(value(basic("Unit")));
+                if (match) {
+                    MatchExpressionNode node;
+                    node.expression = value(basic("Int"));
+                    node.cases.emplace_back(std::make_unique<ValueNode>("1", TokenType::INTEGER_LITERAL), std::move(first));
+                    node.cases.emplace_back(nullptr, std::move(other));
+                    c.visit(node);
+                } else {
+                    IfStatementNode node(value(basic("Boolean")), std::move(first), std::move(other));
+                    c.visit(node);
+                }
+                const auto label = std::string(match ? "match" : "if") + " path " + std::to_string(static_cast<int>(exit));
+                require(!c.hasErrors(), label + " independent arms");
+                require(c.findOwnership("branchResource")->moved == (exit == Exit::Fallthrough || exit == Exit::Continue),
+                        label + " move join");
+                require(c.findOwnership("branchResult")->initialization == (exit == Exit::Fallthrough ? Init::Conditional : Init::Pending),
+                        label + " initialization join");
+                const auto& exits = c.loopExitStates.back();
+                require(exits.size() == (exit == Exit::Break ? 1u : 0u), label + " loop exits");
+                if (exit == Exit::Break) require(exits.front().back().at("branchResource").moved, label + " break move");
+            }
+        }
+    }
+    static void loopOwnership() {
+        add("loopResource", owner());
+        auto move = [] { return std::make_unique<PrefixExpressionNode>("<-", id("loopResource")); };
+        for (bool isFor : {false, true}) {
+            for (bool breaks : {false, true}) {
+                TypeChecker c;
+                c.declareOwnership("loopResource", owner());
+                auto arm = std::make_unique<BlockNode>();
+                arm->statements.push_back(move());
+                arm->statements.push_back(std::make_unique<LoopControlNode>(breaks));
+                auto body = std::make_unique<BlockNode>();
+                body->statements.push_back(std::make_unique<IfStatementNode>(value(basic("Boolean")), std::move(arm)));
+                if (isFor) {
+                    ForStatementNode loop;
+                    loop.variable = "index";
+                    loop.isRange = true;
+                    loop.body = std::move(body);
+                    c.visit(loop);
+                } else {
+                    WhileStatementNode loop(value(basic("Boolean")), std::move(body));
+                    c.visit(loop);
+                }
+                require(c.getErrorCount() == (breaks ? 0 : 1), "only continue can repeat a branch move");
+                require(c.findOwnership("loopResource")->moved, "moves on loop exits must survive");
+                require(c.loopDepth == 0 && c.loopExitStates.empty(), "loop exit state restored");
+            }
+        }
+        for (bool breaks : {false, true}) {
+            TypeChecker c;
+            c.declareOwnership("loopResource", owner());
+            auto condition = std::make_unique<BlockNode>();
+            condition->statements.push_back(move());
+            condition->statements.push_back(value(basic("Boolean")));
+            auto body = std::make_unique<BlockNode>();
+            body->statements.push_back(std::make_unique<LoopControlNode>(breaks));
+            WhileStatementNode loop(std::move(condition), std::move(body));
+            c.visit(loop);
+            require(c.getErrorCount() == (breaks ? 0 : 1), "while condition move repeated only on continue");
+        }
+        TypeChecker c;
+        c.declareOwnership("loopResource", owner());
+        const auto outer = c.ownershipScopes.size();
+        c.enterOwnershipScope();
+        c.declareOwnership("loopResource", owner());
+        BlockNode body;
+        body.statements.push_back(move());
+        c.visitLoopBody(&body, outer);
+        require(!c.hasErrors() && c.findOwnership("loopResource")->moved, "fresh iteration binding");
+        c.exitOwnershipScope();
+        require(!c.findOwnership("loopResource")->moved, "shadowed outer binding");
+    }
+    static void scopedLookup() {
+        SymbolTable table;
+        auto outer = std::make_unique<NamespaceSymbol>("example");
+        outer->variables["value"] = std::make_unique<Symbol>("value", basic("Int"), nullptr, false, SymbolType::VARIABLE);
+        auto* member = outer->variables.at("value").get();
+        auto* original = outer.get();
+        require(table.addSymbol("example", std::move(outer)), "outer namespace");
+        require(table.lookup("example.value") == member && !table.lookup("example.missing"), "qualified lookup");
+        auto exact = std::make_unique<ClassSymbol>("example.Item", nullptr, "");
+        auto* type = exact.get();
+        require(table.addSymbol("example.Item", std::move(exact)), "qualified class");
+        table.enterScope();
+        require(table.lookup("example") == original, "outer fallback");
+        auto local = std::make_unique<Symbol>("example", basic("Int"), nullptr, false, SymbolType::VARIABLE);
+        auto* shadow = local.get();
+        require(table.addSymbol("example", std::move(local)), "local binding");
+        require(table.lookup("example") == shadow && !table.lookup("example.value"), "shadowed namespace");
+        require(table.lookup("example.Item") == type, "exact qualified class precedence");
+        table.exitScope();
+        require(table.lookup("example") == original && table.lookup("example.value") == member, "restore outer binding");
+    }
     static void lifetimes() {
         for (std::string name : {"t.x", "t.y", "t.z", "t.w", "t.extra"}) {
             TypeChecker c;
@@ -219,7 +337,7 @@ struct BindingTestAccess {
         call.arguments.push_back(value(basic("Int")));
         call.arguments.push_back(value(tensor({"2"})));
         c.rememberTensor(call.arguments.back().get(), tensor({"2"}));
-        c.checkTensorCall(call, sig);
+        c.checkTensorCall(call, sig, nullptr);
         require(call.type && call.type->isIntegerTy(), "scalar return");
     }
     static void operators() {
@@ -788,6 +906,9 @@ void testBindings() {
         }
     } guard;
     BindingTestAccess::ownership();
+    BindingTestAccess::branchOwnership();
+    BindingTestAccess::loopOwnership();
+    BindingTestAccess::scopedLookup();
     BindingTestAccess::lifetimes();
     BindingTestAccess::shapes();
     BindingTestAccess::operators();

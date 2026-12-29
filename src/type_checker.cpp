@@ -27,6 +27,7 @@
 #include "interfaces.h"
 #include "default_arguments.h"
 #include "checker_rules.h"
+#include "ownership_flow.h"
 #include <map>
 
 namespace checker_rules {
@@ -2076,23 +2077,6 @@ void TypeChecker::mergeMovedFrom(
     }
 }
 
-namespace {
-struct BranchFlow {
-    bool diverges;
-    bool breaks;
-    bool fallsThrough;
-
-    bool joinsMoves() const { return !diverges && !breaks; }
-};
-
-BranchFlow branchFlow(const ASTNode* body, int loopDepth, bool diverges) {
-    if (diverges) return {true, false, false};
-    if (!loopDepth) return {false, false, true};
-    const bool breaks = statementLeavesLoop(body);
-    return {false, breaks, !breaks && !statementLeavesLoop(body, true)};
-}
-}
-
 void TypeChecker::visit(IfStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.condition) {
@@ -2159,7 +2143,7 @@ void TypeChecker::visit(IfStatementNode& node) {
 
 void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
     forgetMutableShapes();
-    const auto beforeBody = ownershipScopes;
+    const LoopEntry beforeBody(ownershipScopes, outerScopes);
     loopExitStates.emplace_back();
     ++loopDepth;
     llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
@@ -2167,18 +2151,8 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
     --loopDepth;
     auto exits = std::move(loopExitStates.back());
     loopExitStates.pop_back();
-    if (!statementLeavesLoop(body)) {
-        const size_t n = std::min({ outerScopes, beforeBody.size(), ownershipScopes.size() });
-        for (size_t i = 0; i < n; ++i) {
-            for (const auto& entry : ownershipScopes[i]) {
-                auto before = beforeBody[i].find(entry.first);
-                if (entry.second.moved && before != beforeBody[i].end() && !before->second.moved) {
-                    reportError("Type error: '" + entry.first +
-                                "' is moved inside a loop body and would be moved again on the next iteration");
-                }
-            }
-        }
-    }
+    beforeBody.checkRepeatedMoves(ownershipScopes, body, "loop body",
+                                  [this](const std::string& error) { reportError(error); });
     for (const auto& exit : exits) mergeMovedFrom(exit);
     forgetMutableShapes();
 }
@@ -4736,16 +4710,12 @@ void TypeChecker::visit(WhileStatementNode& node) {
     llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     forgetMutableShapes();
-    const auto beforeCondition = ownershipScopes;
     if (node.condition) {
+        const LoopEntry beforeCondition(ownershipScopes, ownershipScopes.size());
         node.condition->accept(*this);
         checkTypeResolved(node.condition->getType(), "while condition");
-        if (!statementLeavesLoop(node.body.get())) {
-            for (size_t i = 0; i < beforeCondition.size(); ++i)
-                for (const auto& [name, state] : beforeCondition[i])
-                    if (!state.moved && ownershipScopes[i].at(name).moved)
-                        reportError("Type error: '" + name + "' is moved inside a while condition and would be moved again on the next iteration");
-        }
+        beforeCondition.checkRepeatedMoves(ownershipScopes, node.body.get(), "while condition",
+                                           [this](const std::string& error) { reportError(error); });
     }
     visitLoopContracts(node);
     if (node.body) {
