@@ -54,7 +54,6 @@ public:
     Symbol* lookupMethod(const ClassSymbol& symbol, const std::string& methodName);
     Symbol* lookupMethod(const ClassSymbol& symbol, const std::string& methodName, const std::vector<std::unique_ptr<Type>>& argTypes);
     void merge(const SymbolTable& other);
-    void print(std::ostream& os, int indent = 0) const;
 
 private:
     Scope* currentScope = nullptr; // non-owning, owned by ownedScopes

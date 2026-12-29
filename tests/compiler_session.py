@@ -61,6 +61,39 @@ def batch(compiler, source, output, repeats):
     return {"samples_ms": samples, "median_ms": median(samples), "ir_sha256": expected}
 
 
+def check_nested_arguments(compiler, directory):
+    bootstrap = Path(__file__).resolve().parents[1] / "selfhost/src/bootstrap.csec"
+    passes = bootstrap.read_text(encoding="utf-8").split("def validateDumpSource(", 1)[0]
+    outer = directory / "outer.t"
+    child = directory / "child.t"
+    child.write_text("""def main(): Int {
+    if (commandLineArgCount() != 3 || commandLineArg(1) != "one" || commandLineArg(2) != "two") { return 41; }
+    return 0;
+}
+""", encoding="utf-8")
+    outer.write_text(passes + """
+def invoke(args: Array[String]): Int {
+    val status = tess_pass_begin(commandLineArg(0), args.length, &args, false);
+    if (status >= 0) { return status; }
+    return tess_pass_end(runCompilerPasses());
+}
+def restored(): Boolean = commandLineArgCount() == 2 and commandLineArg(1) == "parent"
+def main(): Int {
+    if (!restored()) { return 50; }
+    if (invoke(["--run", "child.t", "--", "one", "two"]) != 0) { return 51; }
+    if (!restored()) { return 52; }
+    if (invoke(["--run-ir", "child.ll", "--", "one", "two"]) != 0) { return 53; }
+    if (!restored()) { return 54; }
+    return 0;
+}
+""", encoding="utf-8")
+    for source in (child, outer):
+        subprocess.run([compiler, "--emit-ir", source.name, "-o", source.with_suffix(".ll").name],
+                       cwd=directory, check=True, timeout=60)
+    for mode, path in (("--run", outer), ("--run-ir", outer.with_suffix(".ll"))):
+        subprocess.run([compiler, mode, path.name, "--", "parent"], cwd=directory, check=True, timeout=60)
+
+
 def check(compiler):
     invoke = load_driver(compiler)
     with TemporaryDirectory() as directory:
@@ -134,6 +167,7 @@ def main(): Int {
             raise AssertionError("transitive macro change did not invalidate cache")
         if emit(code) != expected:
             raise AssertionError("macro state leaked into the following request")
+        check_nested_arguments(compiler, source.parent)
     print("compiler session isolation passed")
 
 

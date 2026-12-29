@@ -19,9 +19,15 @@ python tests/runtime_api.py --csv runtime-api.csv --library x64/Release/System.N
 | 컴파일러 내장 함수 | 14 | `[@Intrinsic]` | `std.thread`의 `threadStart` |
 | 매크로 JIT | 21 | `src/macro_proc.cpp`의 함수 등록표 | `std.macro`의 `tess_ts_len` |
 
-System.Native의 공개 심벌 779개를 Windows x64 DLL에서 확인했다. 이 중 318개는 `lib/std`의 외부 선언을 거치지 않는다. 예를 들어 `String.replace`는 `src/MethodCallNode.cpp`가 `csec_string_replace` 호출을 생성한다. `csec_sym_num`처럼 구현 파일에서 직접 노출한 함수도 검사한다.
+System.Native의 공개 심벌 780개를 Windows x64 DLL에서 확인했다. 이 중 319개는 `lib/std`의 외부 선언을 거치지 않는다. 예를 들어 `String.replace`는 `src/MethodCallNode.cpp`가 `csec_string_replace` 호출을 생성한다. `csec_sym_num`처럼 구현 파일에서 직접 노출한 함수도 검사한다.
 
 CSV의 `binding`은 심벌을 제공하는 위치, `std_declarations`는 표준 라이브러리의 선언 위치다. `references`는 `lib/std` 아래의 `.csec` 파일, `src/*.cpp`, `selfhost/src/*.csec`에서 찾은 함수 이름과 호출 모양의 참조 위치다. 여러 위치는 세미콜론으로 구분한다. 정적 검색에는 등록 코드나 이름이 같은 다른 함수가 포함될 수 있고 동적으로 만든 이름은 빠질 수 있다. 실제 호출 여부와 매개변수 ABI는 별도로 확인한다.
+
+## 중첩 실행과 호환성
+
+`csec_swap_command_line_args(int* argc, char*** argv)`는 호출자가 보관한 인자 개수와 배열을 런타임의 현재 값과 교환한다. 두 포인터 모두 유효해야 한다. 문자열과 배열은 복사하거나 해제하지 않는다. 호출자는 실행이 끝날 때까지 메모리를 유지하고, 두 번째 교환으로 바깥 실행의 인자를 복원한다. 이 규칙은 한 실행 흐름 안에서 중첩한 호출에 적용된다.
+
+이전 779개 심벌과 AOT 프로그램의 `csec_set_command_line_args` 호출은 그대로 지원한다. 새 드라이버의 `--run`과 `--run-ir`에는 추가 심벌이 필요하다. 누락 진단이 나오면 `tess-selfhost-stage2` 대상을 다시 빌드해 실행 파일과 System.Compiler, System.Native를 함께 교체한다. 복구할 때도 세 파일을 같은 빌드에서 가져온다.
 
 ## 문자열 치환 검증
 

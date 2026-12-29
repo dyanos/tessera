@@ -799,6 +799,11 @@ void csec_set_command_line_args(int argc, char** argv) {
     g_argv = argv;
 }
 
+void csec_swap_command_line_args(int* argc, char*** argv) {
+    std::swap(g_argc, *argc);
+    std::swap(g_argv, *argv);
+}
+
 int csec_command_line_arg_count(void) {
     return g_argc;
 }

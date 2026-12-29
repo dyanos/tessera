@@ -190,6 +190,9 @@ properties `TesseraLLVMRoot`, `TesseraCMakeArgs`, or `TesseraBuildDir` to
 override the prefix, pass additional CMake options, or select a build tree.
 Use `x64/Release/tess.exe` in place of the old solution's `csec++.exe`.
 Keep System.Native and System.Compiler from the same build beside the driver.
+The JIT needs the new `csec_swap_command_line_args` export to restore the
+parent program's arguments after a nested run. Rebuild the stage2 target
+and replace both libraries with the drivers when upgrading.
 The standalone `build_runtime.bat` builds only the x64 Debug runtime.
 
 MSVC Release builds use CMake's optimization flags. Pass

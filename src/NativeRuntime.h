@@ -255,6 +255,7 @@ CSEC_NATIVE_API int csec_console_poll_key(void);
 CSEC_NATIVE_API int csec_read_int(void);
 CSEC_NATIVE_API double csec_read_double(void);
 CSEC_NATIVE_API void csec_set_command_line_args(int argc, char** argv);
+CSEC_NATIVE_API void csec_swap_command_line_args(int* argc, char*** argv);
 CSEC_NATIVE_API int csec_command_line_arg_count(void);
 CSEC_NATIVE_API char* csec_command_line_arg(int index);
 

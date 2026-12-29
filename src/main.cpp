@@ -201,20 +201,24 @@ int executeModule(
         return 1;
     }
 
-    // The program reads its arguments through the runtime (commandLineArg / csec_command_line_arg),
-    // e.g. the self-hosted compiler's input and output paths: hand them to the loaded runtime.
-    using SetCommandLineArgs = void (*)(int, char**);
-    auto setCommandLineArgs = reinterpret_cast<SetCommandLineArgs>(runtime.symbol("csec_set_command_line_args"));
-    if (!setCommandLineArgs) {
-        std::cerr << "Native runtime does not export csec_set_command_line_args." << std::endl;
+    using SwapArgs = decltype(&csec_swap_command_line_args);
+    auto swapArgs = reinterpret_cast<SwapArgs>(runtime.symbol("csec_swap_command_line_args"));
+    if (!swapArgs) {
+        std::cerr << "Missing csec_swap_command_line_args. Use System.Native from the same build as tess." << std::endl;
         return 1;
     }
     std::vector<char*> runtimeArgv;
     runtimeArgv.reserve(arguments.size());
-    for (std::string& argument : arguments) {
-        runtimeArgv.push_back(argument.data());
-    }
-    setCommandLineArgs(static_cast<int>(runtimeArgv.size()), runtimeArgv.data());
+    for (auto& argument : arguments) runtimeArgv.push_back(argument.data());
+    struct SavedArguments {
+        SwapArgs swap;
+        int count;
+        char** values;
+
+        ~SavedArguments() { swap(&count, &values); }
+    };
+    SavedArguments previous{swapArgs, static_cast<int>(runtimeArgv.size()), runtimeArgv.data()};
+    swapArgs(&previous.count, &previous.values);
 
     const int exitCode = engine->runFunctionAsMain(entryFunction, arguments, {});
     std::fflush(nullptr);

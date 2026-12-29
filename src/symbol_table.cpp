@@ -7,9 +7,6 @@
 #include "type_utils.h"
 #include "utils.h"
 
-#include "context.h"
-
-#include <functional>
 #include <iostream>
 #include <memory>
 
@@ -85,8 +82,6 @@ SymbolTable::SymbolTable() {
 }
 
 void SymbolTable::initializeBuiltInTypes(llvm::LLVMContext& context) {
-    //auto& ctxt = Context::getInstance();
-
     auto anyType = std::make_unique<ClassType>("Any");
 
     //addTypeSymbol("Any", anyType);
@@ -223,8 +218,6 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
 
     Symbol* rawSymbol = symbol.get();
     CodeGenerator::clearFreshTensor(rawSymbol->value);
-    auto& ctxt = Context::getInstance();
-    auto current = ctxt.getCurrentNamespace();
 
     if (this->currentSymbol == nullptr) {
         std::string key = name;
@@ -371,11 +364,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
 		break;
 
     default:
-        if (current) {
-            std::cerr << "Unsupported current symbol type: " << (int)current->symbolType << std::endl;
-        } else {
-            std::cerr << "Error: No current namespace available" << std::endl;
-        }
+        std::cerr << "Unsupported current symbol type: " << static_cast<int>(currentSymbol->symbolType) << std::endl;
         return false;
     }
 
@@ -742,34 +731,3 @@ void SymbolTable::exitScope() {
     this->currentScope = this->currentScope->outer;
     this->currentScopeLevel -= 1;
 }
-
-void SymbolTable::print(std::ostream& os, int indent) const {
-    auto& ctxt = Context::getInstance();
-    auto root = ctxt.getRootNamespace();
-    std::function<void(const NamespaceSymbol*, int)> printNamespace;
-    printNamespace = [&](const NamespaceSymbol* ns, int level) {
-        std::string indentStr(level * 2, ' ');
-        os << indentStr << "Namespace: " << ns->name << "\n";
-        for (const auto& varPair : ns->variables) {
-            os << indentStr << "  Variable: " << varPair.first << "\n";
-        }
-        for (const auto& funcPair : ns->functions) {
-            os << indentStr << "  Function: " << funcPair.first << "\n";
-        }
-        for (const auto& classPair : ns->classes) {
-            os << indentStr << "  Class: " << classPair.first << "\n";
-            auto* classSym = classPair.second.get();
-            for (const auto& fieldPair : classSym->fields) {
-                os << indentStr << "    Field: " << fieldPair.first << "\n";
-            }
-            for (const auto& methodPair : classSym->methods) {
-                os << indentStr << "    Method: " << methodPair.first << "\n";
-            }
-        }
-        for (const auto& nsPair : ns->namespaces) {
-            printNamespace(nsPair.second.get(), level + 1);
-        }
-    };
-    printNamespace(root, indent);
-}
-

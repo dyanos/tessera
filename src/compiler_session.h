@@ -8,7 +8,6 @@
 #include <vector>
 
 class CodeGenerator;
-class Context;
 struct VerifierOptions;
 namespace macros { class Registry; struct ProcState; }
 namespace dispatch { struct Options; struct Registry; }
@@ -74,7 +73,6 @@ public:
     std::vector<std::string> macroPaths;
     std::vector<std::filesystem::path> libraryRoots;
     std::set<std::string> intrinsics;
-    SessionPart<Context> context;
     SessionPart<tessmem::Compilation> memory;
     SessionPart<macros::Registry> macroRegistry;
     SessionPart<macros::ProcState> procedures;
