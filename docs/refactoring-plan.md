@@ -1,6 +1,8 @@
 ﻿# Tessera 전체 리팩토링 계획
 
-2026-12-29 · 조사 기준 `69c26d1` · 구현 전
+2026-12-29 · 조사 기준 `69c26d1` · 구현·측정 기준 `8225211`
+
+사용자 요청에 따라 단계별 변경을 `master`에 커밋하고 푸시했다. 아래 내용은 최초 진단과 평가 기준이다. [구현·검증 결과](refactoring-results.md)에서 변경 위치, 이전 방법, 실측값과 운영체제별 결과를 확인할 수 있다.
 
 ## 목표와 범위
 
@@ -37,7 +39,7 @@
 | 5. 셀프호스트 | 5a `compiler_bridge.cpp`와 `bootstrap.csec`의 패스 순서·오류 비교 → 5b `ir_generator.csec`의 표현식·제어 흐름·출력 분리 → 5c 조립 스크립트와 CMake 의존성 동기화 | 원본 하나만 바꿔도 stage2가 갱신된다. 재조립 결과가 재현되고 stage1~4의 실행·진단·IR 비교를 통과한다. |
 | 6. 도구와 배포 | 6a CMake 대상과 Visual Studio 프로젝트·빌드 스크립트의 소스 목록 대조 → 6b 편집기·명세·API 문서·예제 동기화 → 6c CI 전체 검증과 이전 안내 발행 준비 | 신규 체크아웃에서 빌드하고 구버전 사용 예를 이전해 실행한다. OS별 실패와 생략을 구분한 보고서를 남긴다. |
 
-파일 이동, 동작 변경, 성능 최적화는 각각 별도 PR로 나눈다. 1과 5가 공유하는 브리지 변경, 3과 4가 공유하는 ABI 변경은 한 담당자가 순차 통합한다.
+파일 이동, 동작 변경, 성능 최적화를 독립적으로 검토할 수 있게 커밋 단위를 나눈다. 1과 5가 공유하는 브리지 변경, 3과 4가 공유하는 ABI 변경은 순차 통합한다.
 
 ## 성능 측정과 선택 기준
 
@@ -58,9 +60,9 @@
 - CLI·표준 라이브러리 변경은 구 호출 예제와 새 예제를 쌍으로 둔다. 기존 바이너리와 호환되지 않는 System.Compiler·System.Native·Tessera.Engine 변경은 버전을 구분하고 혼용 시 명시적으로 실패시킨다. 구버전 도구와 런타임을 한 세트로 복원할 수 있게 한다.
 - 구 경로는 새 경로의 검증 후 별도 변경에서 제거한다. 실패하면 마지막 독립 변경만 되돌린다. 기존 실패를 가리기 위한 기대값 일괄 갱신은 금지한다.
 
-## 검증과 첫 작업
+## 검증 절차
 
-첫 PR은 **관찰과 기준선 저장**으로 제한한다. `tests/run_suite.sh`, `tests/run_full_validation.py`와 기존 벤치를 재사용한다. 결과물은 커밋·환경·입력·원시 측정값·실패 목록·상위 병목을 담은 보고서다. 두 번째 PR은 실제 병목 한 건과 관련 회귀 테스트를 선택한다.
+먼저 기준판의 동작과 편차를 측정한다. 입력, 빌드 옵션, 결과값이 일치하는지 확인한 뒤 변경판과 시간을 비교한다. [측정 가이드](compiler-benchmarks.md)에 환경 설정과 재현 절차를 정리했다.
 
 아래는 CI의 Unix 빌드 경로를 사용한 검증 예시다. CMake 구성과 LLVM·Z3 준비 후 실행한다. Windows에서는 해당 구성의 `x64/Release/*.exe`를 사용한다.
 
@@ -73,9 +75,10 @@ python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quic
 공유 패스·런타임·부트스트랩 변경과 최종 통합 시에는 다음 검사를 추가한다.
 
 ```sh
-cmake --build build --target check-script-engine --parallel 2
+cmake --build build --target check-components check-script-engine --parallel 2
+python tests/check_build_sources.py --compile-commands build/compile_commands.json
 python tests/build_bootstrap_stages.py Debug/tess --output .worklog/validation/stages
 python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --bootstrap .worklog/validation/stages --strict --require-verifier
 ```
 
-영향 범위에 따라 `tests/review_*.py`, `tests/batch_isolation.py`, `tests/dispatch*.py`, `tests/coverage`의 단위 검사, `proofs/frame/README.md`의 Lean 검증, OpenIDEA의 `cargo test`를 적용한다. 셀프호스트 원본 변경 시 `selfhost/assemble_selfhost.ps1`로 집계본을 재생성한다. 최종 판정은 Windows·Linux·macOS에서 PR 전체 검증 결과를 기준으로 한다.
+CMake 구성에 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`을 포함한다. 영향 범위에 따라 `tests/review_*.py`, `tests/batch_isolation.py`, `tests/dispatch*.py`, `tests/coverage`의 단위 검사, `proofs/frame/README.md`의 Lean 검증, OpenIDEA의 `cargo test`를 적용한다. 셀프호스트 원본 변경 시 `selfhost/assemble_selfhost.ps1`로 집계본을 재생성한다. Windows·Linux·macOS 전체 검증은 PR 또는 `[full validation]`을 포함한 커밋의 푸시로 실행한다.
