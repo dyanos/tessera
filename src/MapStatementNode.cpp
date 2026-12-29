@@ -39,7 +39,7 @@ std::unique_ptr<Type> flattened(const Type* type) {
 }
 
 llvm::Value* sourceBuffer(ASTNode& source, const Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* data = source.codegen();
     if (data && dynamic_cast<ArrayLiteralNode*>(&source) && cg.stackArrayBase(data)) {
         if (auto* drop = cg.arrayDropFunction(type)) {
@@ -52,7 +52,7 @@ llvm::Value* sourceBuffer(ASTNode& source, const Type* type) {
 }
 
 llvm::Value* flatten(ASTNode& source) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto type = stripBorrow(source.getType());
     auto* item = element(element(type.get()));
     if (!item || (!item->isStringTy() && (item->getKind() != Type::Kind::BASIC || !typeIsCopy(item)))) {
@@ -95,7 +95,7 @@ void MapStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* MapStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
     const bool method = variable == array_methods::parameter;

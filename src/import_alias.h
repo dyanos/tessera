@@ -22,6 +22,23 @@
 
 namespace csec_imports {
 
+inline std::filesystem::path findLibraryModule(const std::string& target,
+                                               const std::vector<std::filesystem::path>& roots) {
+    if (target.empty() || target.find('/') != std::string::npos || target.find('\\') != std::string::npos) return {};
+    std::string relative = target;
+    for (char& ch : relative) {
+        if (ch == '.') ch = static_cast<char>(std::filesystem::path::preferred_separator);
+    }
+    std::error_code ec;
+    for (const auto& root : roots) {
+        for (const char* extension : {".t", ".csec"}) {
+            auto candidate = root / std::filesystem::u8path(relative + extension);
+            if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        }
+    }
+    return {};
+}
+
 inline bool isIdentStart(unsigned char c) { return std::isalpha(c) || c == '_' || c >= 0x80; }
 inline bool isIdentPart(unsigned char c) { return std::isalnum(c) || c == '_' || c >= 0x80; }
 

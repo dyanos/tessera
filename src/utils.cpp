@@ -93,5 +93,5 @@ std::vector<std::string> split(const std::string& str, char delimiter) {
 inline bool isStringTypeFromLLVM(llvm::Value* value, CodeGenerator* codeGenerator) {
 	return value->getType()->isPointerTy() &&
 		(static_cast<llvm::PointerType*>(value->getType()))->isValidElementType(
-			llvm::Type::getInt8Ty(CodeGenerator::getInstance().context));
+			llvm::Type::getInt8Ty(tessera::currentSession().codegen().context));
 }

@@ -10,23 +10,23 @@ void ExpressionNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ExpressionNode::codegen() {
-    auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(value);
+    auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(value);
     if (symbolOpt) {
         Symbol* symbol = symbolOpt;
-        return CodeGenerator::getInstance().builder.CreateLoad(CodeGenerator::getInstance().getLLVMType(symbol->type.get()), symbol->value, value.c_str());
+        return tessera::currentSession().codegen().builder.CreateLoad(tessera::currentSession().codegen().getLLVMType(symbol->type.get()), symbol->value, value.c_str());
     }
     if (value.find('"') != std::string::npos) {
         std::string str = value.substr(1, value.length() - 2);
-        return CodeGenerator::getInstance().builder.CreateGlobalString(str);
+        return tessera::currentSession().codegen().builder.CreateGlobalString(str);
     }
 
     if (value.front() == '"' && value.back() == '"') {
         std::string str = value.substr(1, value.length() - 2);
-        return CodeGenerator::getInstance().builder.CreateGlobalString(str);
+        return tessera::currentSession().codegen().builder.CreateGlobalString(str);
     }
 
     if (std::all_of(value.begin(), value.end(), ::isdigit)) {
-        return llvm::ConstantInt::get(CodeGenerator::getInstance().context, llvm::APInt(32, std::stoi(value)));
+        return llvm::ConstantInt::get(tessera::currentSession().codegen().context, llvm::APInt(32, std::stoi(value)));
     }
 
     std::cerr << "Undefined variable or invalid expression: " << value << std::endl;
@@ -36,7 +36,7 @@ llvm::Value* ExpressionNode::codegen() {
 std::unique_ptr<Type> ExpressionNode::getType() {
     if (type) return type->clone();
 
-    auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(value);
+    auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(value);
     if (symbolOpt) {
         Symbol* symbol = symbolOpt;
 		return symbol->type->clone();

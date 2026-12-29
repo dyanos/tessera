@@ -16,7 +16,7 @@ llvm::Value* ImportNode::codegen() {
     auto moduleSymbols = moduleLoader.loadModule(path);
     if (moduleSymbols) {
         //  ?  ? ?
-        CodeGenerator::getInstance().symbolTable.merge(*moduleSymbols);
+        tessera::currentSession().codegen().symbolTable.merge(*moduleSymbols);
     }
     else {
         std::cerr << "Error: Failed to import module ";

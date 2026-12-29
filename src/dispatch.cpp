@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "dispatch.h"
 #include "ast_walk.h"
 #include "ctfe.h"
@@ -8,7 +9,6 @@
 #include <sstream>
 
 namespace dispatch {
-namespace {
 using Function = FunctionDeclarationNode;
 struct Candidate {
     Function* fn;
@@ -36,8 +36,8 @@ struct Registry {
     bool required = false;
 };
 
-thread_local Registry registry;
-thread_local Options settings;
+namespace {
+Registry& registry() { return tessera::currentSession().dispatches.get(); }
 
 bool fail(const std::string& message) {
     std::cerr << "dispatch error: " << message << '\n';
@@ -120,7 +120,7 @@ bool registerCandidate(Function& api, Function& fn, FunctionCallNode& attr) {
     if (fn.contracts && api.contracts && !fn.contracts->definitions.empty() && !api.contracts->definitions.empty())
         return fail("conflicting specification scopes for " + fn.name);
     inherit(api, fn);
-    registry.groups.at(&api).push_back(std::move(c));
+    registry().groups.at(&api).push_back(std::move(c));
     return true;
 }
 
@@ -168,7 +168,7 @@ std::optional<bool> scalarConditions(const Candidate& c, FunctionCallNode& call)
 bool rank(const FunctionCallNode& call, Site& site, bool valid) {
     for (auto& q : site.pending) {
         if (!valid || !q.seen || !q.proven) continue;
-        site.eligible.push_back(registry.byFunction.at(q.candidate));
+        site.eligible.push_back(registry().byFunction.at(q.candidate));
     }
     const Candidate* best = nullptr;
     bool tie = false;
@@ -179,13 +179,13 @@ bool rank(const FunctionCallNode& call, Site& site, bool valid) {
         } else if (c->priority == best->priority) tie = true;
     }
     if (tie) return fail("ambiguous specialization of " + call.functionName + " at line " + std::to_string(call.line));
-    auto& out = registry.selected;
+    auto& out = registry().selected;
     if (best) out[&call] = {best->fn->name, {}};
-    else if (settings.runtime && site.pending.size() == 1) {
+    else if (options().runtime && site.pending.size() == 1) {
         auto& q = site.pending.front();
         if (auto test = guard(*q.candidate, q.conditions)) out[&call] = {q.candidate->name, test};
     }
-    if (settings.trace) {
+    if (options().trace) {
         std::cerr << "dispatch line " << call.line << " " << call.functionName << " -> ";
         if (best) std::cerr << best->fn->name << " priority " << best->priority << " " << best->reason;
         else if (out.count(&call)) std::cerr << out.at(&call).name << " guarded by " <<
@@ -197,10 +197,10 @@ bool rank(const FunctionCallNode& call, Site& site, bool valid) {
 }
 }
 
-Options& options() { return settings; }
+Options& options() { return tessera::currentSession().dispatchOptions.get(); }
 
 bool prepare(ASTNode* root, const std::string& features) {
-    registry = {};
+    registry() = {};
     auto* program = dynamic_cast<ProgramNode*>(root);
     if (!program) return false;
     std::map<std::string, Function*> functions;
@@ -218,48 +218,48 @@ bool prepare(ASTNode* root, const std::string& features) {
             return fail("registration requires an ordinary top-level function with a body");
         if (name == "Dispatch") {
             if (!id) return fail("expected [@Dispatch]");
-            registry.groups.try_emplace(fn);
-            if (fn->contracts && !fn->contracts->requiresClauses.empty()) registry.required = true;
+            registry().groups.try_emplace(fn);
+            if (fn->contracts && !fn->contracts->requiresClauses.empty()) registry().required = true;
         } else {
             if (!call || call->arguments.size() < 2 || call->arguments.size() > 4)
                 return fail("expected [@Specialize(api, priority, shape?, feature?)]");
             registrations[fn] = std::move(attr->expr);
         }
-        if (fn->contracts && !fn->contracts->ensuresClauses.empty()) registry.required = true;
-        registry.members.insert(fn);
+        if (fn->contracts && !fn->contracts->ensuresClauses.empty()) registry().required = true;
+        registry().members.insert(fn);
         auto target = std::move(attr->target);
         stmt = std::move(target);
     }
-    if (registry.members.empty()) return true;
+    if (registry().members.empty()) return true;
     for (auto& stmt : program->statements) {
         auto* node = stmt.get();
         while (auto* attr = dynamic_cast<AttributeNode*>(node)) node = attr->target.get();
         auto* fn = dynamic_cast<Function*>(node);
         if (fn && !functions.emplace(fn->name, fn).second) functions[fn->name] = nullptr;
     }
-    for (auto* fn : registry.members)
+    for (auto* fn : registry().members)
         if (!functions[fn->name]) return fail("overloaded dispatch declaration " + fn->name);
     for (auto& entry : registrations) {
         auto& attr = static_cast<FunctionCallNode&>(*entry.second);
         auto* api = dynamic_cast<IdentifierNode*>(attr.arguments[0].get());
         auto* fn = api ? functions[api->value] : nullptr;
-        if (!fn || !registry.groups.count(fn)) return fail("missing [@Dispatch] API for " + entry.first->name);
+        if (!fn || !registry().groups.count(fn)) return fail("missing [@Dispatch] API for " + entry.first->name);
         if (!registerCandidate(*fn, *entry.first, attr)) return false;
     }
-    for (const auto& group : registry.groups)
-        for (const auto& c : group.second) registry.byFunction.emplace(c.fn, &c);
+    for (const auto& group : registry().groups)
+        for (const auto& c : group.second) registry().byFunction.emplace(c.fn, &c);
     std::istringstream input(features);
     for (std::string feature; std::getline(input, feature, ','); )
-        if (!feature.empty() && feature.front() == '+') registry.features.insert(feature.substr(1));
+        if (!feature.empty() && feature.front() == '+') registry().features.insert(feature.substr(1));
     return true;
 }
 
 void bind(FunctionCallNode& call, const Function* target, const TensorShape::CallConstraints* axes) {
-    auto group = registry.groups.find(target);
-    if (group == registry.groups.end() || target->parameters.size() != call.arguments.size()) return;
-    auto& site = registry.sites[&call];
+    auto group = registry().groups.find(target);
+    if (group == registry().groups.end() || target->parameters.size() != call.arguments.size()) return;
+    auto& site = registry().sites[&call];
     site = {};
-    if (settings.disabled) {
+    if (options().disabled) {
         site.fallback = "disabled";
         return;
     }
@@ -271,11 +271,11 @@ void bind(FunctionCallNode& call, const Function* target, const TensorShape::Cal
         }
     }
     for (auto& c : group->second) {
-        if ((c.conditions || !c.feature.empty()) && !settings.experimental) {
+        if ((c.conditions || !c.feature.empty()) && !options().experimental) {
             site.fallback = "experimental mode off";
             continue;
         }
-        if (!c.feature.empty() && !registry.features.count(c.feature)) {
+        if (!c.feature.empty() && !registry().features.count(c.feature)) {
             site.fallback = "target feature unavailable";
             continue;
         }
@@ -294,13 +294,13 @@ void bind(FunctionCallNode& call, const Function* target, const TensorShape::Cal
     }
 }
 
-bool participating(const Function* fn) { return registry.members.count(fn) != 0; }
-bool mandatory() { return registry.required; }
+bool participating(const Function* fn) { return registry().members.count(fn) != 0; }
+bool mandatory() { return registry().required; }
 
 std::vector<const Function*> alternatives(const FunctionCallNode* call) {
     std::vector<const Function*> targets;
-    auto site = registry.sites.find(call);
-    if (site != registry.sites.end()) {
+    auto site = registry().sites.find(call);
+    if (site != registry().sites.end()) {
         for (auto* c : site->second.eligible) targets.push_back(c->fn);
         for (const auto& q : site->second.pending) targets.push_back(q.candidate);
     }
@@ -310,23 +310,23 @@ std::vector<const Function*> alternatives(const FunctionCallNode* call) {
 bool needsVerification() {
     if (mandatory()) return true;
 #ifdef CSEC_HAVE_Z3
-    for (auto& site : registry.sites) if (!site.second.pending.empty()) return true;
+    for (auto& site : registry().sites) if (!site.second.pending.empty()) return true;
 #endif
     return false;
 }
 
 std::vector<Query>* queries(FunctionCallNode& call) {
-    auto site = registry.sites.find(&call);
-    return site == registry.sites.end() || site->second.pending.empty() ? nullptr : &site->second.pending;
+    auto site = registry().sites.find(&call);
+    return site == registry().sites.end() || site->second.pending.empty() ? nullptr : &site->second.pending;
 }
 
 bool finish(bool proofsValid) {
-    for (auto& [call, site] : registry.sites) if (!rank(*call, site, proofsValid)) return false;
+    for (auto& [call, site] : registry().sites) if (!rank(*call, site, proofsValid)) return false;
     return true;
 }
 
 const Decision* decision(const FunctionCallNode* call) {
-    auto it = registry.selected.find(call);
-    return it == registry.selected.end() ? nullptr : &it->second;
+    auto it = registry().selected.find(call);
+    return it == registry().selected.end() ? nullptr : &it->second;
 }
 }

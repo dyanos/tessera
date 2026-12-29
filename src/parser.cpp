@@ -497,9 +497,9 @@ std::vector<std::string> Parser::parseTemplateParameters() {
 
 std::unique_ptr<ASTNode> Parser::parseTopStatement() {
     if (check(TokenType::KEYWORD, "unsafe") && peek(1).value == "region") {
-        if (!tessmem::compilation.enabled || fragmentMode || peek().expansion || peek(1).expansion)
+        if (!tessmem::compilation().enabled || fragmentMode || peek().expansion || peek(1).expansion)
             error("memory regions require a direct declaration in an LLVM AOT source file");
-        tessmem::compilation.used = true;
+        tessmem::compilation().used = true;
         auto declaration = std::make_unique<tessmem::Declaration>();
         auto& region = declaration->region;
         auto identifier = [&]() {
@@ -649,9 +649,9 @@ std::unique_ptr<ASTNode> Parser::parseTopStatement() {
         auto importNode = parseImportStatement();
         if (importNode->path == std::vector<std::string>{"std", "memory"}) {
             const auto source = sourceLocationOf(token.line);
-            if (token.expansion || !tessmem::compilation.directImports.count({source.file, source.line}))
+            if (token.expansion || !tessmem::compilation().directImports.count({source.file, source.line}))
                 error("std.memory requires a direct standard library import");
-            tessmem::compilation.imports.insert(source.file);
+            tessmem::compilation().imports.insert(source.file);
             return nullptr;
         }
         node = std::move(importNode);

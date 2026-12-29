@@ -11,6 +11,7 @@
 // arguments move to their parameter's position and each missing argument becomes a copy of the
 // parameter's default, evaluated at the call site; a default whose names a local of the call site
 // would shadow is an error. A call that already fills a signature positionally is left alone.
+#include "compiler_session.h"
 #include "default_arguments.h"
 
 #include "ast_walk.h"
@@ -23,15 +24,7 @@
 #include <map>
 #include <set>
 
-namespace {
-
-std::string where(int line) {
-    if (line <= 0) return "";
-    const SourceLocation location = sourceLocationOf(line);
-    if (location.file.empty()) return " (line " + std::to_string(line) + ")";
-    return " (" + location.file + ":" + std::to_string(location.line) + ")";
-}
-
+namespace tessera {
 struct Signature {
     std::string display;                     // for diagnostics
     std::vector<ParameterNode*> parameters;
@@ -50,10 +43,21 @@ struct SignatureIndex {
     std::map<std::string, bool> keepsThis;                       // methodMayKeepThis results, by `C#m`
     std::map<std::string, std::vector<std::string>> methodClasses;  // method name -> classes declaring it
 };
+}
+
+namespace {
+using tessera::Signature;
+using tessera::SignatureIndex;
+
+std::string where(int line) {
+    if (line <= 0) return "";
+    const SourceLocation location = sourceLocationOf(line);
+    if (location.file.empty()) return " (line " + std::to_string(line) + ")";
+    return " (" + location.file + ":" + std::to_string(location.line) + ")";
+}
 
 SignatureIndex& index() {
-    static SignatureIndex table;
-    return table;
+    return tessera::currentSession().signatures.get();
 }
 
 std::vector<ParameterNode*> parametersOf(std::vector<std::unique_ptr<ASTNode>>& nodes) {

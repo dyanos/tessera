@@ -15,7 +15,7 @@ std::unique_ptr<Type> DestructuringAssignmentNode::getType() {
 }
 
 llvm::Value* DestructuringAssignmentNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!value) {
         return nullptr;
     }

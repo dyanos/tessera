@@ -12,9 +12,9 @@ void LoopControlNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* LoopControlNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (cg.loopTargets.empty()) {
-        CodeGenerator::getInstance().error("'", (isBreak ? "break" : "continue"), "' outside a loop");
+        tessera::currentSession().codegen().error("'", (isBreak ? "break" : "continue"), "' outside a loop");
         return nullptr;
     }
     auto* block = cg.builder.GetInsertBlock();

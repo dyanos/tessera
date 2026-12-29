@@ -34,7 +34,7 @@ void require(bool result, const std::string& message) {
 }
 
 void checkCall(const std::string& name, const std::string& signature, const std::string& expected) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& ir = cg.builder;
     FunctionCallNode call;
     call.functionName = name;
@@ -62,7 +62,7 @@ void checkCall(const std::string& name, const std::string& signature, const std:
 }
 
 void fallbackCalls() {
-    auto& ir = CodeGenerator::getInstance().builder;
+    auto& ir = tessera::currentSession().codegen().builder;
     auto* number = ir.getInt32(42);
     auto* pointer = llvm::ConstantPointerNull::get(ir.getPtrTy());
     auto generate = [&](std::string name, std::vector<std::string> types) {
@@ -272,7 +272,7 @@ void malformedCalls(CodeGenerator& cg) {
         require(call.getType() != nullptr, name);
     }
     struct BoxArg final : ValueNode {
-        llvm::Value* codegen() override { return CodeGenerator::getInstance().builder.getInt32(0); }
+        llvm::Value* codegen() override { return tessera::currentSession().codegen().builder.getInt32(0); }
         std::unique_ptr<Type> getType() override { return std::make_unique<BoxType>(std::make_unique<BasicType>("Int")); }
     };
     FunctionCallNode clone;
@@ -343,13 +343,13 @@ void incompleteCalls(CodeGenerator& cg) {
     struct Address final : IdentifierNode {
         using IdentifierNode::IdentifierNode;
         llvm::Value* codegen() override {
-            return llvm::ConstantPointerNull::get(CodeGenerator::getInstance().builder.getPtrTy());
+            return llvm::ConstantPointerNull::get(tessera::currentSession().codegen().builder.getPtrTy());
         }
         std::unique_ptr<Type> getType() override { return std::make_unique<BoxType>(); }
     };
     struct Aggregate final : ValueNode {
         llvm::Value* codegen() override {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             return llvm::Constant::getNullValue(cg.getLLVMType(getType().get()));
         }
         std::unique_ptr<Type> getType() override { return std::make_unique<ClassType>("Complex"); }
@@ -698,8 +698,8 @@ void runtimeCalls() {
 }
 
 void testCalls() {
-    CodeGenerator::takeInstance();
-    auto& cg = CodeGenerator::getInstance();
+    tessera::currentSession().takeCodegen();
+    auto& cg = tessera::currentSession().codegen();
     cg.builder.SetInsertPoint(cg.builder.GetInsertBlock()->getTerminator());
     adjustedCalls(cg);
     nativeEdges(cg);
@@ -713,5 +713,5 @@ void testCalls() {
     runtimeCalls();
     fallbackCalls();
     require(!llvm::verifyModule(*cg.module, &llvm::errs()), "invalid runtime call module");
-    CodeGenerator::takeInstance();
+    tessera::currentSession().takeCodegen();
 }

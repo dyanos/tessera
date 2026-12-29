@@ -21,7 +21,7 @@ llvm::Value* coerceRangeBound(llvm::Value* value, llvm::Type* targetType) {
         return value;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* sourceType = value->getType();
     if (sourceType == targetType) {
         return value;
@@ -50,7 +50,7 @@ llvm::Value* coerceRangeBound(llvm::Value* value, llvm::Type* targetType) {
 // Bind a loop variable of `type` to `value`: arrays and closures are bound to their pointer, every
 // other value to a fresh slot (so identifier reads load it like any local).
 void bindLoopVariable(const std::string& name, const Type* type, llvm::Value* value) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* bound = value;
     const bool direct = type->getKind() == Type::Kind::ARRAY || type->getKind() == Type::Kind::FUNCTION ||
         (type->getKind() == Type::Kind::GENERIC && (type->getName() == "Array" || type->getName() == "Vector"));
@@ -68,7 +68,7 @@ void bindLoopVariable(const std::string& name, const Type* type, llvm::Value* va
 // binds each value. The size is re-read every iteration, so removing the current entry ends early
 // rather than reading past the end.
 llvm::Value* ForStatementNode::codegenDictLoop() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto dictType = iterableExpr->getType();
     // A set iterates its elements, which are the keys of the underlying dictionary.
     const bool isSet = isSetType(dictType.get());
@@ -139,7 +139,7 @@ llvm::Value* ForStatementNode::codegenDictLoop() {
 // `for (x <- xs) { ... }` over an array: a literal, a statically sized array, or a `map`/`filter`
 // result whose element count was recorded at runtime.
 llvm::Value* ForStatementNode::codegenArrayLoop() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto iterType = stripBorrow(iterableExpr->getType());
     llvm::Value* arrayPtr = iterableExpr->codegen();
     if (!arrayPtr || !iterType) return nullptr;
@@ -238,7 +238,7 @@ void ForStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ForStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     if (!isRange && !tokenStream && iterableExpr) {
         auto iterableType = iterableExpr->getType();

@@ -27,7 +27,7 @@ llvm::Value* CallExpressionNode::codegen() {
 		name = calleeValue->getName().str();
 	}
 
-	llvm::Function* function = CodeGenerator::getInstance().module->getFunction(name);
+	llvm::Function* function = tessera::currentSession().codegen().module->getFunction(name);
 	if (!function) {
 		std::cerr << "Function not found: " << name << std::endl;
 		return nullptr;
@@ -47,7 +47,7 @@ llvm::Value* CallExpressionNode::codegen() {
 		return nullptr;
 	}
 
-	return CodeGenerator::getInstance().builder.CreateCall(function, args, function->getReturnType()->isVoidTy() ? "" : "calltmp");
+	return tessera::currentSession().codegen().builder.CreateCall(function, args, function->getReturnType()->isVoidTy() ? "" : "calltmp");
 }
 
 std::unique_ptr<Type> CallExpressionNode::getType() {
@@ -73,7 +73,7 @@ std::unique_ptr<Type> CallExpressionNode::getType() {
 		return std::make_unique<UnknownType>();
 	}
 
-	llvm::Function* function = CodeGenerator::getInstance().module->getFunction(name);
+	llvm::Function* function = tessera::currentSession().codegen().module->getFunction(name);
 	if (!function) {
 		std::cerr << "Function not found: " << name << std::endl;
 		return std::make_unique<UnknownType>();

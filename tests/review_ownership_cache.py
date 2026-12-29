@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 import subprocess
 import sys
@@ -45,3 +46,26 @@ def answer(input: TokenStream): TokenStream = tokens().int(helper())''', encodin
     for value in (4, 5):
         (root / "inner.t").write_text(f"def inner(): Int = {value}", encoding="utf-8")
         check('import macro "m.t";\ndef main(): Int = answer!(a)', value)
+
+    (root / "inner.t").write_text("def inner(): Int = 7", encoding="utf-8")
+    source.write_text('import macro "m.t";\ndef main(): Int = answer!(a)', encoding="utf-8")
+
+    def parallel_compile(index):
+        ir = root / f"parallel-{index}.ll"
+        result = subprocess.run([compiler, "--emit-ir", source, "-o", ir], env=env,
+                                capture_output=True, timeout=60)
+        if result.returncode:
+            raise AssertionError((result.returncode, result.stdout, result.stderr))
+        return ir.read_bytes()
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        if len(set(workers.map(parallel_compile, range(4)))) != 1:
+            raise AssertionError("concurrent macro compilation changed IR")
+    cache = root / "cache"
+    before = set(cache.iterdir())
+    if len(before) != 3 or any(item.suffix != ".ll" for item in before):
+        raise AssertionError(f"unexpected macro cache files {before}")
+    (root / "inner.t").write_text("def inner(): Int = bad_name", encoding="utf-8")
+    check('import macro "m.t";\ndef main(): Int = answer!(a)', 1, "building macro module")
+    if set(cache.iterdir()) != before:
+        raise AssertionError("failed compilation left macro cache files")

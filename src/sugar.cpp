@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "sugar.h"
 #include "type_checker.h"
 
@@ -12,12 +13,16 @@
 #include <set>
 #include <string>
 
-namespace {
+struct tessera::SugarState {
+    std::set<std::string> moveOnlyStructs;
+    std::map<std::string, std::set<std::string>> boundParentFields;
+};
 
-int sugarCounter = 0;
+namespace {
+tessera::SugarState& state() { return tessera::currentSession().sugar.get(); }
 
 std::string freshName(const std::string& prefix) {
-    return "__" + prefix + "_" + std::to_string(sugarCounter++);
+    return "__" + prefix + "_" + std::to_string(tessera::currentSession().names.sugar++);
 }
 
 bool isOrdering(const std::string& op) {
@@ -216,10 +221,9 @@ void addFormatPrelude(ProgramNode& program) {
     program.statements = std::move(statements);
 }
 
-std::set<std::string> moveOnlyStructs;
 
 void classifyStructs(ProgramNode& program) {
-    moveOnlyStructs.clear();
+    state().moveOnlyStructs.clear();
     std::set<std::string> classes;
     std::vector<ClassDeclarationNode*> structs;
     for (auto& raw : program.statements) {
@@ -231,25 +235,25 @@ void classifyStructs(ProgramNode& program) {
     auto owned = [&](const Type* type) {
         if (!type) return false;
         if (type->getKind() == Type::Kind::CLASS)
-            return classes.count(type->getName()) != 0 || moveOnlyStructs.count(type->getName()) != 0;
+            return classes.count(type->getName()) != 0 || state().moveOnlyStructs.count(type->getName()) != 0;
         return !typeIsCopy(type);
     };
     size_t before;
     do {
-        before = moveOnlyStructs.size();
+        before = state().moveOnlyStructs.size();
         for (auto* decl : structs) {
-            if (moveOnlyStructs.count(decl->name)) continue;
+            if (state().moveOnlyStructs.count(decl->name)) continue;
             for (auto& param : decl->constructorParams) {
-                if (owned(static_cast<ParameterNode&>(*param).type.get())) moveOnlyStructs.insert(decl->name);
+                if (owned(static_cast<ParameterNode&>(*param).type.get())) state().moveOnlyStructs.insert(decl->name);
             }
             if (auto* body = dynamic_cast<ClassBodyNode*>(decl->body.get())) {
                 for (auto& raw : body->fields) {
                     auto& field = static_cast<VariableDeclarationNode&>(*raw);
-                    if (owned(field.type.get())) moveOnlyStructs.insert(decl->name);
+                    if (owned(field.type.get())) state().moveOnlyStructs.insert(decl->name);
                 }
             }
         }
-    } while (before != moveOnlyStructs.size());
+    } while (before != state().moveOnlyStructs.size());
 }
 
 void addCopyMethod(ClassDeclarationNode& structNode) {
@@ -283,7 +287,6 @@ void addCopyMethod(ClassDeclarationNode& structNode) {
     body->methods.push_back(std::move(copy));
 }
 
-std::map<std::string, std::set<std::string>> boundParentFields;
 
 class StructInheritance {
     std::map<std::string, ClassDeclarationNode*> declarations;
@@ -309,8 +312,8 @@ class StructInheritance {
         if (!visiting.insert(child.name).second) return fail("cyclic struct inheritance");
         if (!expand(parent)) return false;
         visiting.erase(child.name);
-        auto& bound = boundParentFields[child.name];
-        bound = boundParentFields[parent.name];
+        auto& bound = state().boundParentFields[child.name];
+        bound = state().boundParentFields[parent.name];
 
         auto& body = static_cast<ClassBodyNode&>(*child.body);
         auto& inherited = static_cast<ClassBodyNode&>(*parent.body);
@@ -424,14 +427,14 @@ void nestLetElse(std::vector<std::unique_ptr<ASTNode>>& statements) {
 }
 
 bool isBoundParentField(const std::string& owner, const std::string& field) {
-    auto it = boundParentFields.find(owner);
-    return it != boundParentFields.end() && it->second.count(field);
+    auto it = state().boundParentFields.find(owner);
+    return it != state().boundParentFields.end() && it->second.count(field);
 }
 
-bool isMoveOnlyStruct(const std::string& name) { return moveOnlyStructs.count(name) != 0; }
+bool isMoveOnlyStruct(const std::string& name) { return state().moveOnlyStructs.count(name) != 0; }
 
 bool lowerSugar(ASTNode* root) {
-    boundParentFields.clear();
+    state().boundParentFields.clear();
     auto* program = dynamic_cast<ProgramNode*>(root);
     if (!program) return true;
     if (!StructInheritance().run(*program)) return false;
@@ -440,7 +443,7 @@ bool lowerSugar(ASTNode* root) {
         for (auto& statement : program->statements) {
             auto* structNode = dynamic_cast<ClassDeclarationNode*>(statement.get());
             if (structNode && structNode->isStruct && !structNode->isExternal &&
-                (!structNode->constructorParams.empty() || boundParentFields.count(structNode->name))) {
+                (!structNode->constructorParams.empty() || state().boundParentFields.count(structNode->name))) {
                 if (!isMoveOnlyStruct(structNode->name)) addCopyMethod(*structNode);
             }
         }

@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "codegen.h"
 
 #include "PrefixExpressionNode.h"
@@ -79,7 +80,7 @@ llvm::Function* taskResultDrop(CodeGenerator& cg, const Type* type, llvm::Value*
 // `void thunk(ptr env)` whose arguments are bound to the env copies, so overload resolution and
 // argument coercion are exactly those of an ordinary call. `async` fills a Future with the result.
 llvm::Value* lowerConcurrentCall(FunctionCallNode* call, bool wantFuture) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* ptrTy = opaquePointer(cg);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -120,7 +121,7 @@ llvm::Value* lowerConcurrentCall(FunctionCallNode* call, bool wantFuture) {
         cg.builder.CreateStore(values[i], cg.builder.CreateStructGEP(envType, env, static_cast<unsigned>(i + 1)));
     }
 
-    static int taskCounter = 0;
+    auto& taskCounter = tessera::currentSession().names.task;
     llvm::Function* thunk = llvm::Function::Create(
         llvm::FunctionType::get(voidTy, { ptrTy }, false), llvm::Function::InternalLinkage,
         "__task_" + call->functionName + "_" + std::to_string(taskCounter++), cg.module.get());
@@ -232,7 +233,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
             if (auto* load = llvm::dyn_cast<llvm::LoadInst>(value)) return load->getPointerOperand();
         }
         if (auto* id = dynamic_cast<IdentifierNode*>(expression.get())) {
-            auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+            auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(id->value);
             if (symbol && symbol->value) {
                 if (symbol->type && TensorRuntime::isTensorTypeName(symbol->type->getName())) return value;
                 if (symbol->type && (symbol->type->getKind() == Type::Kind::ARRAY ||
@@ -249,7 +250,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
         return value;
     }
     else if (op == "<-") {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto movedType = expression->getType();
         if (cg.structHoldsCounted(movedType.get()) && typeIsCopy(movedType.get())) return value;
         cg.noteMoved(value);
@@ -266,7 +267,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
         // runs synchronously) yields the value itself.
         auto exprType = expression->getType();
         if (Type* valueType = futureValueType(exprType.get())) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             llvm::Value* raw = cg.builder.CreateCall(
                 runtimeFunction(cg, "csec_future_await", llvm::Type::getInt64Ty(cg.context), { opaquePointer(cg) }),
                 { value }, "future.raw");
@@ -280,18 +281,18 @@ llvm::Value* PrefixExpressionNode::codegen() {
         // increment
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
         if (value->getType()->isIntegerTy()) {
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
+            return tessera::currentSession().codegen().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
-            return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+            return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
         }
         else if (value->getType()->isDoubleTy()) { // double
-            return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+            return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
         }
         else if (value->getType()->isStructTy()) {
             // 구조체일 경우 구조체 안에 '++' 연산자가 정의되어 있는지 확인 후 사용할 수 있다면, 사용
             auto classType = llvm::cast<llvm::StructType>(value->getType());
-            auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(classType->getName().str());
+            auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(classType->getName().str());
 
             if (classSymbolOpt) {
                 auto* classSymbol = classSymbolOpt;
@@ -299,7 +300,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
                 if (method) {
                     // '++' 연산자 메서드 호출
                     std::vector<llvm::Value*> args;
-                    return CodeGenerator::getInstance().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
+                    return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
                     std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
@@ -320,18 +321,18 @@ llvm::Value* PrefixExpressionNode::codegen() {
         // decrement
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
         if (value->getType()->isIntegerTy()) {
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
+            return tessera::currentSession().codegen().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
-            return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+            return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
         }
         else if (value->getType()->isDoubleTy()) { // double
-            return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+            return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
         }
         else if (value->getType()->isStructTy()) {
             // 구조체일 경우 구조체 안에 '++' 연산자가 정의되어 있는지 확인 후 사용할 수 있다면, 사용
             auto classType = llvm::cast<llvm::StructType>(value->getType());
-            auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(classType->getName().str());
+            auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(classType->getName().str());
 
             if (classSymbolOpt) {
                 auto* classSymbol = classSymbolOpt;
@@ -339,7 +340,7 @@ llvm::Value* PrefixExpressionNode::codegen() {
                 if (method) {
                     // '++' 연산자 메서드 호출
                     std::vector<llvm::Value*> args;
-                    return CodeGenerator::getInstance().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
+                    return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
                     std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;

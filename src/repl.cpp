@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "repl.h"
 #include "script_full.h"
 #include "NativeRuntime.h"
@@ -120,7 +121,10 @@ struct Session {
             else std::cerr << reason << '\n';
             return false;
         };
-        macros::registry().resetUserMacros();
+        auto& parent = tessera::currentSession();
+        tessera::CompilerSession compilation;
+        compilation.strictOwnership = parent.strictOwnership;
+        compilation.deferredLambda = parent.deferredLambda;
         auto tokens = Lexer(source).tokenize();
         if (!signatures.empty())
             tess_script::lowerMembers(tokens, [&](const std::string& name) { return signatures.count(name) != 0; });
@@ -163,7 +167,7 @@ struct Session {
         if (!macros::resolveHygiene(&combined) || !lowerSugar(&combined) || !checkDefaultParameters(&combined) ||
             !lowerEnums(&combined) || !lowerInterfaces(&combined) || !markEscapingLambdas(&combined)) return false;
 
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = compilation.codegen();
         cg.repl = true;
         csec_llvm::setTargetTriple(*cg.module, target.getTargetTriple());
         cg.module->setDataLayout(target.createDataLayout());
@@ -320,7 +324,7 @@ struct Session {
             return true;
         }
         if (!diagnostic) std::fflush(nullptr);
-        cells.push_back({CodeGenerator::takeInstance(), std::move(engine)});
+        cells.push_back({compilation.takeCodegen(), std::move(engine)});
         addresses.insert(symbols.begin(), symbols.end());
         for (const auto& name : stringNames) strings.push_back(static_cast<void**>(symbols.at(name)));
         for (auto& node : saved.statements) declarations.statements.push_back(std::move(node));
@@ -339,14 +343,9 @@ std::recursive_mutex& compilerMutex() {
 thread_local bool compiling = false;
 
 struct Compilation {
-    Compilation() {
-        compiling = true;
-        CodeGenerator::takeInstance();
-    }
-    ~Compilation() {
-        CodeGenerator::takeInstance();
-        compiling = false;
-    }
+    tessera::CompilerSession scope;
+    Compilation() { compiling = true; }
+    ~Compilation() { compiling = false; }
 };
 
 void* nativeSymbol(const std::string& name) {
@@ -500,7 +499,6 @@ int runRepl(llvm::TargetMachine& target, const std::function<void*(const std::st
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
         }
-        CodeGenerator::takeInstance();
     }
     return 0;
 }

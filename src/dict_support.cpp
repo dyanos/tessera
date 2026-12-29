@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "codegen.h"
 
 #include "dict_support.h"
@@ -80,15 +81,15 @@ int kindOf(const Type* type) {
 }
 
 llvm::Function* runtimeFunction(const std::string& name, llvm::Type* returnType, const std::vector<llvm::Type*>& params) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (auto* function = cg.module->getFunction(name)) return function;
     auto* functionType = llvm::FunctionType::get(returnType, params, false);
     return llvm::Function::Create(functionType, llvm::Function::ExternalLinkage, name, cg.module.get());
 }
 
-llvm::Type* i64Type() { return llvm::Type::getInt64Ty(CodeGenerator::getInstance().context); }
-llvm::Type* i32Type() { return llvm::Type::getInt32Ty(CodeGenerator::getInstance().context); }
-llvm::Type* ptrType() { return llvm::PointerType::getUnqual(CodeGenerator::getInstance().context); }
+llvm::Type* i64Type() { return llvm::Type::getInt64Ty(tessera::currentSession().codegen().context); }
+llvm::Type* i32Type() { return llvm::Type::getInt32Ty(tessera::currentSession().codegen().context); }
+llvm::Type* ptrType() { return llvm::PointerType::getUnqual(tessera::currentSession().codegen().context); }
 
 // The LLVM type a dictionary key/value of `type` has as an SSA value. Arrays are their buffer pointer.
 llvm::Type* slotType(const Type* type) {
@@ -101,7 +102,7 @@ llvm::Type* slotType(const Type* type) {
 
 // Load a String / Dict handle when an expression produced the address of the slot holding it.
 llvm::Value* loadHandleSlot(llvm::Value* value, const Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     type = unborrow(type);
     if (!value || !type || !(type->isStringTy() || isDictType(type))) return value;
     if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(value)) {
@@ -114,7 +115,7 @@ llvm::Value* loadHandleSlot(llvm::Value* value, const Type* type) {
 
 // Convert a scalar SSA value to `target` (integer widening/narrowing, int <-> float).
 llvm::Value* convertScalar(llvm::Value* value, llvm::Type* target, const Type* sourceType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!value || !target || value->getType() == target) return value;
     llvm::Type* source = value->getType();
     if (source->isIntegerTy() && target->isIntegerTy()) {
@@ -138,7 +139,7 @@ std::unique_ptr<Type> vectorOf(const Type* element) {
 }
 
 llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* elementLLVM = slotType(elementType);
     if (!elementLLVM) return nullptr;
     const uint64_t count = literal->elements.size();
@@ -183,7 +184,7 @@ llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType
 
 void retainStringPayload(llvm::Value* payload, const Type* valueType) {
     if (!payload || !valueType || unborrow(valueType)->getName() != "String") return;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* text = payload->getType()->isPointerTy()
         ? payload : cg.builder.CreateIntToPtr(payload, llvm::PointerType::getUnqual(cg.context), "dict.string");
     cg.takeOwnedString(text);
@@ -279,7 +280,7 @@ std::unique_ptr<Type> unifyDictElementTypes(const Type* a, const Type* b) {
 }
 
 llvm::Value* dictPayloadFromValue(llvm::Value* value, const Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!value) return nullptr;
     llvm::Type* source = value->getType();
     if (source->isIntegerTy()) {
@@ -300,7 +301,7 @@ llvm::Value* dictPayloadFromValue(llvm::Value* value, const Type* type) {
 }
 
 llvm::Value* dictValueFromPayload(llvm::Value* payload, const Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* target = slotType(type);
     if (!payload || !target) return nullptr;
     if (target->isIntegerTy()) {
@@ -319,11 +320,11 @@ llvm::Value* dictValueFromPayload(llvm::Value* payload, const Type* type) {
     return nullptr;
 }
 
-static bool consumePayload = false;
+static bool& consumePayload() { return tessera::currentSession().consumeDictPayload; }
 
 llvm::Value* codegenDictPayload(ASTNode* expr, const Type* targetType, long long* lengthOut) {
-    const bool consume = consumePayload;
-    consumePayload = false;
+    const bool consume = consumePayload();
+    consumePayload() = false;
     if (lengthOut) *lengthOut = -1;
     if (!expr || !targetType) return nullptr;
     targetType = unborrow(targetType);
@@ -344,7 +345,7 @@ llvm::Value* codegenDictPayload(ASTNode* expr, const Type* targetType, long long
     value = loadHandleSlot(value, sourceType.get());
     if (!value) return nullptr;
     if (consume && value->getType()->isPointerTy() && unborrow(targetType)->getName() != "String") {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         if (arrayElementType(targetType) && cg.stackArrayBase(value)) {
             value = cg.copyStackBufferToHeap(value);
             if (cg.arrayDropFunction(targetType)) cg.trackArrayElements(value, cg.arrayLength(value));
@@ -371,7 +372,7 @@ llvm::Value* codegenDictHandle(ASTNode* dictExpr) {
 }
 
 llvm::Value* codegenDictNew(const Type* dictType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const Type* keyType = dictKeyType(dictType);
     const Type* valueType = dictValueType(dictType);
     if (!keyType || !valueType) return nullptr;
@@ -398,7 +399,7 @@ llvm::Value* codegenDictNew(const Type* dictType) {
 }
 
 llvm::Value* codegenDictNewOwning(const Type* dictType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* handle = codegenDictNew(dictType);
     const Type* valueType = dictValueType(dictType);
     if (!handle || !valueType) return handle;
@@ -413,13 +414,13 @@ llvm::Value* codegenDictNewOwning(const Type* dictType) {
 }
 
 llvm::Value* codegenDictToString(llvm::Value* handle) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!handle) return nullptr;
     return cg.builder.CreateCall(runtimeFunction("csec_dict_to_string", ptrType(), {ptrType()}), {handle}, "dict.str");
 }
 
 llvm::Value* codegenDictGet(ASTNode* dictExpr, ASTNode* keyExpr) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto dictType = dictExpr->getType();
     const Type* keyType = dictKeyType(dictType.get());
     const Type* valueType = dictValueType(dictType.get());
@@ -433,7 +434,7 @@ llvm::Value* codegenDictGet(ASTNode* dictExpr, ASTNode* keyExpr) {
 }
 
 llvm::Value* codegenDictSet(ASTNode* dictExpr, ASTNode* keyExpr, ASTNode* valueExpr, const std::string& op) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto dictType = dictExpr->getType();
     const Type* keyType = dictKeyType(dictType.get());
     const Type* valueType = dictValueType(dictType.get());
@@ -455,9 +456,9 @@ llvm::Value* codegenDictSet(ASTNode* dictExpr, ASTNode* keyExpr, ASTNode* valueE
     llvm::Value* handle = codegenDictHandle(dictExpr);
     llvm::Value* key = codegenKeyPayload(keyExpr, keyType);
     long long length = -1;
-    consumePayload = true;
+    consumePayload() = true;
     llvm::Value* payload = codegenDictPayload(valueExpr, valueType, &length);
-    consumePayload = false;
+    consumePayload() = false;
     if (!handle || !key || !payload) return nullptr;
     retainStringPayload(payload, valueType);
     if (length >= 0) {
@@ -474,7 +475,7 @@ llvm::Value* codegenDictSet(ASTNode* dictExpr, ASTNode* keyExpr, ASTNode* valueE
 }
 
 llvm::Value* codegenDictContains(ASTNode* dictExpr, ASTNode* keyExpr) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto dictType = dictExpr->getType();
     const Type* keyType = dictKeyType(dictType.get());
     if (!keyType) return nullptr;
@@ -519,7 +520,7 @@ std::unique_ptr<Type> dictMethodType(const Type* dictType, const std::string& me
 
 llvm::Value* codegenDictMethod(ASTNode* dictExpr, const std::string& method,
                                std::vector<std::unique_ptr<ASTNode>>& arguments, bool& handled) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto dictType = dictExpr->getType();
     handled = dictMethodType(dictType.get(), method, arguments.size()) != nullptr;
     if (!handled) {
@@ -693,15 +694,15 @@ llvm::Value* DictLiteralNode::codegen() {
     }
     llvm::Value* handle = codegenDictNewOwning(dictType.get());
     if (!handle) return nullptr;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const Type* keyType = dictKeyType(dictType.get());
     const Type* valueType = dictValueType(dictType.get());
     for (size_t i = 0; i < keys.size(); ++i) {
         llvm::Value* key = codegenKeyPayload(keys[i].get(), keyType);
         long long length = -1;
-        consumePayload = true;
+        consumePayload() = true;
         llvm::Value* value = codegenDictPayload(values[i].get(), valueType, &length);
-        consumePayload = false;
+        consumePayload() = false;
         if (value) retainStringPayload(value, valueType);
         if (!key || !value) return nullptr;
         if (length >= 0) {
@@ -740,7 +741,7 @@ const Type* setElementType(const Type* type) {
 }
 
 llvm::Value* codegenSetNew(const Type* setType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const Type* element = setElementType(setType);
     if (!element) return nullptr;
     return cg.builder.CreateCall(runtimeFunction("csec_set_new", ptrType(), {i32Type()}),
@@ -748,7 +749,7 @@ llvm::Value* codegenSetNew(const Type* setType) {
 }
 
 llvm::Value* codegenSetLiteral(const Type* setType, std::vector<std::unique_ptr<ASTNode>>& elements) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const Type* elementType = setElementType(setType);
     llvm::Value* handle = codegenSetNew(setType);
     if (!handle || !elementType) return nullptr;
@@ -762,7 +763,7 @@ llvm::Value* codegenSetLiteral(const Type* setType, std::vector<std::unique_ptr<
 }
 
 llvm::Value* codegenSetContains(ASTNode* setExpr, ASTNode* elementExpr) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto setType = setExpr->getType();
     const Type* elementType = setElementType(setType.get());
     if (!elementType) return nullptr;
@@ -813,7 +814,7 @@ std::unique_ptr<Type> setBinaryOperatorType(const std::string& op, const Type* l
 }
 
 llvm::Value* codegenSetBinary(const std::string& op, ASTNode* left, ASTNode* right) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     SetOperation operation;
     if (!setOperation(op, operation)) return nullptr;
     llvm::Value* a = codegenDictHandle(left);
@@ -861,7 +862,7 @@ std::unique_ptr<Type> setMethodType(const Type* setType, const std::string& meth
 
 llvm::Value* codegenSetMethod(ASTNode* setExpr, const std::string& method,
                               std::vector<std::unique_ptr<ASTNode>>& arguments, bool& handled) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto setType = setExpr->getType();
     handled = true;
     if (!setMethodType(setType.get(), method, arguments.size())) {

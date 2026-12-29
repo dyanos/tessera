@@ -967,19 +967,7 @@ std::vector<std::filesystem::path> csecLibraryRoots() {
 
 // Resolve `std.math.complex` to <root>/std/math/complex.csec in the first root that has it.
 std::filesystem::path csecFindLibraryModule(const std::string& target) {
-    if (target.empty() || target.find('/') != std::string::npos || target.find('\\') != std::string::npos) return {};
-    std::string relative = target;
-    for (char& ch : relative) {
-        if (ch == '.') ch = static_cast<char>(std::filesystem::path::preferred_separator);
-    }
-    std::error_code ec;
-    for (const auto& root : csecLibraryRoots()) {
-        for (const char* extension : {".t", ".csec"}) {
-            auto candidate = root / std::filesystem::u8path(relative + extension);
-            if (std::filesystem::exists(candidate, ec) && std::filesystem::is_regular_file(candidate, ec)) return candidate;
-        }
-    }
-    return {};
+    return csec_imports::findLibraryModule(target, csecLibraryRoots());
 }
 
 std::filesystem::path csecResolveImportPath(

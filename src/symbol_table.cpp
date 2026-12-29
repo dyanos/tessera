@@ -428,7 +428,7 @@ Symbol* checkSymbol(Symbol* symbol, const std::string& name) {
             return nullptr;
         }
 
-        auto* classSymbol = CodeGenerator::getInstance().symbolTable.lookupClass(symbol->type->getName());
+        auto* classSymbol = tessera::currentSession().codegen().symbolTable.lookupClass(symbol->type->getName());
         if (!classSymbol) {
             return nullptr;
         }

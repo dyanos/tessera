@@ -14,7 +14,7 @@ llvm::Value* AssignmentNode::codegen() {
     // C/C++의 '=' 연산자는 오른쪽 값을 왼쪽에 대입하는 연산자이다.
     // 왼쪽 값은 변수이어야 한다.
     // 오른쪽 값은 변수이거나 메서드 호출 결과이어야 한다.
-    auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(name);
+    auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(name);
     if (!symbolOpt) {
         std::cerr << "Undefined variable: " << name << std::endl;
         return nullptr;
@@ -32,7 +32,7 @@ llvm::Value* AssignmentNode::codegen() {
     }
 
     if (isStructClassType(symbol->type.get())) {
-        llvm::Type* targetType = CodeGenerator::getInstance().getLLVMType(symbol->type.get());
+        llvm::Type* targetType = tessera::currentSession().codegen().getLLVMType(symbol->type.get());
         exprValue = coerceValueToLLVMType(exprValue, targetType);
         if (!exprValue || exprValue->getType() != targetType) {
             std::cerr << "Type error: Assignment value does not match struct variable '" << name << "'" << std::endl;
@@ -40,7 +40,7 @@ llvm::Value* AssignmentNode::codegen() {
         }
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (symbol->type && symbol->type->getName() == "String" &&
         (llvm::isa<llvm::AllocaInst>(symbol->value) || (cg.repl && llvm::isa<llvm::GlobalVariable>(symbol->value))) &&
         exprValue->getType()->isPointerTy()) {
@@ -55,7 +55,7 @@ llvm::Value* AssignmentNode::codegen() {
         cg.takeOwned(exprValue, symbol->type.get());
         cg.emitStructCount(symbol->value, symbol->type.get(), false);
     }
-    CodeGenerator::getInstance().builder.CreateStore(exprValue, symbol->value);
+    tessera::currentSession().codegen().builder.CreateStore(exprValue, symbol->value);
     CodeGenerator::clearFreshTensor(exprValue);
 
     return exprValue;

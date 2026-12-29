@@ -1,4 +1,5 @@
 // interfaces.cpp -- interfaces, conformance, interface values and dynamic dispatch (see interfaces.h).
+#include "compiler_session.h"
 #include "codegen.h"
 
 #include "interfaces.h"
@@ -16,21 +17,26 @@
 #include <functional>
 #include <map>
 
+struct tessera::InterfaceState {
+    std::map<std::string, InterfaceInfo> definitions;
+    std::map<std::string, std::vector<std::string>> implemented;
+    std::map<std::string, std::string> parents;
+    std::vector<std::unique_ptr<ASTNode>> declarations;
+    std::map<std::string, std::vector<std::unique_ptr<FunctionDeclarationNode>>> defaults;
+};
+
 namespace {
 
 std::map<std::string, InterfaceInfo>& interfaces() {
-    static std::map<std::string, InterfaceInfo> table;
-    return table;
+    return tessera::currentSession().interfaces.get().definitions;
 }
 
 // class name -> declared interfaces / parent class (from the declarations)
 std::map<std::string, std::vector<std::string>>& classInterfaces() {
-    static std::map<std::string, std::vector<std::string>> table;
-    return table;
+    return tessera::currentSession().interfaces.get().implemented;
 }
 std::map<std::string, std::string>& classParents() {
-    static std::map<std::string, std::string> table;
-    return table;
+    return tessera::currentSession().interfaces.get().parents;
 }
 
 std::string where(int line) {
@@ -68,14 +74,12 @@ std::string signatureText(const std::string& name, const std::vector<const Type*
 
 // The removed interface declarations (their method parameters are used by calls).
 std::vector<std::unique_ptr<ASTNode>>& interfaceDeclarations() {
-    static std::vector<std::unique_ptr<ASTNode>> declarations;
-    return declarations;
+    return tessera::currentSession().interfaces.get().declarations;
 }
 
 // Default method bodies, by interface.
 std::map<std::string, std::vector<std::unique_ptr<FunctionDeclarationNode>>>& defaultMethods() {
-    static std::map<std::string, std::vector<std::unique_ptr<FunctionDeclarationNode>>> table;
-    return table;
+    return tessera::currentSession().interfaces.get().defaults;
 }
 
 std::vector<const Type*> parameterTypesOf(FunctionDeclarationNode& fn) {
@@ -301,7 +305,7 @@ bool lowerInterfaces(ASTNode* root) {
 namespace {
 // One thunk per interface method: (object, args...) -> object.method(args...).
 llvm::Function* makeThunk(const std::string& className, const InterfaceInfo& info, const InterfaceMethod& method) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const std::string name = "__vt." + className + "." + info.name + "." + method.name + "." +
                              std::to_string(method.parameterTypes.size());
     if (auto* existing = cg.module->getFunction(name)) return existing;
@@ -352,7 +356,7 @@ llvm::Function* makeThunk(const std::string& className, const InterfaceInfo& inf
 }
 
 llvm::Value* vtableFor(const std::string& className, const InterfaceInfo& info) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const std::string name = "__vtable." + className + "." + info.name;
     if (auto* existing = cg.module->getGlobalVariable(name, true)) return existing;
     auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
@@ -365,7 +369,7 @@ llvm::Value* vtableFor(const std::string& className, const InterfaceInfo& info) 
 }  // namespace
 
 llvm::Value* InterfaceWrapNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const InterfaceInfo* info = findInterface(interfaceName);
     if (!info || !expression) return nullptr;
     llvm::Value* value = expression->codegen();
@@ -433,12 +437,12 @@ llvm::Value* InterfaceWrapNode::codegen() {
 }
 
 llvm::Value* codegenInterfaceCall(MethodCallNode& call) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto receiverType = call.object ? call.object->getType() : nullptr;
     const InterfaceInfo* info = receiverType ? findInterface(receiverType->getName()) : nullptr;
     const int index = info ? info->methodIndex(call.methodName, call.arguments.size()) : -1;
     if (index < 0) {
-        CodeGenerator::getInstance().error("interface has no method '", call.methodName, "'");
+        tessera::currentSession().codegen().error("interface has no method '", call.methodName, "'");
         return nullptr;
     }
     const InterfaceMethod& method = info->methods[static_cast<size_t>(index)];

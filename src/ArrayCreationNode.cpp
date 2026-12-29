@@ -12,16 +12,16 @@ void ArrayCreationNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* ArrayCreationNode::codegen() {
     // 요소 타입의 LLVM 타입 가져오기
-    llvm::Type* elementType = CodeGenerator::getInstance().getLLVMType(arrayType->typeArguments[0].get());
+    llvm::Type* elementType = tessera::currentSession().codegen().getLLVMType(arrayType->typeArguments[0].get());
     if (!elementType) {
         std::cerr << "Error: Invalid array element type" << std::endl;
         return nullptr;
     }
 
     // 배열 크기 결정
-    llvm::Value* arraySize = CodeGenerator::getInstance().builder.getInt32(elements.size());
+    llvm::Value* arraySize = tessera::currentSession().codegen().builder.getInt32(elements.size());
 
-    llvm::Value* arrayPtr = CodeGenerator::getInstance().allocateArray(
+    llvm::Value* arrayPtr = tessera::currentSession().codegen().allocateArray(
         elementType, arraySize, CodeGenerator::ArrayStorage::Heap, "malloccall");
 
     // 배열 요소 초기화
@@ -30,9 +30,9 @@ llvm::Value* ArrayCreationNode::codegen() {
         if (!elemValue) {
             return nullptr;
         }
-        llvm::Value* index = llvm::ConstantInt::get(CodeGenerator::getInstance().builder.getInt32Ty(), i);
-        llvm::Value* elemPtr = CodeGenerator::getInstance().builder.CreateGEP(elementType, arrayPtr, index);
-        CodeGenerator::getInstance().builder.CreateStore(elemValue, elemPtr);
+        llvm::Value* index = llvm::ConstantInt::get(tessera::currentSession().codegen().builder.getInt32Ty(), i);
+        llvm::Value* elemPtr = tessera::currentSession().codegen().builder.CreateGEP(elementType, arrayPtr, index);
+        tessera::currentSession().codegen().builder.CreateStore(elemValue, elemPtr);
     }
 
     return arrayPtr;

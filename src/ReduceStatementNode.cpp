@@ -46,7 +46,7 @@ void ReduceStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ReduceStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
     if (isParallel && (backend == "openmp" || backend == "gpu")) {

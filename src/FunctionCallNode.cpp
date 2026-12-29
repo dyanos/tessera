@@ -202,7 +202,7 @@ llvm::Value* codegenNativeScalarMathCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& rawArgValues,
     const std::vector<std::unique_ptr<Type>>& argTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     std::vector<llvm::Value*> argValues = rawArgValues;
@@ -378,7 +378,7 @@ llvm::Value* codegenNativeScalarMathCall(
 }
 
 llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
 
@@ -462,7 +462,7 @@ llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const 
 }
 
 llvm::Value* codegenBuiltinOdeCall(const std::string& functionName, const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
 
@@ -804,7 +804,7 @@ llvm::Value* coerceArgumentToParameterType(llvm::Value* value, llvm::Type* targe
     // (`gcd(12, 18)` with `def gcd(a: Nat, b: Nat)`): promote it to an arbitrary-precision handle.
     // Any other integer->pointer argument would be a type error regardless, so this is safe.
     if (value && value->getType()->isIntegerTy() && targetType && targetType->isPointerTy()) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
         auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
         llvm::Value* wide = value->getType()->isIntegerTy(64)
@@ -821,7 +821,7 @@ llvm::Value* coerceArgumentToParameterType(llvm::Value* value, llvm::Type* targe
 }
 
 llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!returnType || returnType->isVoidTy()) {
         return nullptr;
     }
@@ -839,7 +839,7 @@ llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
 
 static llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* specialized,
                                     const dispatch::Guard& guard, const std::vector<llvm::Value*>& args) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& builder = cg.builder;
     if (guard.argument >= args.size() || !args[guard.argument]->getType()->isIntegerTy(32)) {
         cg.error("Dispatch guard requires an Int argument");
@@ -878,7 +878,7 @@ static llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* spe
 
 static llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues,
                                                 const dispatch::Decision* choice) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!function || argValues.size() != function->arg_size()) {
         return function ? defaultValueForReturnType(function->getReturnType()) : nullptr;
     }
@@ -918,7 +918,7 @@ llvm::Value* createTypedCallWithAdjustedArgs(
     llvm::FunctionType* functionType,
     llvm::Value* callee,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!functionType || !callee || argValues.size() != functionType->getNumParams()) {
         return functionType ? defaultValueForReturnType(functionType->getReturnType()) : nullptr;
     }
@@ -982,7 +982,7 @@ llvm::Value* FunctionCallNode::codegen() {
         auto* left = arguments[0]->codegen();
         auto* right = arguments.size() == 2 ? arguments[1]->codegen() : nullptr;
         if (!left || (arguments.size() == 2 && !right)) return nullptr;
-        return TensorRuntime::reduceView(CodeGenerator::getInstance(), left, right);
+        return TensorRuntime::reduceView(tessera::currentSession().codegen(), left, right);
     }
     if (functionName == "$expanded") return arguments.front()->codegen();
     if (functionName == "$validated") {
@@ -993,7 +993,7 @@ llvm::Value* FunctionCallNode::codegen() {
         auto* literal = dynamic_cast<ValueNode*>(arguments.at(0).get());
         return literal ? literal->codegen() : nullptr;
     }
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* shapedTarget = dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
     const auto* signature = shapedTarget ? dynamic_cast<const FunctionType*>(shapedTarget->type.get()) : nullptr;
     const bool shapedCall = signature && TensorShape::hasSignature(*signature);
@@ -1568,13 +1568,13 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
     if (fixedIntegerWidth(functionName)) return std::make_unique<BasicType>(functionName);
     if (functionName == "$constexpr") return arguments.at(0)->getType();
     if (type) return type->clone();
-    if ((functionName == "Int" || functionName == "Char") && CodeGenerator::getInstance().symbolTable.lookupClass(functionName))
+    if ((functionName == "Int" || functionName == "Char") && tessera::currentSession().codegen().symbolTable.lookupClass(functionName))
         return std::make_unique<BasicType>(functionName);
     if (auto tensorType = tensorBuiltinType(*this)) return tensorType;
 
     // A template function: its declared return type, with a bare type parameter replaced by the
     // explicit type argument or the type of the argument passed for a parameter of that type.
-    if (auto* tmpl = dynamic_cast<TemplateSymbol*>(CodeGenerator::getInstance().symbolTable.lookup(functionName))) {
+    if (auto* tmpl = dynamic_cast<TemplateSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(functionName))) {
         auto* decl = dynamic_cast<FunctionDeclarationNode*>(tmpl->declaration.get());
         if (decl && decl->returnType) {
             const std::string returned = decl->returnType->getName();
@@ -1711,7 +1711,7 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
     }
 
     // Check if this is a template function - return type is unknown until instantiation
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* symbol = cg.symbolTable.lookup(functionName);
     if (symbol && symbol->symbolType == SymbolType::TEMPLATE) {
         auto* tmplSymbol = dynamic_cast<TemplateSymbol*>(symbol);

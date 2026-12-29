@@ -232,8 +232,8 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 
 	if (match(TokenType::KEYWORD, "unsafe")) {
         if (matchWord("access")) {
-            if (!tessmem::compilation.enabled) error("unsafe access requires LLVM AOT compilation");
-            tessmem::compilation.used = true;
+            if (!tessmem::compilation().enabled) error("unsafe access requires LLVM AOT compilation");
+            tessmem::compilation().used = true;
             auto access = std::make_unique<tessmem::Access>();
             expect(TokenType::OPERATOR, "(");
             expect(TokenType::IDENTIFIER);

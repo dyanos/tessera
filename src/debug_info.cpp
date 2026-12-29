@@ -1,4 +1,5 @@
 // debug_info.cpp -- source-level debug information for `tess -g` (see debug_info.h).
+#include "compiler_session.h"
 #include "codegen.h"
 
 #include "debug_info.h"
@@ -11,7 +12,7 @@
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
 
-namespace {
+namespace debuginfo {
 struct DebugState {
     std::unique_ptr<llvm::DIBuilder> builder;
     llvm::DICompileUnit* unit = nullptr;
@@ -20,12 +21,11 @@ struct DebugState {
     std::map<std::string, llvm::DIFile*> files;
 };
 
-DebugState& state() {
-    static thread_local DebugState s;
-    return s;
+static DebugState& state() {
+    return tessera::currentSession().debug.get();
 }
 
-llvm::DIFile* fileFor(const std::string& path) {
+static llvm::DIFile* fileFor(const std::string& path) {
     auto& s = state();
     const std::string key = path.empty() ? s.mainFile : path;
     auto it = s.files.find(key);
@@ -43,7 +43,7 @@ llvm::DIFile* fileFor(const std::string& path) {
 namespace debuginfo {
 
 void enable(const std::string& mainFile, bool codeView) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& s = state();
     s.mainFile = mainFile;
     s.codeView = codeView;
@@ -51,8 +51,6 @@ void enable(const std::string& mainFile, bool codeView) {
     s.unit = s.builder->createCompileUnit(llvm::dwarf::DW_LANG_C_plus_plus, fileFor(mainFile), "tess (Tessera)",
                                           false, "", 0);
 }
-
-void reset() { state() = {}; }
 
 bool enabled() { return state().builder != nullptr; }
 
@@ -71,7 +69,7 @@ void beginFunction(llvm::Function* function, const std::string& name, int expand
 }
 
 void setLine(int expandedLine) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!state().builder) return;
     llvm::BasicBlock* block = cg.builder.GetInsertBlock();
     llvm::DISubprogram* sp = block ? block->getParent()->getSubprogram() : nullptr;
@@ -88,7 +86,7 @@ void setLine(int expandedLine) {
 }
 
 void finalize() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& s = state();
     if (!s.builder) return;
     // Code generated while the builder pointed into another function keeps that function's

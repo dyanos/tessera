@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "parser.h"
 #include "all_ast.h"
 
@@ -219,7 +220,7 @@ std::unique_ptr<VariableDeclarationNode> Parser::parseVariableDeclaration(bool i
 		if (match(TokenType::OPERATOR, "=")) {
 			initializer = parseExpression();
 		}
-		else if (!isMutable && varType && varType->getKind() == Type::Kind::FUNCTION && !experimentalDeferredLambda) {
+		else if (!isMutable && varType && varType->getKind() == Type::Kind::FUNCTION && !tessera::currentSession().deferredLambda) {
 			error("Function-typed val '" + varName + "' requires an initializer at declaration (use --experimental-deferred-lambda to opt in)");
 		}
 		else if (isMutable || !hasExplicitType) {

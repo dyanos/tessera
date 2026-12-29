@@ -18,7 +18,7 @@ void AssignmentExpressionNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* AssignmentExpressionNode::codegen() {
     if (rebindsStackTensor) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto* target = cg.symbolTable.lookup(static_cast<IdentifierNode*>(left.get())->value);
         auto* tensor = right->codegen();
         if (!tensor || !target || !target->isMutable || !target->value) {
@@ -31,7 +31,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     if (isNamedArgument) {
         // Every named argument is rewritten into a positional one before code generation; one left
         // here belongs to a call whose parameters were never matched.
-        CodeGenerator::getInstance().error("named argument '",
+        tessera::currentSession().codegen().error("named argument '",
             dynamic_cast<IdentifierNode*>(left.get()) ? static_cast<IdentifierNode*>(left.get())->value : std::string("?"),
             "' could not be matched to a parameter",
             line > 0 ? " (line " + std::to_string(line) + ")" : std::string());
@@ -55,7 +55,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
             }
             auto rightType = right->getType();
             llvm::Value* assigned = access->codegenSliceAssign(rightValue, rightType.get());
-            CodeGenerator::getInstance().dropTemporary(rightValue);
+            tessera::currentSession().codegen().dropTemporary(rightValue);
             return assigned;
         }
     }
@@ -68,7 +68,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
 
     llvm::Value* targetPtr = leftValue;
     if (op == "<-") {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto sourceType = right->getType();
         if (sourceType && !typeIsCopy(sourceType.get()) && sourceType->getKind() != Type::Kind::BOX) {
             cg.noteMoved(rightValue);
@@ -78,7 +78,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
     }
     if (auto* id = dynamic_cast<IdentifierNode*>(left.get())) {
-        auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+        auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(id->value);
         if (!symbolOpt || !symbolOpt->value) {
             std::cerr << "Error: Invalid assignment target" << std::endl;
             return nullptr;
@@ -89,7 +89,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
             symbolOpt->value && llvm::isa<llvm::AllocaInst>(symbolOpt->value)) {
             rightValue = coerceToNat(rightValue, symbolOpt->type.get(), right.get());
             if (rightValue && rightValue->getType()->isPointerTy()) {
-                auto& cg = CodeGenerator::getInstance();
+                auto& cg = tessera::currentSession().codegen();
                 rightValue = cg.takeOwnedString(rightValue);
                 llvm::Value* previous = cg.builder.CreateLoad(rightValue->getType(), symbolOpt->value, "nat.previous");
                 cg.builder.CreateStore(rightValue, symbolOpt->value);
@@ -100,7 +100,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
             return nullptr;
         }
         if (isStructClassType(symbolOpt->type.get())) {
-            llvm::Type* targetType = CodeGenerator::getInstance().getLLVMType(symbolOpt->type.get());
+            llvm::Type* targetType = tessera::currentSession().codegen().getLLVMType(symbolOpt->type.get());
             rightValue = coerceValueToLLVMType(rightValue, targetType);
             if (!rightValue || rightValue->getType() != targetType) {
                 std::cerr << "Type error: Assignment value does not match struct variable '" << id->value << "'" << std::endl;
@@ -147,7 +147,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         auto boxNodeType = left->getType();
         if (boxNodeType && boxNodeType->getKind() == Type::Kind::BOX &&
             leftValue->getType()->isPointerTy() && rightValue->getType()->isPointerTy()) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             auto* boxType = dynamic_cast<BoxType*>(boxNodeType.get());
             llvm::Type* payloadType =
                 boxType && boxType->baseType ? cg.getLLVMType(boxType->baseType.get()) : nullptr;
@@ -162,9 +162,9 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
     }
 
-    llvm::Type* targetType = CodeGenerator::getInstance().getLLVMType(left->getType().get());
+    llvm::Type* targetType = tessera::currentSession().codegen().getLLVMType(left->getType().get());
     if (auto leftType = left->getType(); leftType && leftType->getKind() == Type::Kind::ARRAY) {
-        targetType = llvm::PointerType::getUnqual(CodeGenerator::getInstance().context);
+        targetType = llvm::PointerType::getUnqual(tessera::currentSession().codegen().context);
     }
     if (auto leftType = left->getType(); leftType && leftType->getKind() == Type::Kind::CLASS && !isStructClassType(leftType.get())) {
         targetType = getABIStorageType(leftType.get());
@@ -174,7 +174,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         auto container = access->array ? access->array->getType() : nullptr;
         if (container && container->getName() == "Tensor" && targetType && !targetType->isDoubleTy() &&
             (targetType->isIntegerTy() || targetType->isFloatTy())) {
-            targetType = llvm::Type::getDoubleTy(CodeGenerator::getInstance().context);
+            targetType = llvm::Type::getDoubleTy(tessera::currentSession().codegen().context);
         }
     }
     rightValue = coerceValueToLLVMType(rightValue, targetType);
@@ -184,28 +184,28 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     }
 
     if (op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=") {
-        llvm::Value* oldValue = CodeGenerator::getInstance().builder.CreateLoad(targetType, targetPtr, "assign.old");
+        llvm::Value* oldValue = tessera::currentSession().codegen().builder.CreateLoad(targetType, targetPtr, "assign.old");
         if (targetType->isFloatingPointTy()) {
-            if (op == "+=") rightValue = CodeGenerator::getInstance().builder.CreateFAdd(oldValue, rightValue, "assign.next");
-            else if (op == "-=") rightValue = CodeGenerator::getInstance().builder.CreateFSub(oldValue, rightValue, "assign.next");
-            else if (op == "*=") rightValue = CodeGenerator::getInstance().builder.CreateFMul(oldValue, rightValue, "assign.next");
-            else if (op == "/=") rightValue = CodeGenerator::getInstance().builder.CreateFDiv(oldValue, rightValue, "assign.next");
+            if (op == "+=") rightValue = tessera::currentSession().codegen().builder.CreateFAdd(oldValue, rightValue, "assign.next");
+            else if (op == "-=") rightValue = tessera::currentSession().codegen().builder.CreateFSub(oldValue, rightValue, "assign.next");
+            else if (op == "*=") rightValue = tessera::currentSession().codegen().builder.CreateFMul(oldValue, rightValue, "assign.next");
+            else if (op == "/=") rightValue = tessera::currentSession().codegen().builder.CreateFDiv(oldValue, rightValue, "assign.next");
             else {
                 std::cerr << "Type error: Remainder assignment is not supported for floating-point values" << std::endl;
                 return nullptr;
             }
-        } else if (op == "+=") rightValue = CodeGenerator::getInstance().builder.CreateAdd(oldValue, rightValue, "assign.next");
-        else if (op == "-=") rightValue = CodeGenerator::getInstance().builder.CreateSub(oldValue, rightValue, "assign.next");
-        else if (op == "*=") rightValue = CodeGenerator::getInstance().builder.CreateMul(oldValue, rightValue, "assign.next");
+        } else if (op == "+=") rightValue = tessera::currentSession().codegen().builder.CreateAdd(oldValue, rightValue, "assign.next");
+        else if (op == "-=") rightValue = tessera::currentSession().codegen().builder.CreateSub(oldValue, rightValue, "assign.next");
+        else if (op == "*=") rightValue = tessera::currentSession().codegen().builder.CreateMul(oldValue, rightValue, "assign.next");
         else if (auto t = left->getType(); t && fixedIntegerWidth(t->getName()))
-            rightValue = fixedIntegerDivRem(CodeGenerator::getInstance(), oldValue, rightValue, isUnsignedInteger(t->getName()), op == "%=");
-        else if (op == "/=") rightValue = CodeGenerator::getInstance().builder.CreateSDiv(oldValue, rightValue, "assign.next");
-        else rightValue = CodeGenerator::getInstance().builder.CreateSRem(oldValue, rightValue, "assign.next");
+            rightValue = fixedIntegerDivRem(tessera::currentSession().codegen(), oldValue, rightValue, isUnsignedInteger(t->getName()), op == "%=");
+        else if (op == "/=") rightValue = tessera::currentSession().codegen().builder.CreateSDiv(oldValue, rightValue, "assign.next");
+        else rightValue = tessera::currentSession().codegen().builder.CreateSRem(oldValue, rightValue, "assign.next");
     }
     if (op == "<<=" || op == ">>=" || op == "&=" || op == "|=" || op == "^=") {
-        auto& builder = CodeGenerator::getInstance().builder;
+        auto& builder = tessera::currentSession().codegen().builder;
         if (!targetType->isIntegerTy()) {
-            CodeGenerator::getInstance().error("operator '" + op + "' needs an integer target");
+            tessera::currentSession().codegen().error("operator '" + op + "' needs an integer target");
             return nullptr;
         }
         llvm::Value* oldValue = builder.CreateLoad(targetType, targetPtr, "assign.old");
@@ -217,7 +217,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         else rightValue = builder.CreateXor(oldValue, rightValue, "assign.next");
     }
     if ((op == "=" || op == "<-") && targetType->isPointerTy()) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         bool fieldTarget = dynamic_cast<AccessFieldNode*>(left.get()) != nullptr;
         bool stringLocal = false;
         if (auto* id = dynamic_cast<IdentifierNode*>(left.get())) {
@@ -298,14 +298,14 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
     }
     if (op == "=" || op == "<-") {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto assignedType = left->getType();
         if (cg.structHoldsCounted(assignedType.get())) {
             cg.takeOwned(rightValue, assignedType.get());
             cg.emitStructCount(targetPtr, assignedType.get(), false);
         }
     }
-    CodeGenerator::getInstance().builder.CreateStore(rightValue, targetPtr);
+    tessera::currentSession().codegen().builder.CreateStore(rightValue, targetPtr);
     CodeGenerator::clearFreshTensor(rightValue);
     return rightValue;
 }

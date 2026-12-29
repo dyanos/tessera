@@ -46,7 +46,7 @@ void incompleteTypes() {
     BasicType real("Float");
     narrowArgumentsToFloat(actual, {{&real}});
     expect(!actual.front()->getType(), "defer unknown argument");
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     cg.symbolTable.enterScope();
     ClassDeclarationNode occupied;
     occupied.name = "Occupied";
@@ -75,7 +75,7 @@ void incompleteTypes() {
 void resultMetadata() {
     ProgramNode program;
     expect(lowerEnums(&program), "register Result");
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     table.enterScope();
     auto symbol = std::make_unique<TemplateSymbol>();
     symbol->name = "Result";
@@ -155,7 +155,7 @@ void helpers() {
     BasicType real("Float");
     narrowArgumentsToFloat(args, {{nullptr, &real}});
     narrowArgumentsToFloat(args, {{&real}});
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     cg.symbolTable.enterScope();
     ClassDeclarationNode declaration;
     declaration.name = "ProbeParams";
@@ -302,7 +302,7 @@ void inference() {
         unifyEnumType(t, integer.get(), info, bound);
         expect(bound.back() && bound.back()->equals(*integer), "variable kind");
     }
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     table.enterScope();
     auto symbol = std::make_unique<TemplateSymbol>();
     symbol->name = "RuleContainer";
@@ -339,5 +339,5 @@ void testRules() {
     inference();
     resultMetadata();
     incompleteTypes();
-    CodeGenerator::takeInstance();
+    tessera::currentSession().takeCodegen();
 }

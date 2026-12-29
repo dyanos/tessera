@@ -44,7 +44,7 @@ void ClassDeclarationNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ClassDeclarationNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (this->isExternal && !body) {
         return nullptr;
     }
@@ -197,7 +197,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
 }
 
 bool ClassDeclarationNode::predeclareLayout() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     // Subclasses inherit their parent's layout in codegen(); external classes have none.
     if (!superClassName.empty() || (this->isExternal && !body)) {
         return true;
@@ -268,7 +268,7 @@ bool ClassDeclarationNode::predeclareLayout() {
 }
 
 void ClassDeclarationNode::declareMethod(FunctionDeclarationNode* method, ClassSymbol* classSymbol) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     std::vector<llvm::Type*> paramTypes;
     paramTypes.push_back(llvm::PointerType::get(cg.context, 0)); // this 포인터 타입
@@ -335,7 +335,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         return nullptr;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     std::string storageKey = methodStorageKey(method->name, method->parameters);
     auto methodIt = classSymbol->methods.find(storageKey);
     if (methodIt == classSymbol->methods.end() || !methodIt->second) {

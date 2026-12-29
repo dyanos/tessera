@@ -1,4 +1,5 @@
-﻿#include "codegen.h"
+﻿#include "compiler_session.h"
+#include "codegen.h"
 #include "class_layout.h"
 #include "AccessFieldNode.h"
 #include "MethodCallNode.h"
@@ -26,7 +27,7 @@ bool isArrayLengthName(const std::string& name) {
     return name == "length" || name == "size" || name == "count";
 }
 llvm::Function* getOrCreateRuntimeFunction(const std::string& name, llvm::Type* returnType, const std::vector<llvm::Type*>& paramTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (auto* function = cg.module->getFunction(name)) return function;
     auto* functionTy = llvm::FunctionType::get(returnType, paramTypes, false);
     return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, name, cg.module.get());
@@ -44,7 +45,7 @@ int tensorComponentIndex(const std::string& name) {
 }
 
 llvm::Value* AccessFieldNode::codegenThroughTemporary(const std::function<llvm::Value*()>& access) {
-    static int counter = 0;
+    auto& counter = tessera::currentSession().names.field;
     auto baseType = this->base->getType();
     if (!baseType || baseType->getKind() == Type::Kind::UNKNOWN) {
         std::cerr << "Error: cannot determine the type of the value whose field is read" << std::endl;
@@ -80,7 +81,7 @@ llvm::Value* AccessFieldNode::codegen() {
 
     // Nested chain read (`a.b.c`): the base is an AccessFieldNode. Take the element address and load it.
     if (dynamic_cast<AccessFieldNode*>(this->base.get())) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         llvm::Value* fieldPtr = codegenFieldPointer();
         if (!fieldPtr) return nullptr;
         llvm::Type* fieldLLVMType = getABIStorageType(getType().get());
@@ -94,12 +95,12 @@ llvm::Value* AccessFieldNode::codegen() {
     if (auto* builtinField = dynamic_cast<IdentifierNode*>(this->field.get())) {
         if (isArrayLengthName(builtinField->value) && isArrayValueType(base->getType().get())) {
             auto* array = base->codegen();
-            return array ? CodeGenerator::getInstance().arrayLength(array) : nullptr;
+            return array ? tessera::currentSession().codegen().arrayLength(array) : nullptr;
         }
         auto aggregateType = stripBorrow(this->base->getType());
         const int builtinIndex = aggregateType ? builtinValueStructFieldIndex(aggregateType->getName(), builtinField->value) : -1;
         if (builtinIndex >= 0) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             llvm::Value* aggregate = this->base->codegen();
             if (!aggregate) return nullptr;
             if (aggregate->getType()->isPointerTy()) {
@@ -130,7 +131,7 @@ llvm::Value* AccessFieldNode::codegen() {
             return nullptr;
         }
         if (targetName == "length" || targetName == "size" || targetName == "count") {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
             auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
             return cg.builder.CreateCall(
@@ -139,7 +140,7 @@ llvm::Value* AccessFieldNode::codegen() {
                 "str.length");
         }
         if (targetName == "isEmpty") {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
             auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
             auto* result = cg.builder.CreateCall(
@@ -155,7 +156,7 @@ llvm::Value* AccessFieldNode::codegen() {
     if (isArrayValueType(baseType.get()) && isArrayLengthName(targetName)) {
         llvm::Value* arrayValue = baseIdentifier->codegen();
         if (!arrayValue) return nullptr;
-        return CodeGenerator::getInstance().arrayLength(arrayValue);
+        return tessera::currentSession().codegen().arrayLength(arrayValue);
     }
 
     // Named component of a vector (rank-1 tensor): v.x / v.y / v.z / v.w -> element 0..3.
@@ -164,7 +165,7 @@ llvm::Value* AccessFieldNode::codegen() {
         if (comp >= 0) {
             llvm::Value* tensorVal = baseIdentifier->codegen();
             if (!tensorVal) return nullptr;
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
             llvm::Value* addr = TensorRuntime::elementPointer(cg, tensorVal, {llvm::ConstantInt::get(i64Ty, comp)});
             return cg.builder.CreateLoad(llvm::Type::getDoubleTy(cg.context), addr, targetName + ".comp");
@@ -176,7 +177,7 @@ llvm::Value* AccessFieldNode::codegen() {
     if (!fieldPtr) {
         return nullptr;
     }
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     // Load with the field's ABI *storage* type, which is how it was laid out in the struct. For a
     // reference-typed field (a non-struct class such as BigInt) that is a `ptr` handle, not the pointee
     // struct that getLLVMType would return -- loading the struct-by-value from the slot would be wrong.
@@ -200,7 +201,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
     // the base value-struct, then StructGEP the field on the base's declared class/struct type. (Only
     // inline value-struct fields chain this way; a reference field would need a load, not handled here.)
     if (auto* baseField = dynamic_cast<AccessFieldNode*>(this->base.get())) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         llvm::Value* basePtr = baseField->codegenFieldPointer();
         if (!basePtr) return nullptr;
         auto baseTy = stripBorrow(baseField->getType());
@@ -249,7 +250,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         if (comp >= 0) {
             llvm::Value* tensorVal = baseIdentifier->codegen();
             if (!tensorVal) return nullptr;
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
             return TensorRuntime::elementPointer(cg, tensorVal, {llvm::ConstantInt::get(i64Ty, comp)});
         }
@@ -260,13 +261,13 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         return nullptr;
     }
 
-    auto* classSymbol = CodeGenerator::getInstance().symbolTable.lookupClass(baseType->getName());
+    auto* classSymbol = tessera::currentSession().codegen().symbolTable.lookupClass(baseType->getName());
     if (!classSymbol) {
         std::cerr << "Error: Class '" << baseType->getName() << "' not found" << std::endl;
         return nullptr;
     }
 
-    auto* thisSymbol = CodeGenerator::getInstance().symbolTable.lookup(baseIdentifier->value);
+    auto* thisSymbol = tessera::currentSession().codegen().symbolTable.lookup(baseIdentifier->value);
     if (!thisSymbol) {
         std::cerr << "Error: Base object not found" << std::endl;
         return nullptr;
@@ -286,7 +287,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
 
     auto* targetPtrType = llvm::PointerType::getUnqual(structType->getContext());
     if (basePtr->getType() != targetPtrType) {
-        basePtr = CodeGenerator::getInstance().builder.CreateBitCast(basePtr, targetPtrType, "obj.cast");
+        basePtr = tessera::currentSession().codegen().builder.CreateBitCast(basePtr, targetPtrType, "obj.cast");
     }
 
     int fieldIndex = findFieldIndex(classSymbol, targetName);
@@ -296,7 +297,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         return nullptr;
     }
 
-    return CodeGenerator::getInstance().builder.CreateStructGEP(
+    return tessera::currentSession().codegen().builder.CreateStructGEP(
         structType,
         basePtr,
         static_cast<unsigned>(fieldIndex),
@@ -361,7 +362,7 @@ std::unique_ptr<Type> AccessFieldNode::getType() {
     // field identifier's own getType() assumes Real (double) and mistypes non-Double fields -- e.g.
     // the i64 components of a Nat/Gaussian integer would be loaded as a double.
     if (baseType && baseType->getKind() == Type::Kind::CLASS && fieldIdentifier) {
-        auto* classSymbol = CodeGenerator::getInstance().symbolTable.lookupClass(baseType->getName());
+        auto* classSymbol = tessera::currentSession().codegen().symbolTable.lookupClass(baseType->getName());
         if (classSymbol) {
             const std::string& fname = fieldIdentifier->value;
             auto cp = classSymbol->constructorParams.find(fname);

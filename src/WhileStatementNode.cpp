@@ -12,7 +12,7 @@ void WhileStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* WhileStatementNode::codegen() {
-	auto& cg = CodeGenerator::getInstance();
+	auto& cg = tessera::currentSession().codegen();
 	llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
 	llvm::BasicBlock* condBB = llvm::BasicBlock::Create(cg.context, "whilecond", function);

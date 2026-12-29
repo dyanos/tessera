@@ -30,7 +30,7 @@ llvm::Function* natRuntimeFn(CodeGenerator& cg, const char* name, llvm::Type* re
 
 llvm::Value* coerceToNat(llvm::Value* value, const Type* declaredType, ASTNode* sourceExpr) {
     if (!declaredType || declaredType->getName() != "Nat") return value;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8PtrTy = llvm::PointerType::getUnqual(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
 
@@ -109,7 +109,7 @@ bool isStructClassType(const Type* type) {
     if (builtinValueStructFields(type->getName())) {
         return true; // Complex / Rational / Quaternion are value aggregates
     }
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* classSymbol = cg.symbolTable.lookupClass(type->getName());
     return classSymbol && classSymbol->isStruct;
 }
@@ -119,7 +119,7 @@ llvm::Type* getABIStorageType(const Type* type) {
         return nullptr;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* llvmType = cg.getLLVMType(type);
     if (!llvmType) {
         return nullptr;
@@ -137,7 +137,7 @@ llvm::Value* coerceValueToLLVMType(llvm::Value* value, llvm::Type* targetType) {
         return value;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* sourceType = value->getType();
     if (sourceType->isPointerTy() && !targetType->isPointerTy()) {
         return cg.builder.CreateLoad(targetType, value, "abi.load");

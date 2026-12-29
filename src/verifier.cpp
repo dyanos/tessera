@@ -12,6 +12,7 @@
 // unconstrained value, so the verifier can report a spurious failure there but never proves a false
 // property; such places are listed as notes.
 
+#include "compiler_session.h"
 #include "integer_literal.h"
 #include "verifier.h"
 #include "dispatch.h"
@@ -36,8 +37,7 @@
 #include <vector>
 
 VerifierOptions& verifierOptions() {
-    static VerifierOptions options;
-    return options;
+    return tessera::currentSession().verifier.get();
 }
 
 // ---------------------------------------------------------------------------------------------

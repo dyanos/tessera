@@ -260,11 +260,6 @@ int runIRFile(const std::string& inputFile, const std::vector<std::string>& runt
 
 namespace tessera {
 
-Invocation::~Invocation() {
-    if (debugInfo) debuginfo::reset();
-    if (ownsProcModules) macros::releaseProcModules();
-}
-
 int Invocation::interactive() {
     auto host = createHostTarget(marchNative);
     NativeRuntimeLibrary runtime;
@@ -280,7 +275,7 @@ int Invocation::executeIR() {
 
 int Invocation::readImports() {
     macros::registry().mainFile = std::filesystem::path(inputFile).filename().string();
-    tessmem::compilation.enabled = !procMacroModule && !hotReload &&
+    tessmem::compilation().enabled = !procMacroModule && !hotReload &&
         (outputMode == OutputMode::EmitIR || outputMode == OutputMode::EmitObject ||
          outputMode == OutputMode::EmitExecutable || outputMode == OutputMode::SyntaxOnly);
     code = expandImports(inputFile, hotReload ? &initialSnapshot : nullptr);
@@ -301,7 +296,6 @@ int Invocation::addWrappers() {
 }
 
 int Invocation::loadMacros() {
-    ownsProcModules = !macros::procModulePaths().empty();
     return prepareProcMacros(program.c_str(), inputFile, driverPrefix) ? 0 : 1;
 }
 
@@ -400,7 +394,7 @@ int Invocation::entry() {
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
 
-    auto& codeGen = CodeGenerator::getInstance();
+    auto& codeGen = session.codegen();
     if (!finalizeEntry(codeGen, entryName)) return 1;
 
     if (leakCheck) {
@@ -419,11 +413,11 @@ int Invocation::entry() {
 }
 
 int Invocation::checkIR() {
-    return verifyIR(CodeGenerator::getInstance()) ? 0 : 1;
+    return verifyIR(session.codegen()) ? 0 : 1;
 }
 
 int Invocation::optimize() {
-    auto& codeGen = CodeGenerator::getInstance();
+    auto& codeGen = session.codegen();
     // With -march=native every function carries the host CPU so llc/clang generate code for it.
     if (marchNative && hostTarget.machine) {
         for (auto& function : *codeGen.module) {
@@ -440,15 +434,15 @@ int Invocation::optimize() {
 }
 
 int Invocation::writeIR() {
-    return writeIRToFile(*CodeGenerator::getInstance().module, outputFile, !quiet) ? 0 : 1;
+    return writeIRToFile(*session.codegen().module, outputFile, !quiet) ? 0 : 1;
 }
 
 int Invocation::writeObject() {
-    return writeObjectToFile(*CodeGenerator::getInstance().module, outputFile) ? 0 : 1;
+    return writeObjectToFile(*session.codegen().module, outputFile) ? 0 : 1;
 }
 
 int Invocation::linkExecutable() {
-    auto& codeGen = CodeGenerator::getInstance();
+    auto& codeGen = session.codegen();
     auto combine = [](std::vector<std::string> values, const std::vector<std::string>& extra) {
         for (const auto& item : extra) {
             if (std::find(values.begin(), values.end(), item) == values.end()) values.push_back(item);
@@ -461,7 +455,7 @@ int Invocation::linkExecutable() {
 }
 
 int Invocation::execute() {
-    auto& codeGen = CodeGenerator::getInstance();
+    auto& codeGen = session.codegen();
     const bool jitRun = hostTarget.machine != nullptr;
     std::unique_ptr<hot_reload::Session> hotSession;
     if (hotReload) {
@@ -495,12 +489,15 @@ int Invocation::execute() {
         if (directory.empty() || !hot_reload::buildLibrary(*parts->library, *hostTarget.machine, linker, directory,
                                                           parts->stableIR, initialSnapshot)) return 1;
         const auto workingDirectory = std::filesystem::current_path();
-        auto readSnapshot = [sourcePath = std::filesystem::absolute(utf8Path(inputFile)), workingDirectory]() {
+        auto readSnapshot = [sourcePath = std::filesystem::absolute(utf8Path(inputFile)), workingDirectory,
+                             roots = session.libraryRoots]() {
+            CompilerSession snapshotSession;
+            snapshotSession.libraryRoots = roots;
             hot_reload::SourceSnapshot result;
             expandImports(sourcePath, &result, &workingDirectory);
             return result;
         };
-        const auto compiler = utf8Path(llvm::sys::fs::getMainExecutable(program.c_str(), nullptr));
+        const auto compiler = utf8Path(program);
         if (!hotSession->start(parts->stableIR, std::move(initialSnapshot), std::move(readSnapshot),
                                compiler, std::move(compilerOptions), workingDirectory)) return 1;
     }
@@ -519,8 +516,7 @@ int Invocation::execute() {
     arguments.reserve(runtimeArgs.size() + 1);
     arguments.push_back(inputFile);
     arguments.insert(arguments.end(), runtimeArgs.begin(), runtimeArgs.end());
-    if (debugInfo) debuginfo::reset();
-    auto active = CodeGenerator::takeInstance();
+    auto active = session.takeCodegen();
     return executeModule(std::move(active->module), runtime,
                          jitRun ? llvm::EngineKind::Either : llvm::EngineKind::Interpreter,
                          marchNative ? hostTarget.cpu : "", hostTarget.features, entryName, std::move(arguments),

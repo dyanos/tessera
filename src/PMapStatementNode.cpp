@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "codegen.h"
 #include "PMapStatementNode.h"
 #include "ASTVisitor.h"
@@ -13,7 +14,7 @@
 
 namespace {
 int nextPMapId() {
-    static int id = 0;
+    auto& id = tessera::currentSession().names.parallelMap;
     return ++id;
 }
 
@@ -84,7 +85,7 @@ void addCaptureName(
         return;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     Symbol* symbol = cg.symbolTable.lookup(name);
     if (!symbol || !symbol->value || !symbol->type) {
         return;
@@ -114,7 +115,7 @@ void collectAssignmentTargetWrites(
 
     if (auto* ident = dynamic_cast<IdentifierNode*>(ast)) {
         if (ident->value != loopVariable && locals.count(ident->value) == 0 && isCapturedIdentifierCandidate(ident->value)) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             Symbol* symbol = cg.symbolTable.lookup(ident->value);
             if (symbol && symbol->value && symbol->symbolType == SymbolType::VARIABLE) {
                 writes.insert(ident->value);
@@ -267,7 +268,7 @@ llvm::Value* codegenOutlinedParallelPMap(
     llvm::Type* elementType,
     int arraySize,
     llvm::Type* resultElementType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* voidTy = llvm::Type::getVoidTy(cg.context);
     auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
@@ -399,7 +400,7 @@ void PMapStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* PMapStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
     // The `gpu` backend has no device code generator yet, so it falls back to CPU execution: the

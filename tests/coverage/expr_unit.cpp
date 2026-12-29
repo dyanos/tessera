@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "compiler_session.h"
 #include "lexer.h"
 #include "all_ast.h"
 
@@ -119,10 +120,10 @@ struct ParserTestAccess {
             p.templateTypeParams.push_back("Unit");
             return p.parseFunctionDeclaration() && p.isAtEnd();
         });
-        const bool saved = Parser::experimentalDeferredLambda;
-        Parser::experimentalDeferredLambda = true;
+        const bool saved = tessera::currentSession().deferredLambda;
+        tessera::currentSession().deferredLambda = true;
         check("val f: (Int) => Int", statement);
-        Parser::experimentalDeferredLambda = saved;
+        tessera::currentSession().deferredLambda = saved;
     }
 };
 

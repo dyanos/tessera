@@ -1,8 +1,11 @@
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
+from statistics import median
 import sys
+import subprocess
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
@@ -14,6 +17,7 @@ def load_driver(compiler):
     begin = api.tess_pass_begin
     begin.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_char_p), ctypes.c_bool]
     passes = "imports partials macros lex parse hygiene sugar defaults enums interfaces captures target types codegen entry check_ir optimize write_ir"
+    pipeline = [(stage, getattr(api, "tess_pass_" + stage)) for stage in passes.split()]
 
     def invoke(*args, emit=False, timings=None):
         argv = (ctypes.c_char_p * len(args))(*map(os.fsencode, args))
@@ -22,9 +26,9 @@ def load_driver(compiler):
             return result
         try:
             if emit:
-                for stage in passes.split():
-                    run = getattr(api, "tess_pass_" + stage)
-                    start = perf_counter_ns()
+                for stage, run in pipeline:
+                    if timings is not None:
+                        start = perf_counter_ns()
                     if run():
                         raise RuntimeError(f"{stage} failed for {args}")
                     if timings is not None:
@@ -34,6 +38,26 @@ def load_driver(compiler):
             api.tess_pass_end(0)
 
     return invoke
+
+
+def batch(compiler, source, output, repeats):
+    invoke = load_driver(compiler)
+    samples = []
+    expected = None
+    for index in range(repeats + 1):
+        output.unlink(missing_ok=True)
+        start = perf_counter_ns()
+        if invoke("--emit-ir", source, "-o", output, emit=True):
+            raise RuntimeError("compiler rejected batch request")
+        elapsed = (perf_counter_ns() - start) / 1_000_000
+        actual = hashlib.sha256(output.read_bytes()).hexdigest()
+        if expected is None:
+            expected = actual
+        elif expected != actual:
+            raise RuntimeError(f"batch IR differs for {source}, round {index}")
+        if index:
+            samples.append(elapsed)
+    return {"samples_ms": samples, "median_ms": median(samples), "ir_sha256": expected}
 
 
 def check(compiler):
@@ -53,6 +77,62 @@ def check(compiler):
             ir = output.read_text(encoding="utf-8")
             if ("!DICompileUnit" in ir) != bool(flags) or ir.count("define i32 @main(") != 1:
                 raise RuntimeError("IR or debug metadata leaked between invocations")
+        def emit(code, *flags, failure=None):
+            source.write_text(code, encoding="utf-8")
+            output.unlink(missing_ok=True)
+            try:
+                status = invoke("--emit-ir", *flags, source, "-o", output, emit=True)
+            except RuntimeError as error:
+                if failure and str(error).startswith(failure + " failed") and not output.exists():
+                    return None
+                raise
+            if status or failure:
+                raise AssertionError((status, failure, code))
+            return output.read_bytes()
+
+        code = """macro identity { ($x:expr) => { $x }; }
+def main(): Int {
+    val items = new Int[2];
+    items[0] = identity!(42);
+    return items[0];
+}
+"""
+        expected = emit(code)
+        subprocess.run([compiler, "--emit-ir", source, "-o", output], check=True, timeout=60)
+        if output.read_bytes() != expected:
+            raise AssertionError("batch and standalone IR differ")
+        for bad, stage in [
+            ('import macro "missing.t";\ndef main(): Int = 1', "imports"),
+            ("def main(): Int {", "parse"),
+            ("def main(): Int = missingName", "types"),
+        ]:
+            emit(bad, failure=stage)
+            if emit(code) != expected:
+                raise AssertionError(f"request after {stage} failure changed IR")
+
+        root = source.parent / "extra"
+        module = root / "session" / "provider.t"
+        module.parent.mkdir(parents=True)
+        module.write_text("def provider(): Int = 17\n", encoding="utf-8")
+        imported = "import session.provider;\ndef main(): Int = provider()"
+        target = emit(imported, "--lib-path", root)
+        emit(imported, failure="types")
+        if emit(imported, "--lib-path", root) != target:
+            raise AssertionError("import roots leaked across requests")
+
+        macro = source.with_name("answer.t")
+        macro.write_text("import std.macro;\nimport session.provider;\n[@Macro]\n"
+                         "def answer(input: TokenStream): TokenStream = tokens().int(provider())\n",
+                         encoding="utf-8")
+        use_macro = 'import macro "answer.t";\ndef main(): Int = answer!(a)'
+        first = emit(use_macro, "--lib-path", root)
+        if emit(use_macro, "--lib-path", root) != first:
+            raise AssertionError("reusing compiled macro changed IR")
+        module.write_text("def provider(): Int = 23\n", encoding="utf-8")
+        if emit(use_macro, "--lib-path", root) == first:
+            raise AssertionError("transitive macro change did not invalidate cache")
+        if emit(code) != expected:
+            raise AssertionError("macro state leaked into the following request")
     print("compiler session isolation passed")
 
 
@@ -60,6 +140,10 @@ if __name__ == "__main__":
     compiler = Path(sys.argv[1]).resolve(strict=True)
     if len(sys.argv) == 2:
         check(compiler)
+    elif len(sys.argv) == 6:
+        source, output, report = map(Path, sys.argv[2:5])
+        result = batch(compiler, source, output, int(sys.argv[5]))
+        report.write_text(json.dumps(result), encoding="utf-8")
     else:
         source, output, report = map(Path, sys.argv[2:])
         timings = {}

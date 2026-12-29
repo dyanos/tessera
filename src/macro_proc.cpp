@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "macro_proc.h"
 #include "macro_proc_internal.h"
 
@@ -22,8 +23,6 @@
 
 namespace macros {
 
-namespace {
-
 enum Origin { PassThrough = 0, Generated = 1, CallSite = 2 };
 
 struct Stream {
@@ -45,9 +44,9 @@ struct ProcState {
     std::map<std::string, uint64_t> entries;
 };
 
+namespace {
 ProcState& state() {
-    static ProcState s;
-    return s;
+    return tessera::currentSession().procedures.get();
 }
 
 Stream* stream(int64_t h) {
@@ -355,17 +354,7 @@ const char* readProcList(ProcList list, const std::string& irPath, std::string& 
 }
 
 std::vector<std::string>& procModulePaths() {
-    static std::vector<std::string> paths;
-    return paths;
-}
-
-void releaseProcModules() {
-    auto& st = state();
-    registry().procInvoker = {};
-    registry().resetUserMacros();
-    procModulePaths().clear();
-    st.engines.clear();
-    st = ProcState{};
+    return tessera::currentSession().macroPaths;
 }
 
 bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbol, std::string& error) {

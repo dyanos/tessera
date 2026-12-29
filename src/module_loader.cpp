@@ -82,7 +82,7 @@ bool ModuleLoader::parseModuleFile(const std::string& filepath, SymbolTable& mod
         return false;
     }
 
-    auto& codegenSymbolTable = CodeGenerator::getInstance().symbolTable;
+    auto& codegenSymbolTable = tessera::currentSession().codegen().symbolTable;
     auto savedSymbolTable = std::move(codegenSymbolTable);
     try {
         codegenSymbolTable = std::move(moduleSymbols);

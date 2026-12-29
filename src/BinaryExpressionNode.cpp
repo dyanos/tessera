@@ -46,7 +46,7 @@ bool isNumericTypeName(const std::string& name) {
 }
 
 llvm::Value* coerceNumericValue(llvm::Value* value, llvm::Type* targetType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!value || !targetType || value->getType() == targetType) return value;
     if (value->getType()->isIntegerTy() && targetType->isFloatingPointTy()) {
         return cg.builder.CreateSIToFP(value, targetType, "num.sitofp");
@@ -65,7 +65,7 @@ llvm::Value* coerceNumericValue(llvm::Value* value, llvm::Type* targetType) {
 
 llvm::Value* coerceToBool(llvm::Value& input) {
     auto* value = &input;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (value->getType()->isIntegerTy(1)) return value;
     if (value->getType()->isIntegerTy()) {
         return cg.builder.CreateICmpNE(value, llvm::ConstantInt::get(value->getType(), 0), "tobool");
@@ -78,7 +78,7 @@ llvm::Value* coerceToBool(llvm::Value& input) {
 
 llvm::Value* coerceToI64(llvm::Value& input) {
     auto* value = &input;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     if (value->getType()->isIntegerTy()) {
         return coerceNumericValue(value, i64Ty);
@@ -90,7 +90,7 @@ llvm::Value* coerceToI64(llvm::Value& input) {
 }
 
 llvm::Function* getOrCreateRuntimeDoubleBinary(const std::string& name) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (auto* function = cg.module->getFunction(name)) return function;
     auto* doubleTy = llvm::Type::getDoubleTy(cg.context);
     auto* functionTy = llvm::FunctionType::get(doubleTy, { doubleTy, doubleTy }, false);
@@ -98,7 +98,7 @@ llvm::Function* getOrCreateRuntimeDoubleBinary(const std::string& name) {
 }
 
 llvm::Function* getOrCreateRuntimeFunction(const std::string& name, llvm::Type* returnType, const std::vector<llvm::Type*>& paramTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (auto* function = cg.module->getFunction(name)) return function;
     auto* functionTy = llvm::FunctionType::get(returnType, paramTypes, false);
     return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, name, cg.module.get());
@@ -247,7 +247,7 @@ llvm::Value* codegenStringConcatChain(CodeGenerator& cg, ASTNode* root) {
 }
 
 llvm::Value* codegenClassOperator(const std::string& op, llvm::Value* leftValue, ASTNode& leftNode, ASTNode& rightNode) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto leftType = leftNode.getType();
     if (!leftType || leftType->getKind() != Type::Kind::CLASS) {
         return nullptr;
@@ -313,13 +313,13 @@ void BinaryExpressionNode::accept(ASTVisitor& visitor) {
 }
 
 /*bool isStringTypeFromLLVM(llvm::Value* value, CodeGenerator* codeGenerator) {
-    return value->getType()->isPointerTy() && (static_cast<llvm::PointerType*>(value->getType()))->isValidElementType(llvm::Type::getInt8Ty(CodeGenerator::getInstance().context));
+    return value->getType()->isPointerTy() && (static_cast<llvm::PointerType*>(value->getType()))->isValidElementType(llvm::Type::getInt8Ty(tessera::currentSession().codegen().context));
 }*/
 
 // Helper: generate Complex arithmetic
 static llvm::Value* codegenComplexOp(const std::string& op, llvm::Value* leftValue, llvm::Value* rightValue) {
-    auto& builder = CodeGenerator::getInstance().builder;
-    auto& context = CodeGenerator::getInstance().context;
+    auto& builder = tessera::currentSession().codegen().builder;
+    auto& context = tessera::currentSession().codegen().context;
     auto* complexTy = leftValue->getType();
 
     llvm::Value* aRe = builder.CreateExtractValue(leftValue, {0}, "a_re");
@@ -397,7 +397,7 @@ static llvm::Value* codegenNatScalarOp(const std::string& op, llvm::Value* leftV
     const bool leftNat = leftType && leftType->getName() == "Nat";
     const bool rightNat = rightType && rightType->getName() == "Nat";
     if (!leftNat && !rightNat) return nullptr;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* a = asNatHandle(cg, *leftValue, leftType);
     llvm::Value* b = asNatHandle(cg, *rightValue, rightType);
     if (!a || !b) return nullptr;
@@ -474,7 +474,7 @@ static llvm::Function* getOrCreateGcdI64(llvm::Module& module, llvm::LLVMContext
 
 // Helper: generate Rational arithmetic
 static llvm::Value* codegenRationalOp(const std::string& op, llvm::Value* leftValue, llvm::Value* rightValue) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& builder = cg.builder;
     auto* rationalTy = leftValue->getType();
 
@@ -531,7 +531,7 @@ static llvm::Value* codegenRationalOp(const std::string& op, llvm::Value* leftVa
 
 // Helper: generate Quaternion arithmetic
 static llvm::Value* codegenQuaternionOp(const std::string& op, llvm::Value* leftValue, llvm::Value* rightValue) {
-    auto& builder = CodeGenerator::getInstance().builder;
+    auto& builder = tessera::currentSession().codegen().builder;
     auto* quatTy = leftValue->getType();
 
     llvm::Value* aw = builder.CreateExtractValue(leftValue, {0}, "a_w");
@@ -612,18 +612,18 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (isSetType(containerType.get())) {
             llvm::Value* found = codegenSetContains(right.get(), left.get());
             if (!found || op == "in") return found;
-            return CodeGenerator::getInstance().builder.CreateNot(found, "set.notin");
+            return tessera::currentSession().codegen().builder.CreateNot(found, "set.notin");
         }
         if (isDictType(containerType.get())) {
             llvm::Value* found = codegenDictContains(right.get(), left.get());
             if (!found || op == "in") return found;
-            return CodeGenerator::getInstance().builder.CreateNot(found, "dict.notin");
+            return tessera::currentSession().codegen().builder.CreateNot(found, "dict.notin");
         }
     }
     if (op == "+") {
         auto resultType = getType();
         if (resultType->isStringTy()) {
-            if (auto* concatenated = codegenStringConcatChain(CodeGenerator::getInstance(), this)) {
+            if (auto* concatenated = codegenStringConcatChain(tessera::currentSession().codegen(), this)) {
                 return concatenated;
             }
         }
@@ -637,7 +637,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
 
     auto leftType = left->getType();
     if (leftValue->getType()->isPointerTy()) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         if (!leftType) {
             std::cerr << "Type error: Cannot determine type of left operand" << std::endl;
             return nullptr;
@@ -651,7 +651,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
 
     if (op == "and" || op == "or") {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto* func = cg.builder.GetInsertBlock()->getParent();
         auto* leftBool = coerceToBool(*leftValue);
         if (!leftBool) {
@@ -696,7 +696,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
 
     auto rightType = right->getType();
     if (rightValue->getType()->isPointerTy()) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         if (!rightType) {
             std::cerr << "Type error: Cannot determine type of right operand" << std::endl;
             return nullptr;
@@ -739,7 +739,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         }
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     // Two non-class pointer operands to `+` (or `==`/`!=`) are treated as strings — EXCEPT tensors,
     // which are also heap structs behind a pointer. Without the tensor exclusion, `tensorA + tensorB`
@@ -1200,14 +1200,14 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
     }
 
     if (leftType->getKind() == Type::Kind::CLASS) {
-        auto* classSymbol = CodeGenerator::getInstance().symbolTable.lookupClass(leftType->getName());
+        auto* classSymbol = tessera::currentSession().codegen().symbolTable.lookupClass(leftType->getName());
         // Prefer the overload whose parameter matches the right operand, then any `operator<op>`.
         Symbol* methodSymbol = nullptr;
         if (classSymbol) {
             std::vector<std::unique_ptr<Type>> argTypes;
             argTypes.push_back(rightType->clone());
-            methodSymbol = CodeGenerator::getInstance().symbolTable.lookupMethod(*classSymbol, "operator" + op, argTypes);
-            if (!methodSymbol) methodSymbol = CodeGenerator::getInstance().symbolTable.lookupMethod(*classSymbol, "operator" + op);
+            methodSymbol = tessera::currentSession().codegen().symbolTable.lookupMethod(*classSymbol, "operator" + op, argTypes);
+            if (!methodSymbol) methodSymbol = tessera::currentSession().codegen().symbolTable.lookupMethod(*classSymbol, "operator" + op);
         }
         if (methodSymbol) {
             auto* funcType = dynamic_cast<FunctionType*>(methodSymbol->type.get());

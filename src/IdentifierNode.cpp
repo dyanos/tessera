@@ -21,7 +21,7 @@ namespace {
 // passing a named function to a `(T...) => R` parameter reinterprets the function's code as a
 // closure struct and crashes.
 llvm::Value* wrapFunctionAsClosure(llvm::Function* fn) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* opaquePtr = llvm::PointerType::getUnqual(cg.context);
 
     const std::string thunkName = fn->getName().str() + "$closure_thunk";
@@ -88,9 +88,9 @@ void IdentifierNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* IdentifierNode::codegen() {
-	auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(value);
+	auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(value);
 	if (const size_t dot = value.find('.'); dot != std::string::npos && dot > 0) {
-		Symbol* root = CodeGenerator::getInstance().symbolTable.lookup(value.substr(0, dot));
+		Symbol* root = tessera::currentSession().codegen().symbolTable.lookup(value.substr(0, dot));
 		if (root && (root->symbolType == SymbolType::VARIABLE || root->symbolType == SymbolType::FIELD)) {
 			std::unique_ptr<ASTNode> chain = std::make_unique<IdentifierNode>(value.substr(0, dot));
 			size_t start = dot + 1;
@@ -105,7 +105,7 @@ llvm::Value* IdentifierNode::codegen() {
 		}
 	}
 	if (!symbolOpt) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         if (value == "true" || value == "false") {
             return llvm::ConstantInt::get(llvm::Type::getInt1Ty(cg.context), value == "true" ? 1 : 0);
         }
@@ -130,7 +130,7 @@ llvm::Value* IdentifierNode::codegen() {
 	// (A Nat parameter is bound to the bare handle directly, not an alloca, so it is returned as-is.)
 	if (symbol->type && symbol->type->getName() == "Nat" && symbol->value &&
 		llvm::isa<llvm::AllocaInst>(symbol->value)) {
-		auto& cg = CodeGenerator::getInstance();
+		auto& cg = tessera::currentSession().codegen();
 		auto* handleTy = llvm::PointerType::getUnqual(cg.context);
 		return cg.builder.CreateLoad(handleTy, symbol->value, value + ".nat");
 	}
@@ -145,7 +145,7 @@ llvm::Value* IdentifierNode::codegen() {
 	}
 
 	if (!symbol->value) {
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         if (symbol->type && symbol->type->isIntegerTy()) {
             return llvm::ConstantInt::get(cg.getLLVMType(symbol->type.get()), 0);
         }
@@ -174,7 +174,7 @@ llvm::Value* IdentifierNode::codegen() {
         if (symbol->type && (symbol->type->getName() == "Array" ||
             symbol->type->getName() == "Vector" ||
             dynamic_cast<ArrayType*>(symbol->type.get()) != nullptr)) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(symbol->value);
                 slot && slot->getAllocatedType()->isPointerTy() && cg.hasDropFlag(slot)) {
                 return cg.builder.CreateLoad(slot->getAllocatedType(), slot, value + ".array");
@@ -191,7 +191,7 @@ llvm::Value* IdentifierNode::codegen() {
         if (symbol->type && symbol->type->getKind() == Type::Kind::FUNCTION) {
             if (auto* slot = llvm::dyn_cast<llvm::AllocaInst>(symbol->value);
                 slot && slot->getAllocatedType()->isPointerTy()) {
-                return CodeGenerator::getInstance().builder.CreateLoad(slot->getAllocatedType(), slot, value + ".closure");
+                return tessera::currentSession().codegen().builder.CreateLoad(slot->getAllocatedType(), slot, value + ".closure");
             }
             return symbol->value;
         }
@@ -203,13 +203,13 @@ llvm::Value* IdentifierNode::codegen() {
             if (!valueType) {
                 return nullptr;
             }
-            return CodeGenerator::getInstance().builder.CreateLoad(valueType, symbol->value, value + ".load");
+            return tessera::currentSession().codegen().builder.CreateLoad(valueType, symbol->value, value + ".load");
         }
-        auto valueType = CodeGenerator::getInstance().getLLVMType(symbol->type.get());
+        auto valueType = tessera::currentSession().codegen().getLLVMType(symbol->type.get());
         if (!valueType) {
             return nullptr;
         }
-        return CodeGenerator::getInstance().builder.CreateLoad(valueType, symbol->value, value + ".load");
+        return tessera::currentSession().codegen().builder.CreateLoad(valueType, symbol->value, value + ".load");
 	}
 
 	return symbol->value;
@@ -218,7 +218,7 @@ llvm::Value* IdentifierNode::codegen() {
 std::unique_ptr<Type> IdentifierNode::getType() {
 	if (type) return type->clone();
 
-	auto symbolOpt = CodeGenerator::getInstance().symbolTable.lookup(value);
+	auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(value);
 	if (symbolOpt && symbolOpt->type) {
 		if (auto* borrow = dynamic_cast<BorrowType*>(symbolOpt->type.get())) {
 			if (borrow->baseType && (borrow->baseType->getName() == "Tensor" ||

@@ -21,18 +21,18 @@ llvm::Value* PostfixExpressionNode::codegen() {
         // increment
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
         if (value->getType()->isIntegerTy()) {
-            return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
+            return tessera::currentSession().codegen().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
-            return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+            return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
         }
         else if (value->getType()->isDoubleTy()) { // double
-            return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+            return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
         }
         else if (value->getType()->isStructTy()) {
             // 구조체일 경우 구조체 안에 '++' 연산자가 정의되어 있는지 확인 후 사용할 수 있다면, 사용
             auto classType = llvm::cast<llvm::StructType>(value->getType());
-            auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(classType->getName().str());
+            auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(classType->getName().str());
 
             if (classSymbolOpt) {
                 auto* classSymbol = classSymbolOpt;
@@ -40,7 +40,7 @@ llvm::Value* PostfixExpressionNode::codegen() {
                 if (method) {
                     // '++' 연산자 메서드 호출
                     std::vector<llvm::Value*> args;
-                    return CodeGenerator::getInstance().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
+                    return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
                     std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
@@ -61,18 +61,18 @@ llvm::Value* PostfixExpressionNode::codegen() {
         // decrement
         // byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
         if (value->getType()->isIntegerTy()) {
-            return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
+            return tessera::currentSession().codegen().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
         }
         else if (value->getType()->isFloatTy()) { // float
-            return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+            return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
         }
         else if (value->getType()->isDoubleTy()) { // double
-            return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+            return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
         }
         else if (value->getType()->isStructTy()) {
             // 구조체일 경우 구조체 안에 '++' 연산자가 정의되어 있는지 확인 후 사용할 수 있다면, 사용
             auto classType = llvm::cast<llvm::StructType>(value->getType());
-            auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(classType->getName().str());
+            auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(classType->getName().str());
 
             if (classSymbolOpt) {
                 auto* classSymbol = classSymbolOpt;
@@ -80,7 +80,7 @@ llvm::Value* PostfixExpressionNode::codegen() {
                 if (method) {
                     // '++' 연산자 메서드 호출
                     std::vector<llvm::Value*> args;
-                    return CodeGenerator::getInstance().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
+                    return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
                     std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;

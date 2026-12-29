@@ -1,4 +1,5 @@
 // enums.cpp -- lowering of `enum` declarations and variant constructions (see enum_nodes.h).
+#include "compiler_session.h"
 #include "enums.h"
 #include "type_checker.h"
 
@@ -15,11 +16,14 @@
 
 static bool trivialPayloadType(const Type* type);
 
+struct tessera::EnumState {
+    std::map<std::string, EnumInfo> definitions;
+};
+
 namespace {
 
 std::map<std::string, EnumInfo>& registry() {
-    static std::map<std::string, EnumInfo> enums;
-    return enums;
+    return tessera::currentSession().enums.get().definitions;
 }
 
 std::string where(int line) {
@@ -516,7 +520,7 @@ void substituteInPlace(std::unique_ptr<Type>& type, const EnumInfo& info, const 
     if (auto* generic = dynamic_cast<GenericType*>(type.get())) {
         for (auto& a : generic->typeArguments) substituteInPlace(a, info, args);
         const std::string base = generic->baseType ? generic->baseType->getName() : "";
-        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(base);
+        auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(base);
         if (symbol && symbol->symbolType == SymbolType::TEMPLATE) {
             instantiateTemplateClass(base, generic->typeArguments);
             type = std::make_unique<ClassType>(templateInstanceName(base, generic->typeArguments));

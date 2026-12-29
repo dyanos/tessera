@@ -11,7 +11,7 @@ void ArrayCreationExpressionNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* IntRangeNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* first = sizes[0]->codegen();
     auto* last = sizes[1]->codegen();
     auto* i32 = cg.builder.getInt32Ty();
@@ -29,7 +29,7 @@ llvm::Value* IntRangeNode::codegen() {
 
 llvm::Value* ArrayCreationExpressionNode::codegen() {
     // sizes로 배열 크기를 받아서 처리하는데 이들은 4차원이 최대이므로, 이들을 곱한다.
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* array_size = sizes.empty() ? cg.builder.getInt32(0) : sizes.front()->codegen();
     for (size_t i = 1; i < sizes.size(); ++i) {
         array_size = cg.builder.CreateMul(array_size, sizes[i]->codegen());
@@ -63,7 +63,7 @@ llvm::Value* ArrayCreationExpressionNode::codegen() {
     // Template Class인지 확인은 나중에 코드 추가되면...
 
     // 클래스 심볼 찾기
-    auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(typeName);
+    auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(typeName);
     if (!classSymbolOpt) {
         std::cerr << "Error: Class '" << typeName << "' not found" << std::endl;
         return nullptr;

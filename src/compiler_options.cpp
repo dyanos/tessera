@@ -4,7 +4,6 @@
 #include "dispatch.h"
 #include "macro_expander.h"
 #include "mangling.h"
-#include "NativeRuntime.h"
 #include "parser.h"
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Signals.h>
@@ -152,19 +151,18 @@ std::string defaultOutputPath(const std::string& inputFile, OutputMode mode) {
 }
 
 namespace tessera {
-int Invocation::options(int argc, char** argv, bool positional, const char* launcher) {
-    dispatch::options() = {};
-    verifierOptions() = {};
-    Parser::experimentalDeferredLambda = false;
-    macros::registry().depthLimit = macros::Registry::defaultDepth;
-    setStrictOwnership(true);
-    program = argv[0];
-    if (launcher) driverPrefix = {launcher, program, "--"};
+int Invocation::options(int argc, char** argv, bool positional, Driver driver) {
+    program = llvm::sys::fs::getMainExecutable(argv[0], nullptr);
+    if (program.empty()) program = argv[0];
+    if (driver == Driver::Embedded && utf8Path(argv[0]).is_absolute()) {
+        std::error_code ec;
+        auto path = std::filesystem::canonical(utf8Path(argv[0]), ec);
+        if (!ec) program = path.u8string();
+    } else if (driver == Driver::RunIR || driver == Driver::RunSource) {
+        driverPrefix = {driver == Driver::RunIR ? "--run-ir" : "--run", argv[0], "--"};
+    }
     quiet = positional;
-    tessmem::compilation = {};
-    tessmem::compilation.binaryDirectory = utf8Path(llvm::sys::fs::getMainExecutable(argv[0], nullptr)).parent_path();
-    expandedLineMap().clear();
-    importErrors().clear();
+    tessmem::compilation().binaryDirectory = utf8Path(program).parent_path();
 #ifdef _WIN32
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
     // Report failed assertions and abort() on stderr instead of a modal dialog, which would block
@@ -208,7 +206,7 @@ int Invocation::options(int argc, char** argv, bool positional, const char* laun
             continue;
         }
         if (arg == "--experimental-deferred-lambda") {
-            Parser::experimentalDeferredLambda = true;
+            session.deferredLambda = true;
             continue;
         }
         if (arg == "--syntax-only" || arg == "--parse-only") {
@@ -364,7 +362,7 @@ int Invocation::options(int argc, char** argv, bool positional, const char* laun
                 std::cerr << "Error: --lib-path requires a directory" << std::endl;
                 return 1;
             }
-            csec_add_library_root(argv[++i]);
+            session.libraryRoots.push_back(utf8Path(argv[++i]));
             continue;
         }
         if (arg == "--link-lib") {

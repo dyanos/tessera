@@ -21,7 +21,6 @@ class BlockNode;
 
 class Parser {
 public:
-    inline static bool experimentalDeferredLambda = false;
     Parser(std::vector<Token>& tokens);
     std::unique_ptr<ASTNode> parse(bool recover = false);
     size_t parseFragment(int kind);

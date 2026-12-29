@@ -1,5 +1,6 @@
 #pragma once
 
+#include "compiler_session.h"
 #include <set>
 #include <string>
 
@@ -14,8 +15,7 @@
 // parser records every such declaration here; codegen and the type checker consult the set before
 // treating a call as an intrinsic. The declaration itself emits no code.
 inline std::set<std::string>& declaredIntrinsics() {
-    static std::set<std::string> names;
-    return names;
+    return tessera::currentSession().intrinsics;
 }
 
 inline bool isDeclaredIntrinsic(const std::string& name) {

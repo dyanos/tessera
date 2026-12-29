@@ -85,11 +85,11 @@ using ProcInvoker = std::function<std::vector<Token>(const MacroDef&, const std:
 
 class Registry {
 public:
+    Registry();
     std::map<std::string, MacroDef> macros;
     std::vector<Expansion> expansions{Expansion{}};
     uint32_t nextMark = 1;
-    static constexpr int defaultDepth = 128;
-    int depthLimit = defaultDepth;
+    int depthLimit = 128;
     std::string mainFile;
     ProcInvoker procInvoker;
     std::string callSiteMarks;

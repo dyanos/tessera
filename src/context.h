@@ -1,5 +1,6 @@
 #pragma once
 
+#include "compiler_session.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -12,8 +13,7 @@ class Context {
 public:
 	// Static method to get the instance of the Context
 	static Context& getInstance() {
-		static Context instance; // Guaranteed to be destroyed
-		return instance;          // Instantiated on first use
+		return tessera::currentSession().context.get();
 	}
 	// Delete copy constructor and assignment operator to prevent copying
 	Context() {

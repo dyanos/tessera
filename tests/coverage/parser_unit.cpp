@@ -60,7 +60,7 @@ void testParser() {
     const std::string region = "unsafe region port = std.memory.ram(0, 4, ui32, ";
     const std::string direct = "require a direct declaration";
     parse(region + "ro);", direct);
-    tessmem::compilation.enabled = true;
+    tessmem::compilation().enabled = true;
     parse(region + "ro);", direct, true);
     for (int i : {0, 1}) {
         auto tokens = Lexer(region + "ro);").tokenize();
@@ -70,7 +70,7 @@ void testParser() {
     parse(region + "wo);");
     parse(region + "rw);");
     parse(region + "none);", "expected ro, wo or rw");
-    tessmem::compilation = {};
+    tessmem::compilation() = {};
     auto& registry = macros::registry();
     registry.macros["unitMacro"].name = "unitMacro";
     parse("unitMacro!(); class C { unitMacro!(); }", {}, true);

@@ -50,6 +50,6 @@ struct Compilation {
     void check(ASTNode* root, const std::string& path, const std::string& triple);
 };
 
-extern thread_local Compilation compilation;
+Compilation& compilation();
 
 }

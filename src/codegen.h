@@ -1,6 +1,7 @@
 // codegen.h
 #pragma once
 
+#include "compiler_session.h"
 #include "symbol_table.h"
 
 #include <llvm/IR/IRBuilder.h>
@@ -28,9 +29,8 @@ ClassSymbol* instantiateTemplateClass(const std::string& templateName, const std
 std::string templateInstanceName(const std::string& templateName, const std::vector<std::unique_ptr<Type>>& arguments);
 
 class CodeGenerator {
+    friend class tessera::CompilerSession;
 public:
-    static CodeGenerator& getInstance();
-    static std::unique_ptr<CodeGenerator> takeInstance();
     bool repl = false;
     llvm::LLVMContext context;
     llvm::IRBuilder<llvm::ConstantFolder, llvm::IRBuilderCallbackInserter> builder;

@@ -21,7 +21,7 @@ std::unique_ptr<Type> TupleExpressionNode::getType() {
 }
 
 llvm::Value* TupleExpressionNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto tupleType = getType();
     llvm::Type* llvmTupleType = cg.getLLVMType(tupleType.get());
     auto* structType = llvm::dyn_cast_or_null<llvm::StructType>(llvmTupleType);

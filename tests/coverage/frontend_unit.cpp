@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include <exception>
 #include <iostream>
 
@@ -15,6 +16,7 @@ void testExpansion();
 
 int main() {
     try {
+        tessera::CompilerSession session;
         testParser();
         testMathProc();
         testExpansion();

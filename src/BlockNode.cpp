@@ -68,7 +68,7 @@ bool isTensorBorrowingBuiltin(const std::string& functionName) {
         "innerProduct", "outerProduct", "tensorProduct", "argmax", "argmin", "min", "max", "prod",
         "zerosLike", "onesLike", "fullLike", "print", "println", "free"};
     if (!names.count(functionName)) return false;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (cg.module->getFunction(functionName)) return false;
     return cg.symbolTable.lookup(functionName) == nullptr;
 }
@@ -106,7 +106,7 @@ std::vector<VariableDeclarationNode*> laterDeclarations(const std::string& name,
 
 bool identifiersResolve(ASTNode* node) {
     bool resolved = true;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     ast_walk::walk(node, nullptr, [&](ASTNode* n, std::unique_ptr<ASTNode>*) {
         if (auto* id = dynamic_cast<IdentifierNode*>(n)) {
             const std::string base = id->value.substr(0, id->value.find('.'));
@@ -123,7 +123,7 @@ bool cannotDispatchClassOperator(ASTNode* left, std::vector<std::unique_ptr<ASTN
     if (!left) return false;
     if (auto* id = dynamic_cast<IdentifierNode*>(left)) {
         if (id->value.find('.') == std::string::npos) {
-            Symbol* symbol = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+            Symbol* symbol = tessera::currentSession().codegen().symbolTable.lookup(id->value);
             auto declarations = laterDeclarations(id->value, statements, from);
             if (!symbol && declarations.empty()) return isIntegerText(id->value);
             if (symbol && !isTensorOrNumericType(symbol->type.get())) return false;
@@ -187,7 +187,7 @@ bool initializerOwnsResult(ASTNode* initializer) {
     if (auto* unary = dynamic_cast<UnaryExpressionNode*>(initializer)) return unary->globalOperator;
     if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(initializer)) return prefix->op == "<-";
     if (auto* call = dynamic_cast<FunctionCallNode*>(initializer)) {
-        return CodeGenerator::getInstance().symbolTable.lookupFunction(call->functionName, {}) != nullptr;
+        return tessera::currentSession().codegen().symbolTable.lookupFunction(call->functionName, {}) != nullptr;
     }
     if (auto* call = dynamic_cast<MethodCallNode*>(initializer)) {
         auto receiverType = call->object ? call->object->getType() : nullptr;
@@ -233,7 +233,7 @@ void BlockNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* BlockNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     cg.symbolTable.enterScope();
     cg.enterCleanupScope();
 

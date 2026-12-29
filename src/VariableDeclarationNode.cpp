@@ -35,7 +35,7 @@ llvm::Value* coerceBoxValue(llvm::Value* value, llvm::Type* targetType) {
         return value;
     }
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Type* sourceType = value->getType();
     if (sourceType->isIntegerTy() && targetType->isIntegerTy()) {
         unsigned sourceBits = sourceType->getIntegerBitWidth();
@@ -67,7 +67,7 @@ void VariableDeclarationNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* VariableDeclarationNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     if (!initializer && !isMutable && !isField && hasExplicitType && type) {
         const bool array = type->getKind() == Type::Kind::ARRAY || (type->getKind() == Type::Kind::GENERIC &&

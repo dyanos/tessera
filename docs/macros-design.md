@@ -322,9 +322,9 @@ compiler binds into the JIT (`src/macro_proc.cpp`), so no serialization is neede
 
 ### 6.3 Running one
 
-The compiler is a singleton around one LLVM module (`CodeGenerator::getInstance()`), so a macro
-module is **built** in a child compiler process and **run** in-process, as Rust builds a proc-macro
-crate separately and loads it:
+Each compiler request owns its code generator, macro registry, token streams and JIT engines.
+A child compiler process builds the macro module. The requesting compiler loads and runs it in
+the request's LLVM contexts. On completion or error, engines are destroyed before those contexts.
 
 1. `expandImports` handles `import macro m;` / `import macro "path.t";` by recording the module path
    instead of inlining it.
@@ -334,9 +334,10 @@ crate separately and loads it:
    `[@AttributeMacro]` and `[@DeriveMacro("Name")]` functions, and appends
    `def __tess_macro_<f>(args: Long, item: Long): Long` wrappers plus
    `def __tess_macro_list(): String` (`f:name`, `a:name`, `d:Derive=function` lines). `<hash>`
-   covers the module text, `std.macro` and the compiler binary's size and time. Cache directory:
-   `$CSEC_CACHE`, else `.tess-cache/` next to the main file. The child's output goes to a log that
-   is printed if the build fails.
+   covers the expanded source, transitive imports, library search paths, driver options and compiler
+   file identities. The child inherits explicit library roots. It writes a unique temporary file in
+   `$CSEC_CACHE` or `.tess-cache/` next to the main file. A successful build publishes the complete
+   IR by renaming that file. A failed build prints the child log and removes its temporary files.
 3. The IR is loaded into an MCJIT engine (as `--run-ir` does) with runtime symbols resolved from the
    loaded `System.Native` library and `tess_ts_*` from the compiler. `__tess_macro_list` registers the
    macros.

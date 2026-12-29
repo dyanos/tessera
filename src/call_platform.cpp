@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "call_ir_internal.h"
 #include "codegen.h"
 #include "dict_support.h"
@@ -16,7 +17,7 @@ llvm::Value* codegenNativeIOCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues,
     const std::vector<std::unique_ptr<Type>>& argTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -121,7 +122,7 @@ llvm::Value* codegenNativeNetworkCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues,
     const std::vector<std::unique_ptr<Type>>& argTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -203,7 +204,7 @@ llvm::Value* codegenNativeNetworkCall(
 llvm::Value* codegenNativePosixCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -381,7 +382,7 @@ llvm::Value* codegenNativeMicrothreadCall(
     const std::string& functionName,
     const std::vector<std::unique_ptr<ASTNode>>& arguments,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* voidTy = llvm::Type::getVoidTy(cg.context);
@@ -424,7 +425,7 @@ llvm::Value* codegenNativeMicrothreadCall(
         const bool retainsClosure = spawned && spawned->escapes && spawned->generatedFunction && isStrictOwnership();
         if (retainsClosure) {
             llvm::Function* target = spawned->generatedFunction;
-            static int taskWrapperCount = 0;
+            auto& taskWrapperCount = tessera::currentSession().names.taskWrapper;
             llvm::Function* wrapper = llvm::Function::Create(
                 llvm::FunctionType::get(target->getReturnType(), { opaquePtr }, false), llvm::Function::InternalLinkage,
                 "__csec_closure_task." + std::to_string(taskWrapperCount++), cg.module.get());
@@ -519,7 +520,7 @@ llvm::Value* codegenNativeMicrothreadCall(
 llvm::Value* codegenNativeParallelCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* voidTy = llvm::Type::getVoidTy(cg.context);
@@ -575,7 +576,7 @@ llvm::Value* codegenNativeParallelCall(
 llvm::Value* codegenNativeSystemFileCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
@@ -634,7 +635,7 @@ llvm::Value* codegenNativeDynamicLibraryCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& rawArgValues,
     const std::vector<std::unique_ptr<Type>>& argTypes) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -711,7 +712,7 @@ llvm::Value* codegenNativeDynamicLibraryCall(
 llvm::Value* codegenNativeProcessCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
     auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
     auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());

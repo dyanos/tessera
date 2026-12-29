@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "LatexMathEqParser.h"
 #include "integer_literal.h"
 
@@ -537,7 +538,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				auto* bound = dynamic_cast<BinaryExpressionNode*>(point.get());
 				auto* name = bound && bound->op == "==" ? dynamic_cast<IdentifierNode*>(bound->left.get()) : nullptr;
 				if (!name) throw std::runtime_error("\\lim needs a limit point written as variable = value.");
-				static int limitCount = 0;
+				auto& limitCount = tessera::currentSession().names.latexLimit;
 				const std::string suffix = std::to_string(limitCount++);
 				const std::string function = "__latex_lim_f_" + suffix;
 				const std::string at = "__latex_lim_a_" + suffix;
@@ -666,7 +667,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 						node->variable = name->value;
 						node->iterableExpr = std::make_unique<RangeExpressionNode>(std::move(binding->right), std::move(upper), true);
 						node->isRange = true;
-						static int accumulatorCount = 0;
+						auto& accumulatorCount = tessera::currentSession().names.latexAccumulator;
 						const std::string accumulator = "__latex_" + command + "_" + std::to_string(accumulatorCount++);
 						auto step = std::make_unique<BinaryExpressionNode>(
 							std::make_unique<IdentifierNode>(accumulator), command == "sum" ? "+" : "*", parseMultiplicative());

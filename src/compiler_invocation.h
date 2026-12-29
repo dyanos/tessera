@@ -1,12 +1,14 @@
 #pragma once
 
 #include "compiler_services.h"
-#include "codegen_session.h"
+#include "compiler_session.h"
 #include "hot_reload.h"
 #include "type_checker.h"
 #include "verifier.h"
 
 namespace tessera {
+
+enum class Driver { Native, Embedded, RunIR, RunSource };
 
 enum class OutputMode {
     Repl,
@@ -22,8 +24,7 @@ enum class OutputMode {
 
 class Invocation {
 public:
-    ~Invocation();
-    int options(int argc, char** argv, bool positional, const char* launcher = nullptr);
+    int options(int argc, char** argv, bool positional, Driver driver = Driver::Native);
     OutputMode mode() const { return outputMode; }
     bool isMacroModule() const { return procMacroModule; }
     int interactive();
@@ -54,7 +55,7 @@ public:
     int execute();
 
 private:
-    CodegenSession session;
+    CompilerSession session;
     std::string program;
     std::string memoryMap;
     std::vector<std::string> driverPrefix;
@@ -72,7 +73,6 @@ private:
     bool staticRuntime = false;
     bool leakCheck = false;
     bool procMacroModule = false;
-    bool ownsProcModules = false;
     bool hotReload = false;
     std::string hotEntry;
     std::filesystem::path hotBuild;

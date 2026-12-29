@@ -22,7 +22,7 @@ struct AbsentType : UnitNode {
 };
 
 struct Context {
-    SymbolTable& table = CodeGenerator::getInstance().symbolTable;
+    SymbolTable& table = tessera::currentSession().codegen().symbolTable;
     std::ostringstream errors;
     std::streambuf* previous = std::cerr.rdbuf(errors.rdbuf());
     TypeChecker checker;

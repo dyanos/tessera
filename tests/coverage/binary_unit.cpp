@@ -11,7 +11,7 @@ llvm::Value* csecCoerceNumericValue(llvm::Value*, llvm::Type*);
 namespace {
 using Node = std::unique_ptr<ASTNode>;
 using Ty = std::unique_ptr<Type>;
-auto& generator() { return CodeGenerator::getInstance(); }
+auto& generator() { return tessera::currentSession().codegen(); }
 
 void require(bool ok, const std::string& why) {
     if (!ok) throw std::runtime_error("binary lowering: " + why);
@@ -450,10 +450,10 @@ void testBinary() {
     BinaryExpressionNode missingRight(id("x"), "+", nullptr);
     require(missingLeft.getType()->getKind() == Type::Kind::UNKNOWN, "missing left operand");
     require(missingRight.getType()->getKind() == Type::Kind::UNKNOWN, "missing right operand");
-    CodeGenerator::takeInstance();
+    tessera::currentSession().takeCodegen();
     ownership();
     operators();
     specializedTypes();
     shortCircuit();
-    CodeGenerator::takeInstance();
+    tessera::currentSession().takeCodegen();
 }

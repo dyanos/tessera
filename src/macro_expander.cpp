@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "macro_expander.h"
 #include "macro_typed.h"
 #include "lexer.h"
@@ -9,17 +10,16 @@
 
 namespace macros {
 
+Registry::Registry() {
+    for (const char* name : {"stringify", "line", "column", "file", "concat", "compile_error", "ident_concat", "quote"}) {
+        MacroDef def;
+        def.name = name;
+        macros.emplace(def.name, std::move(def));
+    }
+}
+
 Registry& registry() {
-    static Registry instance = [] {
-        Registry r;
-        for (const char* name : {"stringify", "line", "column", "file", "concat", "compile_error", "ident_concat", "quote"}) {
-            MacroDef def;
-            def.name = name;
-            r.macros.emplace(def.name, def);
-        }
-        return r;
-    }();
-    return instance;
+    return tessera::currentSession().macroRegistry.get();
 }
 
 const MacroDef* Registry::find(const std::string& name) const {

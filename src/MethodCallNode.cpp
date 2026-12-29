@@ -19,7 +19,7 @@ llvm::Value* csecCoerceNumericValue(llvm::Value* value, llvm::Type* targetType);
 
 namespace {
 llvm::Value* defaultValueForType(llvm::Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!type || type->isVoidTy()) {
         return nullptr;
     }
@@ -40,7 +40,7 @@ llvm::Value* coerceArgumentValue(llvm::Value* value, llvm::Type* targetType) {
 }
 
 llvm::Value* createMethodCallOrDefault(llvm::Function* function, std::vector<llvm::Value*> argValues) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!function || argValues.size() != function->arg_size()) {
         return function ? defaultValueForType(function->getReturnType()) : nullptr;
     }
@@ -276,7 +276,7 @@ void MethodCallNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* MethodCallNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (object && (methodName == "map" || methodName == "filter" || methodName == "flatten")) {
         auto receiver = stripBorrow(object->getType());
         if (array_methods::element(receiver.get())) {
@@ -604,7 +604,7 @@ std::unique_ptr<Type> MethodCallNode::getType() {
         // receiver), so search the class's own method map and walk up the parent chain rather
         // than lookupMethod, whose matching assumes a receiver slot.
         if (objectId->value == "this" || objectId->value == "super") {
-            auto& table = CodeGenerator::getInstance().symbolTable;
+            auto& table = tessera::currentSession().codegen().symbolTable;
             ClassSymbol* enclosingClass = table.getEnclosingClassSymbol();
             ClassSymbol* targetClass = enclosingClass;
             if (objectId->value == "super" && enclosingClass && !enclosingClass->superClassName.empty()) {
@@ -623,9 +623,9 @@ std::unique_ptr<Type> MethodCallNode::getType() {
             }
         }
 
-        auto* functionSymbol = CodeGenerator::getInstance().symbolTable.lookupFunctionInNamespace(objectId->value, methodName, argTypes);
+        auto* functionSymbol = tessera::currentSession().codegen().symbolTable.lookupFunctionInNamespace(objectId->value, methodName, argTypes);
         Symbol* memberSymbol = functionSymbol ? static_cast<Symbol*>(functionSymbol) :
-            CodeGenerator::getInstance().symbolTable.lookup(objectId->value + "." + methodName);
+            tessera::currentSession().codegen().symbolTable.lookup(objectId->value + "." + methodName);
         if (memberSymbol && memberSymbol->symbolType == SymbolType::FUNCTION) {
             auto* funcType = dynamic_cast<FunctionType*>(memberSymbol->type.get());
             if (funcType && funcType->returnType) {
@@ -688,7 +688,7 @@ std::unique_ptr<Type> MethodCallNode::getType() {
         return std::make_unique<BasicType>("Real");
     }
 
-    auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(objectType->getName());
+    auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(objectType->getName());
     if (!classSymbolOpt) {
         return std::make_unique<BasicType>("Real");
     }
@@ -706,7 +706,7 @@ std::unique_ptr<Type> MethodCallNode::getType() {
     // map does not yet contain copies of inherited methods (that copy happens at codegen), so a
     // lookup confined to the receiver's own class would miss an inherited method such as
     // `dog.getAge()` and fall back to `Real`, breaking callers that expect the declared return type.
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     for (ClassSymbol* cls = classSymbol; cls; ) {
         if (auto* methodSymbol = table.lookupMethod(*cls, methodName, callArgTypes)) {
             if (auto* funcType = dynamic_cast<FunctionType*>(methodSymbol->type.get())) {

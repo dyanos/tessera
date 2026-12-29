@@ -216,7 +216,7 @@ void reflection() {
     body->fields.push_back(nullptr);
     box.body = std::move(body);
 
-    auto& symbols = CodeGenerator::getInstance().symbolTable;
+    auto& symbols = tessera::currentSession().codegen().symbolTable;
     symbols.enterScope();
     auto generic = std::make_unique<TemplateSymbol>();
     generic->typeParameters.push_back("T");

@@ -17,7 +17,7 @@ using T = std::unique_ptr<Type>;
 using Expr = std::unique_ptr<ASTNode>;
 
 struct Scope {
-    SymbolTable& symbols = CodeGenerator::getInstance().symbolTable;
+    SymbolTable& symbols = tessera::currentSession().codegen().symbolTable;
     Scope() { symbols.enterScope(); }
     ~Scope() { symbols.exitScope(); }
 };

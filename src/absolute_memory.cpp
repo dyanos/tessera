@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "absolute_memory.h"
 #include "ast_walk.h"
 #include "codegen.h"
@@ -9,7 +10,7 @@
 #include <llvm/Support/SaveAndRestore.h>
 
 namespace tessmem {
-thread_local Compilation compilation;
+Compilation& compilation() { return tessera::currentSession().memory.get(); }
 
 namespace {
 
@@ -276,7 +277,7 @@ void Compilation::check(ASTNode* root, const std::string& path, const std::strin
     Policy policy;
     policy.load(path, triple);
     if (!used) return;
-    const auto& layout = CodeGenerator::getInstance().module->getDataLayout();
+    const auto& layout = tessera::currentSession().codegen().module->getDataLayout();
     const auto bits = layout.getPointerSizeInBits(0);
     if (layout.isNonIntegralAddressSpace(0) || (bits != 32 && bits != 64))
         throw std::runtime_error("memory map requires integral 32- or 64-bit pointers");
@@ -284,7 +285,7 @@ void Compilation::check(ASTNode* root, const std::string& path, const std::strin
 }
 
 llvm::Value* Operation::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& builder = cg.builder;
     const auto width = widthOf(region.type);
     auto* integer = builder.getIntNTy(width * 8);

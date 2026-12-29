@@ -29,7 +29,7 @@ void FilterStatementNode::accept(ASTVisitor& visitor) {
 }
 
 static llvm::Value* emitFilter(ASTNode& source, ASTNode& predicate, const std::string& variable, bool method) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
     auto iterType = stripBorrow(source.getType());

@@ -39,7 +39,7 @@ struct BindingTestAccess {
         return std::make_unique<GenericType>(basic("Tensor"), args);
     }
     static void add(std::string name, T type, SymbolType kind = SymbolType::VARIABLE) {
-        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto& table = tessera::currentSession().codegen().symbolTable;
         require(table.addSymbol(name, std::make_unique<Symbol>(name, std::move(type), nullptr, true, kind)), name);
     }
     static void ownership() {
@@ -214,7 +214,7 @@ struct BindingTestAccess {
             std::make_unique<TensorAxisType>(TensorAxisType::Form::Symbol, ":_n");
         sig.returnType = basic("Int");
         TypeChecker calls;
-        calls.checkTensorCall(call, sig);
+        calls.checkTensorCall(call, sig, nullptr);
         require(calls.hasErrors(), "missing tensor argument");
         call.arguments.push_back(value(basic("Int")));
         call.arguments.push_back(value(tensor({"2"})));
@@ -224,7 +224,7 @@ struct BindingTestAccess {
     }
     static void operators() {
         TypeChecker c;
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         ClassType cls("Outer$Int$Long");
         UnknownType unknown;
         BasicType arg("Int");
@@ -574,7 +574,7 @@ struct BindingTestAccess {
         }
     }
     static void remaining() {
-        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto& table = tessera::currentSession().codegen().symbolTable;
         for (int mode = 0; mode < 4; ++mode) {
             TypeChecker c;
             auto name = "bindCallback" + std::to_string(mode);
@@ -778,12 +778,12 @@ void testBindings() {
         std::streambuf* old = std::cerr.rdbuf(out.rdbuf());
         bool strict = isStrictOwnership();
         Guard() {
-            CodeGenerator::getInstance().symbolTable.enterScope();
+            tessera::currentSession().codegen().symbolTable.enterScope();
             setStrictOwnership(true);
         }
         ~Guard() {
             std::cerr.rdbuf(old);
-            CodeGenerator::getInstance().symbolTable.exitScope();
+            tessera::currentSession().codegen().symbolTable.exitScope();
             setStrictOwnership(strict);
         }
     } guard;

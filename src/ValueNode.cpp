@@ -39,7 +39,7 @@ void ValueNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ValueNode::codegen() {
-	auto& cg = CodeGenerator::getInstance();
+	auto& cg = tessera::currentSession().codegen();
 
 	try {
 		if (valueType == TokenType::INTEGER_LITERAL || valueType == TokenType::BINARY_LITERAL ||

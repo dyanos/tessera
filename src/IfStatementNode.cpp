@@ -13,7 +13,7 @@ void IfStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* IfStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     llvm::Value* conditionValue = this->condition->codegen();
     if (!conditionValue) {

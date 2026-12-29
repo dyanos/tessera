@@ -15,7 +15,7 @@ void ArrayLiteralNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ArrayLiteralNode::codegen() {
-	auto& cg = CodeGenerator::getInstance();
+	auto& cg = tessera::currentSession().codegen();
 	auto allocate = [&](llvm::Type* storage) {
 		auto* ptr = cg.allocateArray(storage, cg.builder.getInt64(elements.size()),
 			hoistable ? CodeGenerator::ArrayStorage::EntryStack : CodeGenerator::ArrayStorage::Stack,

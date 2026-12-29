@@ -12,6 +12,7 @@
 #endif
 
 namespace {
+using tessera::Driver;
 using tessera::Invocation;
 using tessera::OutputMode;
 
@@ -42,7 +43,7 @@ int execute(int (Invocation::*pass)()) {
     return status;
 }
 
-int begin(char* program, int count, char** args, bool positional, const char* launcher) {
+int begin(char* program, int count, char** args, bool positional, Driver driver) {
     return guarded([&] {
         if (!program || count < 0 || (count && !args) || task) return 1;
         std::vector<char*> argv{program};
@@ -57,7 +58,7 @@ int begin(char* program, int count, char** args, bool positional, const char* la
         if (count) argv.insert(argv.end(), args, args + count);
         argv.push_back(nullptr);
         auto invocation = std::make_unique<Invocation>();
-        int status = invocation->options(static_cast<int>(argv.size() - 1), argv.data(), positional, launcher);
+        int status = invocation->options(static_cast<int>(argv.size() - 1), argv.data(), positional, driver);
         if (status < 0) task = std::move(invocation);
         return status;
     });
@@ -65,15 +66,15 @@ int begin(char* program, int count, char** args, bool positional, const char* la
 }
 
 TESS_PASS int tess_pass_begin(char* program, int count, char** args, bool positional) {
-    return begin(program, count, args, positional, nullptr);
+    return begin(program, count, args, positional, Driver::Embedded);
 }
 
 TESS_PASS int tess_pass_begin_ir(char* program, int count, char** args, bool positional) {
-    return begin(program, count, args, positional, "--run-ir");
+    return begin(program, count, args, positional, Driver::RunIR);
 }
 
 TESS_PASS int tess_pass_begin_source(char* program, int count, char** args, bool positional) {
-    return begin(program, count, args, positional, "--run");
+    return begin(program, count, args, positional, Driver::RunSource);
 }
 
 TESS_PASS int tess_pass_end(int status) {

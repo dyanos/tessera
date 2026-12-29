@@ -12,7 +12,7 @@ void ReturnStatementNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ReturnStatementNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* returnValue = nullptr;
     if (expression) {
         returnValue = expression->codegen();

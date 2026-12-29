@@ -32,7 +32,7 @@ void requireIR(bool ok, const std::string& name) {
 struct FunctionScope {
     CodeGenerator& cg;
     llvm::Function* fn;
-    FunctionScope() : cg(CodeGenerator::getInstance()) {
+    FunctionScope() : cg(tessera::currentSession().codegen()) {
         auto& b = cg.builder;
         auto* sig = llvm::FunctionType::get(b.getInt32Ty(), { b.getInt32Ty(), b.getPtrTy() }, false);
         fn = llvm::Function::Create(sig, llvm::Function::InternalLinkage, "probe", cg.module.get());
@@ -48,7 +48,7 @@ struct FunctionScope {
 
     ~FunctionScope() {
         cg.symbolTable.exitScope();
-        CodeGenerator::takeInstance();
+        tessera::currentSession().takeCodegen();
     }
 };
 

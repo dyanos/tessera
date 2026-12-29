@@ -65,7 +65,7 @@ std::unique_ptr<Type> tensorBuiltinType(FunctionCallNode& node) {
     if (n == 0 || !node.arguments[0]) return nullptr;
     auto first = node.arguments[0]->getType();
     if (!isTensor(first.get())) return nullptr;
-    if (name == "addAxis" && n == 3 && !CodeGenerator::getInstance().symbolTable.lookup(name)) return first;
+    if (name == "addAxis" && n == 3 && !tessera::currentSession().codegen().symbolTable.lookup(name)) return first;
     const int op = reductionOp(name);
     if (op >= 0 && n == 1 && name != "sum" && name != "mean") return std::make_unique<BasicType>("Real");
     if (op >= 0 && n == 2) {
@@ -95,7 +95,7 @@ llvm::Value* codegenTensorBuiltin(FunctionCallNode& node, bool* handled) {
     auto resultType = tensorBuiltinType(node);
     if (!resultType) return nullptr;
     *handled = true;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
     auto* f64 = llvm::Type::getDoubleTy(cg.context);
     auto* i64 = llvm::Type::getInt64Ty(cg.context);

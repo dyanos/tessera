@@ -17,7 +17,7 @@ void UnaryExpressionNode::accept(ASTVisitor& visitor)
 namespace {
 // `def operator -(): T` (also `+`, `!`, `~`) on a class or value struct: the zero-argument overload.
 Symbol* findUnaryOperator(const std::string& op, ASTNode* operand) {
-	auto& cg = CodeGenerator::getInstance();
+	auto& cg = tessera::currentSession().codegen();
 	auto operandType = operand ? operand->getType() : nullptr;
 	if (!operandType || operandType->getKind() != Type::Kind::CLASS) {
 		return nullptr;
@@ -65,7 +65,7 @@ llvm::Value* UnaryExpressionNode::codegen()
 
 	if (customOperator || op == "-" || op == "+" || op == "!" || op == "~") {
 		if (Symbol* method = findUnaryOperator(op, expression.get())) {
-			auto& cg = CodeGenerator::getInstance();
+			auto& cg = tessera::currentSession().codegen();
 			auto* function = llvm::dyn_cast_or_null<llvm::Function>(method->value);
 			if (!function || function->arg_size() != 1) {
 				std::cerr << "Error: Invalid unary operator overload 'operator" << op << "'" << std::endl;
@@ -89,19 +89,19 @@ llvm::Value* UnaryExpressionNode::codegen()
 		// Floating-point values need FP negation; CreateNeg is integer-only and asserts on a
 		// double/float operand (e.g. the literal `-1.0`).
 		if (value->getType()->isFloatingPointTy()) {
-			return CodeGenerator::getInstance().builder.CreateFNeg(value, "fnegtmp");
+			return tessera::currentSession().codegen().builder.CreateFNeg(value, "fnegtmp");
 		}
-		return CodeGenerator::getInstance().builder.CreateNeg(value, "negtmp");
+		return tessera::currentSession().codegen().builder.CreateNeg(value, "negtmp");
 	}
 	else if (op == "+") {
 		return value;
 	}
 	else if (op == "!") {
-		return CodeGenerator::getInstance().builder.CreateNot(value, "nottmp");
+		return tessera::currentSession().codegen().builder.CreateNot(value, "nottmp");
 	}
 	else if (op == "~") {
 		// bitwise not
-		return CodeGenerator::getInstance().builder.CreateNot(value, "bnottmp");
+		return tessera::currentSession().codegen().builder.CreateNot(value, "bnottmp");
 	}
 	else if (op == "*") {
 		if (!value->getType()->isPointerTy()) {
@@ -109,24 +109,24 @@ llvm::Value* UnaryExpressionNode::codegen()
 			return nullptr;
 		}
 		auto resultType = getType();
-		auto* llvmResultType = CodeGenerator::getInstance().getLLVMType(resultType.get());
+		auto* llvmResultType = tessera::currentSession().codegen().getLLVMType(resultType.get());
 		if (!llvmResultType) {
 			std::cerr << "Error: Unsupported raw pointer dereference type" << std::endl;
 			return nullptr;
 		}
-		return CodeGenerator::getInstance().builder.CreateLoad(llvmResultType, value, "deref");
+		return tessera::currentSession().codegen().builder.CreateLoad(llvmResultType, value, "deref");
 	}
 	else if (op == "++") {
 		// increment
 		// byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
 		if (value->getType()->isIntegerTy()) {
-		    return CodeGenerator::getInstance().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
+		    return tessera::currentSession().codegen().builder.CreateAdd(value, llvm::ConstantInt::get(value->getType(), 1));
 		}
 		else if (value->getType()->isFloatTy()) { // float
-			return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+			return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
 		}
 		else if (value->getType()->isDoubleTy()) { // double
-			return CodeGenerator::getInstance().builder.CreateFAdd(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "inc");
+			return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
 		}
 		else {
 			std::cerr << "Error: Increment operator not applicable to type" << std::endl;
@@ -137,18 +137,18 @@ llvm::Value* UnaryExpressionNode::codegen()
 		// decrement
 		// byte, char, word, short, int, long, long long, float, double, long double만 가능하도록 변경
 		if (value->getType()->isIntegerTy()) {
-		    return CodeGenerator::getInstance().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
+		    return tessera::currentSession().codegen().builder.CreateSub(value, llvm::ConstantInt::get(value->getType(), 1));
 		}
 		else if (value->getType()->isFloatTy()) { // float
-			return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+			return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
 		}
 		else if (value->getType()->isDoubleTy()) { // double
-			return CodeGenerator::getInstance().builder.CreateFSub(value, llvm::ConstantFP::get(CodeGenerator::getInstance().context, llvm::APFloat(1.0)), "dec");
+			return tessera::currentSession().codegen().builder.CreateFSub(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "dec");
 		}
 		else if (value->getType()->isStructTy()) {
 			// 구조체일 경우 구조체 안에 '++' 연산자가 정의되어 있는지 확인 후 사용할 수 있다면, 사용
 			auto classType = llvm::cast<llvm::StructType>(value->getType());
-			auto classSymbolOpt = CodeGenerator::getInstance().symbolTable.lookupClass(classType->getName().str());
+			auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(classType->getName().str());
 
 			if (classSymbolOpt) {
 				auto* classSymbol = classSymbolOpt;
@@ -156,7 +156,7 @@ llvm::Value* UnaryExpressionNode::codegen()
 				if (method) {
 					// '++' 연산자 메서드 호출
 					std::vector<llvm::Value*> args;
-					return CodeGenerator::getInstance().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
+					return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
 				}
 				else {
 					std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;

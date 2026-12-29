@@ -50,7 +50,7 @@ llvm::Value* AttributeNode::codegen() {
     auto applyToTarget = [&]() {
         return target ? target->codegen() : nullptr;
     };
-    auto& codeGen = CodeGenerator::getInstance();
+    auto& codeGen = tessera::currentSession().codegen();
 
     if (auto* function = dynamic_cast<FunctionDeclarationNode*>(this->target.get())) {
         if (function->isIntrinsic) {

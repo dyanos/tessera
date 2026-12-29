@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "codegen.h"
 #include "class_layout.h"
 
@@ -29,6 +30,12 @@
 #include "utils.h"
 #include "ast_walk.h"
 #include "interfaces.h"
+
+struct tessera::TemplateState {
+    std::unordered_map<std::string, std::pair<std::string, std::vector<std::unique_ptr<Type>>>> instances;
+    std::unordered_map<std::string, std::unique_ptr<ASTNode>> pending;
+    std::unordered_set<std::string> generating;
+};
 
 namespace {
 std::string mangleTemplateClassName(const std::string& className,
@@ -76,16 +83,14 @@ ClassSymbol* ensureTemplateClassInstantiation(const std::string& className,
 
 // Instance class name -> (template name, template arguments), for every instance created.
 std::unordered_map<std::string, std::pair<std::string, std::vector<std::unique_ptr<Type>>>>& templateInstanceTable() {
-    static std::unordered_map<std::string, std::pair<std::string, std::vector<std::unique_ptr<Type>>>> table;
-    return table;
+    return tessera::currentSession().templates.get().instances;
 }
 
 std::unordered_set<std::string>& templateInstantiationsInProgress();
 
 // Instances registered while type checking, generated once code generation starts (by mangled name).
 std::unordered_map<std::string, std::unique_ptr<ASTNode>>& pendingTemplateClasses() {
-    static std::unordered_map<std::string, std::unique_ptr<ASTNode>> pending;
-    return pending;
+    return tessera::currentSession().templates.get().pending;
 }
 
 void generateTemplateClass(CodeGenerator& cg, ASTNode* declaration, const std::string& mangledName) {
@@ -108,8 +113,7 @@ void generateTemplateClass(CodeGenerator& cg, ASTNode* declaration, const std::s
 // own instance type (`def operator +(o: GF<P>): GF<P>`) refers to the instance by name instead of
 // instantiating it again.
 std::unordered_set<std::string>& templateInstantiationsInProgress() {
-    static std::unordered_set<std::string> names;
-    return names;
+    return tessera::currentSession().templates.get().generating;
 }
 
 struct TemplateBinding {
@@ -139,7 +143,7 @@ void resolveTemplateType(std::unique_ptr<Type>& type, const TemplateBinding& bin
             resolveTemplateType(generic->baseType, binding);
             for (auto& argument : generic->typeArguments) resolveTemplateType(argument, binding);
             const std::string baseName = generic->baseType ? generic->baseType->getName() : "";
-            auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(baseName);
+            auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(baseName);
             if (!symbol || symbol->symbolType != SymbolType::TEMPLATE) return;
             const std::string mangled = mangleTemplateClassName(baseName, generic->typeArguments);
             if (!templateInstantiationsInProgress().count(mangled)) {
@@ -391,7 +395,7 @@ void substituteClassTemplateArguments(ClassDeclarationNode* classDecl, const Tem
 
 ClassSymbol* ensureTemplateClassInstantiation(const std::string& className,
                                               const std::vector<std::unique_ptr<Type>>& templateArgs) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* symbol = cg.symbolTable.lookup(className);
     if (!symbol || symbol->symbolType != SymbolType::TEMPLATE) {
         return nullptr;
@@ -473,7 +477,7 @@ void ClassInstanceCreationNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ClassInstanceCreationNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     if (defaultValue) {
         BasicType basicType(className);
@@ -951,7 +955,7 @@ std::string templateInstanceName(const std::string& templateName, const std::vec
 }
 
 bool materializeTemplateClass(const std::string& mangledName) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto& pending = pendingTemplateClasses();
     auto it = pending.find(mangledName);
     if (it == pending.end() || !cg.generatingCode || templateInstantiationsInProgress().count(mangledName)) return false;

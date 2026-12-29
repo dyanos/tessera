@@ -22,7 +22,7 @@ void FunctionDeclarationNode::accept(ASTVisitor& visitor) {
 namespace {
 FunctionSymbol* updateOrRegisterFunctionSymbolNamed(
     const std::string& name, std::unique_ptr<Type> functionType, llvm::Function* function, bool isExternalSymbol) {
-    auto& symbolTable = CodeGenerator::getInstance().symbolTable;
+    auto& symbolTable = tessera::currentSession().codegen().symbolTable;
     FunctionSymbol* existingFunction = nullptr;
     if (auto* concreteFunctionType = dynamic_cast<FunctionType*>(functionType.get())) {
         // Exact signature, so an overload never overwrites another overload's symbol.
@@ -134,7 +134,7 @@ void markOwnership(CodeGenerator& cg, const std::string& functionName, const Typ
 
 llvm::Function* FunctionDeclarationNode::declarePrototype() {
     if (this->isExternal) return nullptr;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     std::vector<llvm::Type*> paramTypes;
     for (auto& param : this->parameters) {
@@ -188,7 +188,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
             funcType,
             llvm::Function::ExternalLinkage,
             llvmName,
-            CodeGenerator::getInstance().module.get()
+            tessera::currentSession().codegen().module.get()
 		);
 
         auto functionType = std::make_unique<FunctionType>();
@@ -203,7 +203,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
 		return function;
 	}
 
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     std::vector<llvm::Type*> paramTypes;
 

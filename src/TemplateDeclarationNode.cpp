@@ -14,7 +14,7 @@ void TemplateDeclarationNode::accept(ASTVisitor& visitor) {
 llvm::Value* TemplateDeclarationNode::codegen() {
     // Template declarations don't generate code immediately.
     // Store in the symbol table as a TemplateSymbol for later instantiation.
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     auto* funcDecl = dynamic_cast<FunctionDeclarationNode*>(declaration.get());
     if (funcDecl) {

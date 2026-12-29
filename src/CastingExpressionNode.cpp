@@ -10,7 +10,7 @@ void CastingExpressionNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* CastingExpressionNode::codegen() {
     if (!expression || !typeNode) return nullptr;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     llvm::Value* exprValue = expression->codegen();
     if (!exprValue) return nullptr;
 

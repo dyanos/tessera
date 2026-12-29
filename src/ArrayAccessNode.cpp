@@ -40,7 +40,7 @@ void ArrayAccessNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ArrayAccessNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     {
         auto containerType = array ? array->getType() : nullptr;
         if (isDictType(containerType.get())) {
@@ -182,7 +182,7 @@ llvm::Value* ArrayAccessNode::codegen() {
 }
 
 llvm::Value* ArrayAccessNode::codegenSliceAssign(llvm::Value* rhs, const Type* rhsType) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!array || !rhs) return nullptr;
     auto arrayType = stripBorrow(array->getType());
     if (!arrayType || !TensorRuntime::isTensorTypeName(arrayType->getName())) {
@@ -251,7 +251,7 @@ llvm::Value* ArrayAccessNode::codegenSliceAssign(llvm::Value* rhs, const Type* r
 }
 
 llvm::Value* ArrayAccessNode::codegenElementPointer() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!array) return nullptr;
     llvm::Value* currentValue = array->codegen();
     std::unique_ptr<Type> currentType = stripBorrow(array->getType());

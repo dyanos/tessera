@@ -1,4 +1,5 @@
 // enum_nodes.cpp -- code generation for enum values and the `?` operator (see enum_nodes.h).
+#include "compiler_session.h"
 #include "codegen.h"
 #include "type_checker.h"
 
@@ -44,7 +45,7 @@ EnumDeclarationNode::EnumDeclarationNode(const EnumDeclarationNode& other)
 void EnumDeclarationNode::accept(ASTVisitor& visitor) { visitor.visit(*this); }
 
 llvm::Value* EnumDeclarationNode::codegen() {
-    CodeGenerator::getInstance().error("enum '", name, "' was not lowered");
+    tessera::currentSession().codegen().error("enum '", name, "' was not lowered");
     return nullptr;
 }
 
@@ -77,11 +78,11 @@ std::unique_ptr<Type> EnumConstructNode::getType() {
 }
 
 llvm::Value* EnumConstructNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     const EnumInfo* info = findEnum(enumName);
     const EnumVariantInfo* variant = info ? info->variant(variantName) : nullptr;
     if (!info || !variant) {
-        CodeGenerator::getInstance().error("unknown enum variant ", enumName, ".", variantName);
+        tessera::currentSession().codegen().error("unknown enum variant ", enumName, ".", variantName);
         return nullptr;
     }
     const std::string className = instanceName();
@@ -97,7 +98,7 @@ llvm::Value* EnumConstructNode::codegen() {
         structType = symbol ? llvm::dyn_cast_or_null<llvm::StructType>(symbol->classType) : nullptr;
     }
     if (!symbol || !structType || structType->isOpaque()) {
-        CodeGenerator::getInstance().error("enum class '", className, "' is not generated");
+        tessera::currentSession().codegen().error("enum class '", className, "' is not generated");
         return nullptr;
     }
 
@@ -128,7 +129,7 @@ llvm::Value* EnumConstructNode::codegen() {
     };
     const int tagIndex = fieldIndex(enumTagField());
     if (tagIndex < 0) {
-        CodeGenerator::getInstance().error("enum class '", className, "' has no tag field");
+        tessera::currentSession().codegen().error("enum class '", className, "' has no tag field");
         return nullptr;
     }
     const bool countedInstance = !symbol->isStruct && isStrictOwnership();
@@ -139,13 +140,13 @@ llvm::Value* EnumConstructNode::codegen() {
         const int index = fieldIndex(field);
         auto param = symbol->constructorParams.find(field);
         if (index < 0 || param == symbol->constructorParams.end() || !param->second) {
-            CodeGenerator::getInstance().error("enum class '", className, "' has no field '", field, "'");
+            tessera::currentSession().codegen().error("enum class '", className, "' has no field '", field, "'");
             return nullptr;
         }
         llvm::Type* storage = getABIStorageType(param->second->type.get());
         llvm::Value* v = coerceValueToLLVMType(values[k], storage);
         if (!v || v->getType() != storage) {
-            CodeGenerator::getInstance().error("value for ", enumName, ".", variantName, " field '", variant->fieldNames[k], "' has an incompatible type");
+            tessera::currentSession().codegen().error("value for ", enumName, ".", variantName, " field '", variant->fieldNames[k], "' has an incompatible type");
             return nullptr;
         }
         v = cg.takeOwned(v, param->second->type.get());
@@ -206,15 +207,15 @@ std::unique_ptr<Type> TryNode::getType() {
 }
 
 llvm::Value* TryNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
-    static int counter = 0;
+    auto& cg = tessera::currentSession().codegen();
+    auto& counter = tessera::currentSession().names.tryValue;
     auto valueType = expression ? expression->getType() : nullptr;
     std::vector<std::unique_ptr<Type>> args;
     const EnumInfo* info = enumOfType(valueType.get(), &args);
     std::vector<std::unique_ptr<Type>> returnArgs;
     const EnumInfo* returnInfo = enumOfType(functionReturnType.get(), &returnArgs);
     if (!info || !returnInfo) {
-        CodeGenerator::getInstance().error("'?' needs an Option or Result value in a function returning one");
+        tessera::currentSession().codegen().error("'?' needs an Option or Result value in a function returning one");
         return nullptr;
     }
     const bool isOption = info->name == "Option";

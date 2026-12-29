@@ -1,5 +1,6 @@
 // type_checker.cpp
 
+#include "compiler_session.h"
 #include "type_checker.h"
 #include <optional>
 #include "absolute_memory.h"
@@ -110,7 +111,7 @@ bool isArrayVectorAlias(const std::unique_ptr<Type>& a, const std::unique_ptr<Ty
 }
 
 FunctionSymbol* ensureFunctionSymbol(FunctionDeclarationNode& node) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     // One symbol per overload: look the function up by its exact parameter types.
     auto nodeType = node.getType();
     const auto& signature = dynamic_cast<const FunctionType&>(*nodeType);
@@ -128,7 +129,7 @@ FunctionSymbol* ensureFunctionSymbol(FunctionDeclarationNode& node) {
 }
 
 TemplateSymbol* ensureTemplateSymbol(TemplateDeclarationNode& node) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     std::string symbolName;
     if (auto* functionDecl = dynamic_cast<FunctionDeclarationNode*>(node.declaration.get())) {
@@ -171,7 +172,7 @@ TemplateSymbol* ensureTemplateSymbol(TemplateDeclarationNode& node) {
 }
 
 ClassSymbol* ensureClassSymbol(ClassDeclarationNode& node) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* existing = cg.symbolTable.lookupClass(node.name);
     if (existing) {
         existing->isStruct = node.isStruct;
@@ -189,20 +190,13 @@ ClassSymbol* ensureClassSymbol(ClassDeclarationNode& node) {
 }
 
 void bindVariable(const std::string& name, const std::unique_ptr<Type>& type, bool isMutable, SymbolType symbolType = SymbolType::VARIABLE) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     cg.symbolTable.addSymbol(name, std::make_unique<Symbol>(name, type ? type->clone() : std::make_unique<UnknownType>(), nullptr, isMutable, symbolType));
 }
 
 bool isOwnedMoveCheckedType(const Type* type) {
     return type && type->getKind() == Type::Kind::BOX;
 }
-
-// Strict-ownership mode (M2) is now ON by default: `=`/argument passing of any non-copy owned type
-// (reference classes, arrays, box, owned container/smart-pointer generics) requires an explicit
-// `<-` move or `&`/`&mut` borrow. `--no-strict-ownership` opts a compilation out (e.g. legacy code
-// not yet migrated, such as the self-host source). The external setter/getter are defined past the
-// anonymous namespace below so main.cpp can link against them; they read this flag by TU scope.
-bool g_strictOwnership = true;
 
 // A Copy type may be duplicated by a plain `=`/argument pass without an explicit `<-`/`clone`.
 // Everything else is an owned (affine) value that must move. Primitives, references (a borrow is a
@@ -249,7 +243,7 @@ bool isCopyType(const Type* type) {
 // ownership, M0/M1). In strict mode every non-copy type joins it; otherwise only `box` moves.
 bool isMoveCheckedType(const Type* type) {
     if (isOwnedMoveCheckedType(type)) return true;
-    return g_strictOwnership && type && !isCopyType(type);
+    return isStrictOwnership() && type && !isCopyType(type);
 }
 
 bool isBorrowType(const Type* type) {
@@ -486,7 +480,7 @@ void checker_rules::narrowArgumentsToFloat(std::vector<std::unique_ptr<ASTNode>>
 std::vector<std::vector<const Type*>> checker_rules::methodParameterLists(const std::string& className,
                                                                    const std::string& name, size_t arity) {
     std::vector<std::vector<const Type*>> result;
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     for (const ClassSymbol* cls = table.lookupClass(className); cls; cls = cls->superClassSymbol) {
         for (const auto& entry : cls->methods) {
             const Symbol* candidate = entry.second.get();
@@ -505,7 +499,7 @@ std::vector<std::vector<const Type*>> checker_rules::methodParameterLists(const 
 // Constructor parameter types of `className` when it takes `arity` arguments.
 std::vector<std::vector<const Type*>> checker_rules::constructorParameterLists(const std::string& className, size_t arity) {
     std::vector<std::vector<const Type*>> result;
-    auto* cls = CodeGenerator::getInstance().symbolTable.lookupClass(className);
+    auto* cls = tessera::currentSession().codegen().symbolTable.lookupClass(className);
     if (!cls || cls->constructorParamOrder.size() != arity) return result;
     std::vector<const Type*> params;
     for (const auto& name : cls->constructorParamOrder) {
@@ -516,10 +510,8 @@ std::vector<std::vector<const Type*>> checker_rules::constructorParameterLists(c
     return result;
 }
 
-// External linkage (see type_checker.h): main.cpp toggles this from `--strict-ownership`. Defined
-// here, past the anonymous namespace, so it references the internal g_strictOwnership by TU scope.
-void setStrictOwnership(bool enabled) { g_strictOwnership = enabled; }
-bool isStrictOwnership() { return g_strictOwnership; }
+void setStrictOwnership(bool enabled) { tessera::currentSession().strictOwnership = enabled; }
+bool isStrictOwnership() { return tessera::currentSession().strictOwnership; }
 
 namespace {
 struct DiagnosticScope {
@@ -619,7 +611,7 @@ bool TypeChecker::isFieldPath(ASTNode* node) {
     if (!id) return false;
     if (id->value.find('.') != std::string::npos) return true;
     if (findOwnership(id->value)) return false;
-    Symbol* symbol = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+    Symbol* symbol = tessera::currentSession().codegen().symbolTable.lookup(id->value);
     return symbol && symbol->symbolType == SymbolType::FIELD;
 }
 
@@ -691,7 +683,7 @@ void TypeChecker::markBorrowed(const std::string& name, bool isMutableBorrow, co
     }
     const bool mutableBorrowed = !state->borrows.empty() && state->borrows.front().isMutable;
     if (isMutableBorrow) {
-        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(name);
+        auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(name);
         if (symbol && !symbol->isMutable) {
             reportError("Type error: cannot mutably borrow immutable value '" + name + "'");
             return;
@@ -725,7 +717,7 @@ void TypeChecker::releaseBorrow(ASTNode* expression) {
 void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNode>>& arguments,
                                          const std::vector<std::unique_ptr<Type>>& parameterTypes,
                                          const std::string& callName) {
-    const bool closureCall = !dynamic_cast<const FunctionSymbol*>(CodeGenerator::getInstance().symbolTable.lookup(callName));
+    const bool closureCall = !dynamic_cast<const FunctionSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(callName));
     for (size_t i = 0; i < arguments.size(); ++i) {
         ASTNode* arg = arguments[i].get();
         Type* paramType = i < parameterTypes.size() && parameterTypes[i] ? parameterTypes[i].get() : nullptr;
@@ -746,7 +738,7 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
         }
         if (paramType && paramType->getKind() == Type::Kind::FUNCTION &&
             argType && argType->getKind() == Type::Kind::FUNCTION && !paramType->equals(*argType)) {
-            const auto overloads = CodeGenerator::getInstance().symbolTable.functionOverloads(callName);
+            const auto overloads = tessera::currentSession().codegen().symbolTable.functionOverloads(callName);
             const bool matchesOverload = std::any_of(overloads.begin(), overloads.end(), [&](const FunctionSymbol* candidate) {
                 auto* signature = dynamic_cast<const FunctionType*>(candidate->type.get());
                 return signature && signature->parameterTypes.size() == arguments.size() &&
@@ -918,7 +910,7 @@ void TypeChecker::setShapeBinding(const std::string& name, const Type* type, AST
     auto& state = ownershipScopes.back().at(name);
     state.mutableBinding = mutableBinding;
     if (ownershipScopes.size() <= shapeScopeStart) return;
-    state.shapeBinding = CodeGenerator::getInstance().symbolTable.lookup(name);
+    state.shapeBinding = tessera::currentSession().codegen().symbolTable.lookup(name);
     if (TensorShape::tensor(type)) state.tensorShape = provenTensor(initializer);
     if (type && type->isIntegerTy()) {
         state.integerValue = integerLiteralSize(initializer, type);
@@ -927,7 +919,7 @@ void TypeChecker::setShapeBinding(const std::string& name, const Type* type, AST
 }
 
 TypeChecker::OwnershipState* TypeChecker::findShapeBinding(const std::string& name) {
-    const auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(name);
+    const auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(name);
     for (size_t scope = ownershipScopes.size(); scope > shapeScopeStart; --scope) {
         auto& bindings = ownershipScopes[scope - 1];
         if (auto found = bindings.find(name); found != bindings.end()) {
@@ -973,7 +965,7 @@ void TypeChecker::checkTensorConstructor(ClassInstanceCreationNode& node) {
             continue;
         }
         const std::string name = axis->getName();
-        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(name);
+        auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(name);
         if (!symbol || !symbol->type || !symbol->type->isIntegerTy() ||
             (symbol->symbolType != SymbolType::VARIABLE && symbol->symbolType != SymbolType::FIELD)) {
             reportError("Type error: Tensor axis " + std::to_string(i) +
@@ -1087,7 +1079,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
         const auto* savedStackTensor = allowedStackTensor;
         const auto* construction = dynamic_cast<const ClassInstanceCreationNode*>(node.initializer.get());
         if (construction && construction->stackTensor && !node.isField &&
-            dynamic_cast<const FunctionSymbol*>(CodeGenerator::getInstance().symbolTable.getCurrentSymbol())) {
+            dynamic_cast<const FunctionSymbol*>(tessera::currentSession().codegen().symbolTable.getCurrentSymbol())) {
             allowedStackTensor = construction;
         }
         auto* savedView = viewInitializer;
@@ -1168,7 +1160,7 @@ void TypeChecker::visit(VariableDeclarationNode& node) {
     // diagnostic instead of hanging or silently mis-lowering. Scalar globals (Int, Bool, …) are fine
     // and unaffected; owned values kept in function scope keep their deterministic destruction. No
     // fixture declares an owned global, so this is a pure hang-to-error improvement.
-    if (CodeGenerator::getInstance().symbolTable.getCurrentSymbol() == nullptr && !node.isField) {
+    if (tessera::currentSession().codegen().symbolTable.getCurrentSymbol() == nullptr && !node.isField) {
         const bool ownedWrapperGlobal =
             node.type->getKind() == Type::Kind::BOX ||
             (node.type->getKind() == Type::Kind::GENERIC &&
@@ -1254,7 +1246,7 @@ bool namesVariable(const ASTNode* node, const std::string& name) {
 
 std::unique_ptr<Type> constructedEnumType(ASTNode* value, const EnumInfo& info) {
     if (auto* call = dynamic_cast<FunctionCallNode*>(value)) {
-        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(call->functionName);
+        auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(call->functionName);
         auto* signature = symbol ? dynamic_cast<const FunctionType*>(symbol->type.get()) : nullptr;
         if (signature && signature->returnType && enumOfType(signature->returnType.get()) == &info) {
             return signature->returnType->clone();
@@ -1294,7 +1286,7 @@ std::unique_ptr<Type> constrainingType(ASTNode* node, const std::string& name, c
         if (namesVariable(ret->expression.get(), name)) return sameEnum(returnType);
     }
     if (auto* call = dynamic_cast<FunctionCallNode*>(node)) {
-        auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(call->functionName);
+        auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(call->functionName);
         auto* signature = symbol ? dynamic_cast<const FunctionType*>(symbol->type.get()) : nullptr;
         for (size_t i = 0; signature && i < call->arguments.size() && i < signature->parameterTypes.size(); ++i) {
             if (namesVariable(call->arguments[i].get(), name)) return sameEnum(signature->parameterTypes[i].get());
@@ -1347,7 +1339,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
         if (auto* p = dynamic_cast<ParameterNode*>(param.get())) constants.erase(p->name);
     llvm::SaveAndRestore<const FunctionDeclarationNode*> current(returnFunction, &node);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (node.isSpecification) ++specificationDepth;
     std::set<std::string> savedGhostVariables = std::move(ghostVariables);
     ghostVariables.clear();
@@ -1503,7 +1495,7 @@ static std::string displayClassName(const std::string& name) {
 bool TypeChecker::checkClassOperatorOperand(const std::string& op, const Type* leftType, const Type* rightType) {
     if (!leftType || !rightType || leftType->getKind() != Type::Kind::CLASS) return true;
     if (rightType->getKind() == Type::Kind::UNKNOWN) return true;
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     ClassSymbol* classSymbol = table.lookupClass(leftType->getName());
     if (!classSymbol) return true;
     const std::string name = "operator" + op;
@@ -1574,7 +1566,7 @@ bool TypeChecker::resolveOperator(ASTNode& node, const std::string& op, bool cus
     if (!left || (rhs && !right)) return false;
     if (!custom && left->getKind() != Type::Kind::CLASS && (!right || right->getKind() != Type::Kind::CLASS))
         return false;
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     bool ambiguous, member;
     auto* symbol = table.lookupOperator(op, *left, right.get(), ambiguous, member);
     if (member) return false;
@@ -1922,7 +1914,7 @@ void TypeChecker::visit(ProgramNode& node) {
             }
         }
         else if (auto* objectNode = dynamic_cast<ObjectDeclarationNode*>(stmtNode)) {
-            auto& cg = CodeGenerator::getInstance();
+            auto& cg = tessera::currentSession().codegen();
             if (!cg.symbolTable.lookup(objectNode->name)) {
                 cg.symbolTable.addSymbol(objectNode->name, std::make_unique<NamespaceSymbol>(objectNode->name));
             }
@@ -1976,7 +1968,7 @@ void TypeChecker::visit(ProgramNode& node) {
 
 void TypeChecker::visit(ClassDeclarationNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* classSymbol = ensureClassSymbol(node);
     auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
     cg.symbolTable.saveCurrentSymbol();
@@ -2047,7 +2039,7 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
 
 void TypeChecker::visit(ObjectDeclarationNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* symbol = cg.symbolTable.lookup(node.name);
     if (!symbol) {
         cg.symbolTable.addSymbol(node.name, std::make_unique<NamespaceSymbol>(node.name));
@@ -2193,7 +2185,7 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
 
 void TypeChecker::visit(ForStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (node.tokenStream) node.tokenStream->accept(*this);
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
@@ -2278,7 +2270,7 @@ void TypeChecker::visit(ReturnStatementNode& node) {
         if (auto* id = dynamic_cast<IdentifierNode*>(node.expression.get())) {
             if (auto* state = findOwnership(id->value); state && state->dictView)
                 reportError("Type error: cannot return an entry owned by a dictionary");
-            Symbol* source = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+            Symbol* source = tessera::currentSession().codegen().symbolTable.lookup(id->value);
             const bool returnsBorrow = currentReturnType && (currentReturnType->getKind() == Type::Kind::BORROW ||
                                                               currentReturnType->getKind() == Type::Kind::MUTABLE_BORROW);
             if (source && source->type && !returnsBorrow &&
@@ -2303,7 +2295,7 @@ void TypeChecker::visit(ReturnStatementNode& node) {
 void TypeChecker::visit(BlockNode& node) {
     llvm::SaveAndRestore<ctfe::Env> saveBindings(constants);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (node.isSpecification) {
         ++specificationDepth;
         for (auto& stmt : node.statements) {
@@ -2360,7 +2352,7 @@ void TypeChecker::visit(AssignmentNode& node) {
     if (node.expression) {
         node.expression->accept(*this);
     }
-    Symbol* target = CodeGenerator::getInstance().symbolTable.lookup(node.name);
+    Symbol* target = tessera::currentSession().codegen().symbolTable.lookup(node.name);
     if (target && isRefcountHandleType(target->type.get())) {
         reportError("Type error: a " + target->type->getName() + " handle '" + node.name +
                     "' cannot be reassigned; declare a new binding instead");
@@ -2455,7 +2447,7 @@ void TypeChecker::coerceToInterface(std::unique_ptr<ASTNode>& slot, const Type* 
 }
 
 void TypeChecker::checkTemplateBounds(const std::string& templateName, const std::vector<const Type*>& arguments) {
-    auto* symbol = dynamic_cast<TemplateSymbol*>(CodeGenerator::getInstance().symbolTable.lookup(templateName));
+    auto* symbol = dynamic_cast<TemplateSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(templateName));
     if (!symbol) return;
     for (size_t i = 0; i < symbol->templateParams.size() && i < arguments.size(); ++i) {
         const auto& param = symbol->templateParams[i];
@@ -2483,7 +2475,7 @@ static std::string declaredClassName(const std::string& className) {
 }
 
 CallReport TypeChecker::callReport() {
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     CallReport report;
     // A template body is checked by the syntactic pass and again in each instance: report a call's
     // error once. The message carries the call's location, so equal errors at other calls stay.
@@ -2714,7 +2706,7 @@ std::unique_ptr<PatternNode> TypeChecker::resolvePattern(ASTNode* raw, const Typ
         }
         else {
             // Not an enum: an existing name compares with its value, a new name binds the value.
-            if (CodeGenerator::getInstance().symbolTable.lookup(id->value)) {
+            if (tessera::currentSession().codegen().symbolTable.lookup(id->value)) {
                 pattern->kind = PatternNode::Kind::Literal;
                 pattern->literal = raw->clone();
                 pattern->literal->accept(*this);
@@ -2918,7 +2910,7 @@ void TypeChecker::visit(MatchExpressionNode& node) {
                         typeDisplayName(matchType.get()) + "'");
             return;
         }
-        static int coalesceCounter = 0;
+        auto& coalesceCounter = tessera::currentSession().names.coalesce;
         const std::string bound = "__coalesce_" + std::to_string(coalesceCounter++);
         auto pattern = std::make_unique<FunctionCallNode>();
         pattern->functionName = info->name == "Option" ? "Some" : "Ok";
@@ -2928,7 +2920,7 @@ void TypeChecker::visit(MatchExpressionNode& node) {
     }
     std::unique_ptr<Type> resultType;
     std::vector<PatternRow> rows;  // the unguarded patterns, for the exhaustiveness check
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
 
     struct PendingBinding {
         size_t scope;
@@ -3159,7 +3151,7 @@ void TypeChecker::checkMethodCall(MethodCallNode& node) {
                 }
                 return true;
             });
-            auto& table = CodeGenerator::getInstance().symbolTable;
+            auto& table = tessera::currentSession().codegen().symbolTable;
             table.enterScope();
             enterOwnershipScope();
             auto binding = const_cast<Type*>(item)->clone();
@@ -3188,7 +3180,7 @@ void TypeChecker::checkMethodCall(MethodCallNode& node) {
         }
     }
     {
-        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto& table = tessera::currentSession().codegen().symbolTable;
         CallTarget kind = CallTarget::None;
         std::string owner;
         auto* objectId = dynamic_cast<IdentifierNode*>(node.object.get());
@@ -3341,7 +3333,7 @@ void TypeChecker::visit(IdentifierNode& node) {
             }
         }
     }
-    auto* symbol = CodeGenerator::getInstance().symbolTable.lookup(node.value);
+    auto* symbol = tessera::currentSession().codegen().symbolTable.lookup(node.value);
     if (const auto* state = findOwnership(base); state && state->tensorLifetime) {
         if (findShapeBinding(base) != state) unsafeTensorLifetimes.insert(state->tensorLifetime);
         tensorLifetimeUses[&node] = state->tensorLifetime;
@@ -3404,7 +3396,7 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
         reportError("TM_TYPE: invalid signature for " + name);
         return;
     }
-    auto& symbols = CodeGenerator::getInstance().symbolTable;
+    auto& symbols = tessera::currentSession().codegen().symbolTable;
     std::string signature;
     std::vector<typed::Argument> inputs;
     const Type* resultContext = expectedType;
@@ -3569,7 +3561,7 @@ static bool matchesArguments(const FunctionType& signature, const std::vector<st
 
 static bool matchesFunction(const FunctionSymbol& symbol, const std::string& name,
                             const std::vector<std::unique_ptr<ASTNode>>& args) {
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     auto* first = dynamic_cast<const FunctionType*>(symbol.type.get());
     if (first && matchesArguments(*first, args)) return true;
     for (auto* candidate : table.functionOverloads(name)) {
@@ -3636,7 +3628,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
         ~DepthGuard() { if (--depth == 0) callNestingExceeded = false; }
     } depthGuard(callDepth);
     std::vector<std::unique_ptr<Type>> parameterTypes;
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* stage = dynamic_cast<PipelineCallNode*>(&node);
     if (stage && stage->method) return;
     if (stage) {
@@ -4044,7 +4036,7 @@ void TypeChecker::visit(ArrayCreationNode& node) {
 }
 
 static const Symbol* lookupClassField(ClassSymbol* owner, const std::string& name) {
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     std::set<std::string> seen;
     while (owner && seen.insert(owner->name).second) {
         if (auto* field = owner->getField(name)) return field;
@@ -4062,7 +4054,7 @@ void TypeChecker::visit(AccessFieldNode& node) {
     auto* member = dynamic_cast<IdentifierNode*>(node.field.get());
     const Symbol* resolved = nullptr;
     if (base && member && (base->value == "this" || base->value == "super")) {
-        auto& table = CodeGenerator::getInstance().symbolTable;
+        auto& table = tessera::currentSession().codegen().symbolTable;
         auto* receiver = table.lookup("this");
         auto* child = receiver && receiver->type ? table.lookupClass(receiver->type->getName()) : nullptr;
         resolved = lookupClassField(child, member->value);
@@ -4167,7 +4159,7 @@ void TypeChecker::visit(ArrayCreationExpressionNode& node) {
 
 void TypeChecker::checkFieldWrite(ASTNode* target) {
     const auto* original = target;
-    auto& table = CodeGenerator::getInstance().symbolTable;
+    auto& table = tessera::currentSession().codegen().symbolTable;
     while (target) {
         auto* access = dynamic_cast<AccessFieldNode*>(target);
         auto type = access && access->base ? stripBorrow(access->base->getType()) : nullptr;
@@ -4416,7 +4408,7 @@ void TypeChecker::visit(PrefixExpressionNode& node) {
     if (node.op == "++" || node.op == "--") changeShapeBinding(identifierName(node.expression.get()), nullptr);
     if (node.op == "<-") {
         if (auto* id = dynamic_cast<IdentifierNode*>(node.expression.get())) {
-            Symbol* source = CodeGenerator::getInstance().symbolTable.lookup(id->value);
+            Symbol* source = tessera::currentSession().codegen().symbolTable.lookup(id->value);
             if (source && source->type && (source->type->getKind() == Type::Kind::BORROW ||
                                            source->type->getKind() == Type::Kind::MUTABLE_BORROW)) {
                 reportError("Type error: cannot move out of the borrow '" + id->value +
@@ -4449,7 +4441,7 @@ void TypeChecker::visit(PrefixExpressionNode& node) {
         // A concurrent call shares nothing with its caller: the operand must be a direct call of a
         // named function, and no argument may be a borrow (the task may outlive the borrow).
         auto* call = dynamic_cast<FunctionCallNode*>(node.expression.get());
-        auto& cg = CodeGenerator::getInstance();
+        auto& cg = tessera::currentSession().codegen();
         auto* symbol = call ? cg.symbolTable.lookup(call->functionName) : nullptr;
         if (!call) {
             reportError("Type error: '" + node.op + "' must be followed by a function call, e.g. '" + node.op + " work(1)'");
@@ -4525,7 +4517,7 @@ void TypeChecker::visit(LoopControlNode& node) {
 void TypeChecker::visit(LambdaExpressionNode& node) {
     llvm::SaveAndRestore<const FunctionDeclarationNode*> current(returnFunction, nullptr);
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (node.capturesByReference) forgetMutableShapes(true);
     const size_t savedShapeScope = shapeScopeStart;
     shapeScopeStart = ownershipScopes.size();
@@ -4594,7 +4586,7 @@ void TypeChecker::visit(LambdaExpressionNode& node) {
 
 void TypeChecker::visit(MapStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
@@ -4622,7 +4614,7 @@ void TypeChecker::visit(MapStatementNode& node) {
 
 void TypeChecker::visit(PMapStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
@@ -4655,7 +4647,7 @@ void TypeChecker::visit(PMapStatementNode& node) {
 
 void TypeChecker::visit(ReduceStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);
@@ -4690,7 +4682,7 @@ void TypeChecker::visit(ReduceStatementNode& node) {
 
 void TypeChecker::visit(FilterStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     std::unique_ptr<Type> elementType = std::make_unique<UnknownType>();
     if (node.iterableExpr) {
         node.iterableExpr->accept(*this);

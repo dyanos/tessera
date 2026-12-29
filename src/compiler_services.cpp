@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "compiler_services.h"
 #include "NativeRuntime.h"
 #include "absolute_memory.h"
@@ -5,6 +6,7 @@
 #include "partial_types.h"
 #include "type_checker.h"
 #include "debug_info.h"
+#include <llvm/ADT/SmallString.h>
 #include <llvm/IR/Verifier.h>
 #include "codegen.h"
 #include "hot_reload.h"
@@ -24,6 +26,7 @@
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
+#include <llvm/Support/FileUtilities.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/TargetParser/Host.h>
@@ -37,8 +40,7 @@
 
 // Declared in source_map.h (outside the anonymous namespace: the verifier and codegen use them).
 std::vector<SourceLocation>& expandedLineMap() {
-    static std::vector<SourceLocation> map;
-    return map;
+    return tessera::currentSession().sourceMap;
 }
 
 SourceLocation sourceLocationOf(int expandedLine) {
@@ -216,11 +218,7 @@ void* NativeRuntimeLibrary::symbol(const std::string& name) const {
 }
 
 bool loadNativeRuntime(const char* programName, NativeRuntimeLibrary& runtime) {
-    // The runtime sits next to the compiler (System.Native.dll, libSystem.Native.so, libSystem.Native.dylib).
-    // Locate the compiler itself rather than trusting argv[0], which has no directory when run from PATH.
-    static int mainExecutableAnchor = 0;
-    std::filesystem::path executable = llvm::sys::fs::getMainExecutable(programName, &mainExecutableAnchor);
-    if (executable.empty()) executable = std::filesystem::path(programName);
+    const auto executable = utf8Path(programName);
 #if defined(_WIN32)
     const char* runtimeFileName = "System.Native.dll";
 #elif defined(__APPLE__)
@@ -230,14 +228,14 @@ bool loadNativeRuntime(const char* programName, NativeRuntimeLibrary& runtime) {
 #endif
     runtime.path = executable.parent_path() / runtimeFileName;
     std::string runtimeLoadError;
-    runtime.library = llvm::sys::DynamicLibrary::getPermanentLibrary(runtime.path.string().c_str(), &runtimeLoadError);
+    runtime.library = llvm::sys::DynamicLibrary::getPermanentLibrary(runtime.path.u8string().c_str(), &runtimeLoadError);
     if (!runtime.library.isValid()) {
         std::cerr << "Failed to load native runtime '" << runtime.path.string()
                   << "': " << runtimeLoadError << std::endl;
         return false;
     }
 #ifdef _WIN32
-    runtime.module = ::LoadLibraryW(runtime.path.c_str());
+    runtime.module = ::GetModuleHandleW(runtime.path.c_str());
     if (!runtime.module) {
         std::cerr << "Failed to get a Windows module handle for native runtime '"
                   << runtime.path.string() << "'." << std::endl;
@@ -260,32 +258,71 @@ std::filesystem::path compilerPassLibrary(const NativeRuntimeLibrary& runtime) {
 #endif
 }
 
+static bool buildMacroIR(const std::string& compiler, const std::vector<std::string>& options,
+                         const std::string& module, const std::string& destination) {
+    llvm::SmallString<256> temporary;
+    if (auto ec = llvm::sys::fs::createUniqueFile(destination + "-%%%%%%%%.tmp", temporary)) {
+        std::cerr << "Error: cannot create temporary macro IR for " << module << ": " << ec.message() << '\n';
+        return false;
+    }
+    llvm::FileRemover removeIR(temporary);
+    const std::string log = temporary.str().str() + ".log";
+    llvm::FileRemover removeLog(log);
+    std::vector<llvm::StringRef> args{compiler};
+    for (const auto& arg : options) args.emplace_back(arg);
+    args.insert(args.end(), {"--proc-macro-module", "--emit-ir", "-o", temporary.str(), module});
+    std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(log), llvm::StringRef(log)};
+    std::string execError;
+    int status = llvm::sys::ExecuteAndWait(compiler, args, std::nullopt, redirects, 0, 0, &execError);
+    uint64_t size = 0;
+    if (status != 0 || llvm::sys::fs::file_size(temporary, size) || size == 0) {
+        std::cerr << "Error: building macro module " << module << " failed";
+        if (!execError.empty()) std::cerr << ": " << execError;
+        std::cerr << '\n' << read_utf8_file(log) << '\n';
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(utf8Path(temporary.str().str()), utf8Path(destination), ec);
+    if (ec) {
+        if (llvm::sys::fs::is_regular_file(destination)) return true;
+        std::cerr << "Error: cannot publish macro IR for " << module << ": " << ec.message() << '\n';
+        return false;
+    }
+    removeIR.releaseFile();
+    return true;
+}
+
 bool prepareProcMacros(const char* programName, const std::string& inputFile,
                        const std::vector<std::string>& driverPrefix) {
     auto& modules = macros::procModulePaths();
     if (modules.empty()) return true;
-    static NativeRuntimeLibrary runtime;
-    static bool runtimeLoaded = false;
-    if (!runtimeLoaded) {
-        if (!loadNativeRuntime(programName, runtime)) return false;
-        runtimeLoaded = true;
-    }
-    static int anchor = 0;
-    const std::string compiler = llvm::sys::fs::getMainExecutable(programName, &anchor);
+    NativeRuntimeLibrary runtime;
+    if (!loadNativeRuntime(programName, runtime)) return false;
+    const std::string compiler(programName);
     std::error_code ec;
     std::ostringstream driver;
     auto identify = [&](const std::filesystem::path& path) {
-        driver << '|' << path.string() << ':' << std::filesystem::file_size(path, ec)
+        driver << '|' << path.u8string() << ':' << std::filesystem::file_size(path, ec)
                << ':' << static_cast<std::uint64_t>(std::filesystem::last_write_time(path, ec).time_since_epoch().count());
     };
-    identify(compiler);
-    if (!driverPrefix.empty()) identify(utf8Path(programName));
+    identify(utf8Path(compiler));
+    if (!driverPrefix.empty()) identify(utf8Path(driverPrefix.at(1)));
+    std::vector<std::string> options(driverPrefix);
+    for (const auto& root : currentSession().libraryRoots) {
+        options.emplace_back("--lib-path");
+        options.push_back(root.u8string());
+    }
+    for (const auto& arg : options) driver << '|' << arg.size() << ':' << arg;
     const auto passLibrary = compilerPassLibrary(runtime);
     if (std::filesystem::exists(passLibrary, ec)) identify(passLibrary);
     std::filesystem::path cacheDir;
     if (const char* env = std::getenv("CSEC_CACHE"); env && *env) cacheDir = std::filesystem::u8path(env);
     else cacheDir = std::filesystem::absolute(std::filesystem::u8path(inputFile), ec).parent_path() / ".tess-cache";
     std::filesystem::create_directories(cacheDir, ec);
+    if (ec) {
+        std::cerr << "Error: cannot create macro cache '" << cacheDir.u8string() << "': " << ec.message() << '\n';
+        return false;
+    }
     for (const std::string& module : modules) {
         const std::string text = read_utf8_file(module);
         try {
@@ -296,32 +333,16 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
         }
         hot_reload::SourceSnapshot dependencies;
         const auto cwd = std::filesystem::current_path();
-        expandImports(std::filesystem::path(module), &dependencies, &cwd);
+        expandImports(utf8Path(module), &dependencies, &cwd);
         std::ostringstream key;
         key << std::hex << std::hash<std::string>{}(dependencies.imports + "|" + dependencies.contents + driver.str());
         const std::filesystem::path stem = std::filesystem::u8path(module).stem();
-        const std::filesystem::path irPath = cacheDir / (stem.string() + "-" + key.str() + ".ll");
+        const std::filesystem::path irPath = cacheDir / utf8Path(stem.u8string() + "-" + key.str() + ".ll");
         if (!std::filesystem::is_regular_file(irPath, ec)) {
-            const std::filesystem::path logPath = cacheDir / (stem.string() + "-" + key.str() + ".log");
-            const std::string irString = irPath.string();
-            const std::string logString = logPath.string();
-            std::vector<llvm::StringRef> args{compiler};
-            for (const auto& arg : driverPrefix) args.emplace_back(arg);
-            args.insert(args.end(), {"--proc-macro-module", "--emit-ir", "-o", irString, module});
-            std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(logString), llvm::StringRef(logString)};
-            std::string execError;
-            int status = llvm::sys::ExecuteAndWait(compiler, args, std::nullopt, redirects, 0, 0, &execError);
-            if (status != 0 || !std::filesystem::is_regular_file(irPath, ec)) {
-                std::cerr << "Error: building macro module " << module << " failed";
-                if (!execError.empty()) std::cerr << ": " << execError;
-                std::cerr << std::endl << read_utf8_file(logString) << std::endl;
-                std::filesystem::remove(irPath, ec);
-                return false;
-            }
-            std::filesystem::remove(logPath, ec);
+            if (!buildMacroIR(compiler, options, module, irPath.u8string())) return false;
         }
         std::string error;
-        if (!macros::loadProcModule(irPath.string(), [](const std::string& name) { return runtime.symbol(name); }, error)) {
+        if (!macros::loadProcModule(irPath.u8string(), [&runtime](const std::string& name) { return runtime.symbol(name); }, error)) {
             std::cerr << "Error: " << error << std::endl;
             return false;
         }
@@ -360,8 +381,7 @@ std::string parseImportTarget(const std::string& trimmedLine) {
 
 // Errors found while expanding imports (bad aliases); compilation stops after expansion if any.
 std::vector<std::string>& importErrors() {
-    static std::vector<std::string> errors;
-    return errors;
+    return currentSession().importErrors;
 }
 
 // Build a path from a UTF-8 string. Constructing std::filesystem::path directly from a narrow
@@ -423,6 +443,11 @@ std::filesystem::path resolveImportPath(
         }
     }
     // Fall back to the standard library shipped with the compiler (shared with the self-host path).
+    auto custom = csec_imports::findLibraryModule(target, currentSession().libraryRoots);
+    if (!custom.empty()) {
+        if (imports) imports->library(custom, target);
+        return custom;
+    }
     if (char* library = csec_find_library_module(target.c_str())) {
         std::string found = library;
         csec_free(library);
@@ -550,8 +575,8 @@ std::string expandImports(
                 try {
                     if (!exists || !csec_imports::splitImport(trimmedLine.substr(6)).alias.empty())
                         throw std::runtime_error("expected direct import std.memory from the compiler library");
-                    tessmem::compilation.loadModule(importPath, readSource(importPath));
-                    tessmem::compilation.directImports.emplace(canonicalPath.string(), lineNumber);
+                    tessmem::compilation().loadModule(importPath, readSource(importPath));
+                    tessmem::compilation().directImports.emplace(canonicalPath.string(), lineNumber);
                 } catch (const std::exception& error) {
                     importErrors().push_back(canonicalPath.string() + ": " + error.what());
                 }
@@ -713,16 +738,16 @@ bool checkTokens(const std::vector<Token>& tokens) {
 
 bool configureTarget(HostTarget& hostTarget, ASTNode* ast, const std::string& memoryMap) {
     if (hostTarget.machine) {
-        auto& targetModule = *CodeGenerator::getInstance().module;
+        auto& targetModule = *tessera::currentSession().codegen().module;
         csec_llvm::setTargetTriple(targetModule, hostTarget.machine->getTargetTriple());
         targetModule.setDataLayout(hostTarget.machine->createDataLayout());
     }
 
-    if (tessmem::compilation.used || !memoryMap.empty()) {
+    if (tessmem::compilation().used || !memoryMap.empty()) {
         try {
-            if (!hostTarget.machine || !tessmem::compilation.enabled)
+            if (!hostTarget.machine || !tessmem::compilation().enabled)
                 throw std::runtime_error("memory regions require an LLVM AOT target");
-            tessmem::compilation.check(ast, memoryMap, hostTarget.machine->getTargetTriple().str());
+            tessmem::compilation().check(ast, memoryMap, hostTarget.machine->getTargetTriple().str());
         } catch (const std::exception& error) {
             std::cerr << "Memory error: " << error.what() << '\n';
             return false;
@@ -782,14 +807,14 @@ bool verifyIR(CodeGenerator& codeGen) {
 }
 
 bool generateIR(ASTNode* ast) {
-    CodeGenerator::getInstance().generatingCode = true;
+    tessera::currentSession().codegen().generatingCode = true;
     {
         ErrorLineCounter codegenErrors(std::cerr);
         ast->codegen();
-        CodeGenerator::getInstance().errorCount = std::max(CodeGenerator::getInstance().errorCount, codegenErrors.count());
+        tessera::currentSession().codegen().errorCount = std::max(tessera::currentSession().codegen().errorCount, codegenErrors.count());
     }
-    if (CodeGenerator::getInstance().errorCount > 0) {
-        std::cerr << "Code generation found " << CodeGenerator::getInstance().errorCount
+    if (tessera::currentSession().codegen().errorCount > 0) {
+        std::cerr << "Code generation found " << tessera::currentSession().codegen().errorCount
                   << " error(s)." << std::endl;
         return false;
     }

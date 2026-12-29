@@ -13,7 +13,7 @@ void ObjectDeclarationNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* ObjectDeclarationNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* symbol = cg.symbolTable.lookup(name);
     auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
     cg.symbolTable.saveCurrentSymbol();

@@ -1,3 +1,4 @@
+#include "compiler_session.h"
 #include "codegen.h"
 #include "type_checker.h"
 #include "debug_info.h"
@@ -81,7 +82,7 @@ void collectReferencedIdentifiers(ASTNode* node, std::set<std::string>& names) {
 }
 
 llvm::Value* defaultReturnValue(llvm::Type* type) {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     if (!type || type->isVoidTy()) {
         return nullptr;
     }
@@ -256,7 +257,7 @@ void LambdaExpressionNode::accept(ASTVisitor& visitor) {
 }
 
 llvm::Value* LambdaExpressionNode::codegen() {
-    auto& cg = CodeGenerator::getInstance();
+    auto& cg = tessera::currentSession().codegen();
     auto* opaquePtr = llvm::PointerType::getUnqual(cg.context);
 
     // Determine the captured variables at the enclosing scope (before entering the lambda scope).
@@ -330,7 +331,7 @@ llvm::Value* LambdaExpressionNode::codegen() {
     if (!returnType) returnType = llvm::Type::getInt32Ty(cg.context);
 
     llvm::FunctionType* funcType = llvm::FunctionType::get(returnType, paramTypes, false);
-    static int lambdaCount = 0;
+    auto& lambdaCount = tessera::currentSession().names.lambda;
     std::string lambdaName = "__lambda_" + std::to_string(lambdaCount++);
     llvm::Function* lambdaFunc = llvm::Function::Create(
         funcType, llvm::Function::InternalLinkage, lambdaName, cg.module.get());
@@ -448,7 +449,7 @@ llvm::Value* LambdaExpressionNode::codegen() {
     generatedFunction = lambdaFunc;
     if (escapes && isStrictOwnership()) {
         auto* ptrTy = llvm::PointerType::getUnqual(cg.context);
-        static int closureReleaseCount = 0;
+        auto& closureReleaseCount = tessera::currentSession().names.closureRelease;
         llvm::Function* release = llvm::Function::Create(
             llvm::FunctionType::get(llvm::Type::getVoidTy(cg.context), { ptrTy }, false),
             llvm::Function::InternalLinkage, "__csec_closure_release." + std::to_string(closureReleaseCount++), cg.module.get());

@@ -1,6 +1,6 @@
 // codegen.cpp
 #include "codegen.h"
-#include "codegen_session.h"
+#include "compiler_session.h"
 #include "class_layout.h"
 #include "TensorRuntime.h"
 #include "type_utils.h"
@@ -13,6 +13,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include <iostream>
+#include <stdexcept>
 #include <algorithm>
 
 #include "ProgramNode.h"
@@ -33,31 +34,30 @@ void addUnique(std::vector<std::string>& values, const std::string& value) {
 }
 
 namespace {
-thread_local tessera::CodegenSession* currentSession = nullptr;
+thread_local tessera::CompilerSession* activeSession = nullptr;
 }
 
-tessera::CodegenSession::CodegenSession() : previous(currentSession) {
-    currentSession = this;
+tessera::CompilerSession::CompilerSession() : previous(activeSession) {
+    activeSession = this;
 }
 
-tessera::CodegenSession::~CodegenSession() {
-    currentSession = previous;
+tessera::CompilerSession::~CompilerSession() {
+    activeSession = previous;
 }
 
-std::unique_ptr<CodeGenerator>& tessera::CodegenSession::active() {
-    if (currentSession) return currentSession->generator;
-    static thread_local std::unique_ptr<CodeGenerator> standalone;
-    return standalone;
+tessera::CompilerSession& tessera::currentSession() {
+    if (!activeSession) throw std::logic_error("No active compiler session");
+    return *activeSession;
 }
 
-CodeGenerator& CodeGenerator::getInstance() {
-    auto& instance = tessera::CodegenSession::active();
-    if (!instance) instance.reset(new CodeGenerator());
-    return *instance;
+CodeGenerator& tessera::CompilerSession::codegen() {
+    if (!generator) generator.reset(new CodeGenerator());
+    return *generator;
 }
 
-std::unique_ptr<CodeGenerator> CodeGenerator::takeInstance() {
-    return std::move(tessera::CodegenSession::active());
+std::unique_ptr<CodeGenerator> tessera::CompilerSession::takeCodegen() {
+    debug.reset();
+    return std::move(generator);
 }
 
 CodeGenerator::CodeGenerator()
@@ -319,7 +319,7 @@ void collectRetained(llvm::Value* value, std::unordered_set<llvm::Value*>& retai
     }
     else if (auto* phi = llvm::dyn_cast<llvm::PHINode>(value)) {
         for (llvm::Value* incoming : phi->incoming_values()) {
-            if (!CodeGenerator::getInstance().hasDropFlag(incoming)) collectRetained(incoming, retained, followLoads);
+            if (!tessera::currentSession().codegen().hasDropFlag(incoming)) collectRetained(incoming, retained, followLoads);
         }
     }
     else if (auto* select = llvm::dyn_cast<llvm::SelectInst>(value)) {
@@ -1280,7 +1280,7 @@ void CodeGenerator::registerArrayElementsCleanup(llvm::Value* array, const Type*
     llvm::Function* structRelease = counted ? nullptr : structCountFunction(elementType, false);
     if (!counted && !structRelease && typeIsCopy(elementType)) return;
     auto* ptrTy = llvm::PointerType::getUnqual(context);
-    static int arrayReleaseCount = 0;
+    auto& arrayReleaseCount = tessera::currentSession().names.arrayRelease;
     llvm::Function* fn = llvm::Function::Create(llvm::FunctionType::get(llvm::Type::getVoidTy(context), { ptrTy }, false),
                                                 llvm::Function::InternalLinkage,
                                                 "__csec_array_release." + std::to_string(arrayReleaseCount++), module.get());
