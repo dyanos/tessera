@@ -241,8 +241,10 @@ python tests/runtime_api.py --library Debug/libSystem.Native.so
 Use `Debug/libSystem.Native.dylib` on macOS or `x64/Release/System.Native.dll`
 for a Windows Release build. The [runtime API inventory](docs/runtime-api.md)
 and [benchmark guide](docs/compiler-benchmarks.md) describe the checks and
-measurement procedure. Pushes normally run the Unix suite and quick
-comparison. Include `[full validation]` in the head commit message to request
+measurement procedure. To measure compiler branches in a separate Clang
+build, follow the [coverage instructions](docs/branch-coverage.md#reproduce).
+
+Pushes normally run the Unix suite and quick comparison. Include `[full validation]` in the head commit message to request
 the same four-stage validation on Windows, Linux and macOS as a pull request.
 
 ### Z3 (`tess --verify`, `std.logic`)

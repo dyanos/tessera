@@ -6,16 +6,22 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ("lexer number_literal identifier_utf8 interpolation parser Expression Statement Declaration macro_parser "
-           "macro_expander macro_proc LatexMathEqParser").split()
+MANIFESTS = ROOT / "tests" / "coverage"
 
 
-BACKEND = ("type_checker", "ownership_flow", "codegen", "BlockNode", "BinaryExpressionNode", "FunctionCallNode", "call_builtins", "call_resolution", "call_platform",
-           "IfStatementNode", "MatchExpressionNode", "ReturnStatementNode")
+def tracked_files(group):
+    return (MANIFESTS / f"{group}.txt").read_text(encoding="utf-8").splitlines()
+
+
+FRONTEND_FILES = tracked_files("frontend")
+BACKEND_FILES = tracked_files("backend")
+PATHS = {Path(name).stem: ROOT / "src" / name for name in FRONTEND_FILES + BACKEND_FILES}
+SOURCES = [Path(name).stem for name in FRONTEND_FILES]
+BACKEND = [Path(name).stem for name in BACKEND_FILES]
 
 
 def source_path(name):
-    return ROOT / "src" / (name + (".h" if name in {"number_literal", "identifier_utf8", "interpolation", "ownership_flow"} else ".cpp"))
+    return PATHS.get(name, ROOT / "src" / f"{name}.cpp")
 
 
 def main():

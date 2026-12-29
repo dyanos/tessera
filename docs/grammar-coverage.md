@@ -156,12 +156,10 @@ python tests/summarize_bootstrap.py current.json --baseline previous.json --outp
 
 ### Branch accounting
 
-Use a Clang build with `-fprofile-instr-generate -fcoverage-mapping` on
-the front end and the profile runtime linked. For the full runner also instrument
-type_checker, codegen, BlockNode, BinaryExpressionNode, FunctionCallNode,
-IfStatementNode, MatchExpressionNode and ReturnStatementNode. Place the native runtime next
-to the instrumented executable. Use the corresponding llvm-profdata and
-llvm-cov versions. Run from the same checkout used to compile the binary.
+Use the [Clang coverage build](branch-coverage.md#reproduce). CMake and
+the reporting tool share the list of instrumented compiler sources.
+Use the corresponding llvm-profdata and llvm-cov versions. Run from the
+same checkout used to compile the binary.
 
 ```sh
 python tests/collect_branch_coverage.py path/to/tess .worklog/frontend.profdata
@@ -169,9 +167,11 @@ python tests/check_branch_coverage.py path/to/tess .worklog/frontend.profdata --
 ```
 
 The full runner with `--coverage path/to/tess` passes `--emit-ir --extended`
-to the collector and generates one combined report covering the front
-end, the number, UTF-8 and interpolation scanners and the eight analysis and code generation
-files. See [branch coverage](branch-coverage.md) for the measurements. Summary counts come from llvm-cov export. The list
+to the collector and reports on all 24 tracked files. Add
+`--frontend-tests path/to/tess-frontend-tests` to include the direct API
+probes and enforce full coverage of the twelve front-end files.
+See [branch coverage](branch-coverage.md) for the measurements.
+Summary counts come from llvm-cov export. The list
 of source locations from llvm-cov show may repeat a template condition
 for different instantiations. Use
 `--max-missed N` to enforce a ceiling for the same compiler version and

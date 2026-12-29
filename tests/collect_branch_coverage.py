@@ -7,7 +7,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from generate_grammar_cases import cases, render
-from run_selfhost_parity import ROOT, TESTS, check_expansion, grammar_cases
+from run_selfhost_parity import ROOT, TESTS, check_expansion, emission_error, grammar_cases
 
 
 def coverage_cases(folder, emit_ir):
@@ -59,7 +59,8 @@ def main():
     parser.add_argument("--baseline", action="store_true", help="omit targeted probes and macro expansion")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
-    sources = {TESTS / name for name in grammar_cases()}
+    grammar = {TESTS / name: expected for name, expected in grammar_cases().items()}
+    sources = set(grammar)
     for suite in ("verify", "runtime_negative", "native", "metaprogramming", "grammar_inputs"):
         sources.update(p for p in (TESTS / suite).rglob("*") if p.suffix in {".t", ".csec"})
     with tempfile.TemporaryDirectory() as tmp:
@@ -86,6 +87,10 @@ def main():
                     or (source in generated and (args.emit_ir or not generated[source])
                         and p.returncode != int(generated[source]))):
                 raise RuntimeError((source, p.returncode, p.stderr[:300]))
+            if args.emit_ir and source in grammar and not source.name.endswith(".parse.t"):
+                problem = emission_error(source.relative_to(TESTS).as_posix(), p, artifact, grammar[source])
+                if problem:
+                    raise RuntimeError((source, problem))
             if source in targeted:
                 diagnostic = targeted[source]
                 if p.returncode != int(diagnostic is not None) or (

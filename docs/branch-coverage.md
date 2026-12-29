@@ -7,21 +7,38 @@ flags for a before and after comparison.
 
 ## Reproduce
 
-Build the compiler with Clang source coverage enabled for the files below.
-Use `-fprofile-instr-generate -fcoverage-mapping` for compilation and link
-the profile runtime. Keep the native runtime beside the executable. Run from
-the project root. The report covers 17 translation units and the shared
-number, UTF-8 and interpolation scanner headers.
+Use Clang with matching `llvm-profdata` and `llvm-cov` tools on the search
+path. Follow the [build prerequisites](../README.md) for LLVM and Z3. The
+[front-end](../tests/coverage/frontend.txt) and [backend](../tests/coverage/backend.txt)
+lists define the files used by CMake and by the report. CMake instruments
+20 translation units in `tess_passes`. The report also includes the number,
+UTF-8, interpolation and ownership headers compiled into those units.
+
+Run these commands from the project root. The instrumented executables
+and runtime go under the selected build tree, separate from regular builds.
+The build places a copy of the standard library at `coverage/lib`. Leave
+`TESS_LIB_PATH` and `CSEC_LIB_PATH` unset during collection so `std.memory`
+resolves to this copy. A different copy is rejected before checking the
+memory grant, even when both files contain the same declarations.
 
 ```sh
-sources="lexer number_literal identifier_utf8 interpolation parser Expression Declaration Statement macro_parser macro_expander macro_proc LatexMathEqParser type_checker codegen BlockNode BinaryExpressionNode FunctionCallNode IfStatementNode MatchExpressionNode ReturnStatementNode"
-python tests/collect_branch_coverage.py path/to/tess .worklog/baseline.profdata --emit-ir --extended --baseline
-python tests/check_branch_coverage.py path/to/tess .worklog/baseline.profdata --report .worklog/baseline.json --sources $sources
-cmake --build build --target tess-frontend-tests
-python tests/collect_branch_coverage.py path/to/tess .worklog/compiler.profdata --emit-ir --extended --frontend-tests path/to/tess-frontend-tests
-python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/frontend.json --max-missed 0
-python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --report .worklog/branches.json --sources $sources --max-missed 0
+cmake -S . -B build-cov -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCSEC_BRANCH_COVERAGE=ON -DCSEC_WITH_Z3=ON
+cmake --build build-cov --target tess tess-frontend-tests
+python tests/collect_branch_coverage.py build-cov/coverage/Release/tess .worklog/compiler.profdata --emit-ir --extended --frontend-tests build-cov/coverage/Release/tess-frontend-tests
+python tests/check_branch_coverage.py build-cov/coverage/Release/tess .worklog/compiler.profdata --report .worklog/frontend.json --max-missed 0
+python tests/check_branch_coverage.py build-cov/coverage/Release/tess .worklog/compiler.profdata --report .worklog/branches.json --include-backend --max-missed 0
 ```
+
+On Windows, use the x64 Visual Studio developer prompt. Configure with
+`-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl`, use the
+`.exe` suffix for both executables, and set `-DCSEC_RELEASE_DLL_CRT=ON`
+when LLVM uses the DLL CRT. Set `LLVM_DIR` to the LLVM CMake package
+directory if it is outside the default search path.
+
+To compare against the original corpus, collect a separate profile with
+`--baseline` in place of `--frontend-tests` and its argument. Check that
+profile without a missed-branch limit. This omits the direct API tests,
+targeted probes and macro expansions.
 
 The collector includes [33 positive programs](../tests/coverage/positive),
 [302 syntax errors](../tests/coverage/syntax.json),
@@ -29,6 +46,11 @@ The collector includes [33 positive programs](../tests/coverage/positive),
 [14 semantic errors](../tests/coverage/semantic.json) and
 [221 additional diagnostics](../tests/coverage/diagnostics.json). It also verifies
 both macro expansion fixtures against their expected output.
+In IR mode, the grammar suite and the coverage collector share the same
+checks for the exit status, IR file and required diagnostics. This includes
+the reason for rejecting the memory region without a grant. Inputs marked
+`.parse.t` have no IR expectation.
+
 In syntax-only mode, semantic errors must pass parsing. In IR mode, all
 negative cases require exit code 1, the specified diagnostic fragment and
 no IR output. Positive fixtures must emit nonempty IR that exits with code
@@ -44,7 +66,7 @@ The full validation runner also accepts `--coverage path/to/tess` together
 with `--frontend-tests path/to/tess-frontend-tests` to enforce zero missed
 front-end outcomes independently of the combined report. Pass
 `--max-missed 0` to the full validation runner to enforce the same limit
-across all 20 files. This uses the integer count of missed outcomes, so
+across all 24 files. This uses the integer count of missed outcomes, so
 a percentage rounded to 100% cannot satisfy the check on its own.
 
 ## Lexer regression check
@@ -56,7 +78,7 @@ to fail on any missed outcome in the four lexer sources.
 python tests/check_branch_coverage.py path/to/tess .worklog/compiler.profdata --sources lexer identifier_utf8 number_literal interpolation --report .worklog/lexer.json --max-missed 0
 ```
 
-The Windows clang-cl 22 build with LLVM 23 libraries recorded 2,783
+The Windows clang-cl 22 build with LLVM 23 libraries recorded 2,784
 inputs, including 1,121 rejections, and two macro expansions. The collector writes the truncated inputs as bytes so that
 no final newline masks the last character. The final dollar sign tests
 lookahead during an unsuccessful interpolation scan. A dangling backslash
@@ -98,21 +120,28 @@ failed macro loads. These paths may be unreachable through the CLI alone.
 At `230c03a`, adding the type checker and seven code generation files gave 10,791 of
 13,624 outcomes (79.21%) in the combined report.
 
-On Windows with clang-cl 22 and LLVM 23 libraries, the combined profile
-covered **13,120 of 13,120** outcomes. Both the front-end and combined
-checks passed with `--max-missed 0`. The same 20 files remain in scope.
-Removing duplicate call lowering and redundant conditions, changing how
-nested match diagnostics are built, and adding error paths changed the
-denominator. No branch records were filtered out.
+The earlier Windows measurement recorded 13,120 of 13,120 outcomes in 20
+files. The refactored compiler separates the built-in table, overload
+resolution, platform calls and ownership flow. All four new files and the
+original 20 remain in scope. The denominator changed as duplicate logic
+and redundant conditions were removed.
+
+With clang-cl 22 and LLVM 23 libraries on Windows, the combined profile
+covered **12,970 of 12,970** outcomes. The front-end and combined reports
+both passed with `--max-missed 0`.
 
 | Source | Observed | Total |
 | --- | ---: | ---: |
 | Front end (12 files above) | 4,492 | 4,492 |
-| `type_checker` | 4,566 | 4,566 |
-| `codegen` | 978 | 978 |
-| `BlockNode` | 276 | 276 |
+| `type_checker` | 4,478 | 4,478 |
+| `ownership_flow` | 34 | 34 |
+| `codegen` | 980 | 980 |
+| `BlockNode` | 290 | 290 |
 | `BinaryExpressionNode` | 1,144 | 1,144 |
-| `FunctionCallNode` | 1,414 | 1,414 |
+| `FunctionCallNode` | 836 | 836 |
+| `call_builtins` | 14 | 14 |
+| `call_resolution` | 208 | 208 |
+| `call_platform` | 244 | 244 |
 | `IfStatementNode` | 48 | 48 |
 | `MatchExpressionNode` | 180 | 180 |
 | `ReturnStatementNode` | 22 | 22 |
@@ -125,7 +154,7 @@ construct states that earlier passes reject. Branch coverage therefore
 includes both CLI and direct API observations. It does not establish that
 every program or every native and selfhost execution path is equivalent.
 
-The 100% measurement applies to the instrumented shared C++ front end. It
+The measurement applies to the listed C++ sources and headers. It
 does not measure the Tessera driver, prove semantic correctness, or cover
 all possible branch combinations. Use the [grammar suite](grammar-coverage.md)
 to compare compiler behavior.

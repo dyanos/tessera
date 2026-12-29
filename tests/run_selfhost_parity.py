@@ -54,6 +54,18 @@ def check_expansion(source, result):
         raise AssertionError((source, result))
 
 
+def emission_error(case, result, ir, expected):
+    valid = not ir.exists() if expected else ir.is_file() and ir.stat().st_size > 0
+    if result.returncode != expected or not valid:
+        return f"exit {result.returncode}, IR present={ir.exists()}, {diagnostics(result)[:300]!r}"
+    if expected:
+        message = diagnostics(result)
+        problem = rejection_error(case, message)
+        if problem:
+            return f"{problem}: {message[:300]!r}"
+    return None
+
+
 def rejection_error(name, message):
     if not message.strip():
         return "missing diagnostic"
@@ -311,13 +323,10 @@ def main():
                 a = run(native, "--emit-ir", source, "-o", left, cache=tmp)
                 b = run(selfhost, source, right, "llvm", cache=tmp)
                 for name, result, ir in (("native", a, left), ("selfhost", b, right)):
-                    artifact_ok = not ir.exists() if expected else ir.is_file() and ir.stat().st_size > 0
-                    if result.returncode != expected or not artifact_ok:
-                        return f"{name} exit {result.returncode}, IR present={ir.exists()}, {diagnostics(result)[:300]!r}"
-                if expected:
-                    problem = rejection_error(case, diagnostics(a))
+                    problem = emission_error(case, result, ir, expected)
                     if problem:
-                        return f"{problem}: {diagnostics(a)[:300]!r}"
+                        return f"{name} {problem}"
+                if expected:
                     if diagnostics(a) != diagnostics(b):
                         return f"diagnostics differ: {diagnostics(a)[:300]!r} vs {diagnostics(b)[:300]!r}"
                 elif left.read_bytes() != right.read_bytes():

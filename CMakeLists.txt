@@ -48,6 +48,13 @@ else()
     set(_csec_ipo_default ON)
 endif()
 option(CSEC_COMPILER_IPO "Enable interprocedural optimization in Release compiler targets" ${_csec_ipo_default})
+option(CSEC_BRANCH_COVERAGE "Instrument compiler branches with Clang source coverage" OFF)
+if(CSEC_BRANCH_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "CSEC_BRANCH_COVERAGE requires Clang or clang-cl")
+    endif()
+    set(CSEC_COMPILER_IPO OFF)
+endif()
 
 # Clang compiler options
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
@@ -563,6 +570,9 @@ add_executable(tess-frontend-tests EXCLUDE_FROM_ALL
     tests/coverage/expand_unit.cpp
     tests/coverage/math_unit.cpp)
 configure_compiler_component(tess-frontend-tests)
+if(CSEC_BRANCH_COVERAGE)
+    include(CMake/BranchCoverage.cmake)
+endif()
 if(MSVC)
     target_link_options(tess-frontend-tests PRIVATE /STACK:16777216)
 endif()

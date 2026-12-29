@@ -3,7 +3,6 @@
 #include "parser.h"
 #include "lexer.h"
 #include "checker_rules.h"
-#include "ownership_flow.h"
 #include "all_ast.h"
 #include "type_checker.h"
 #include "codegen.h"
@@ -160,24 +159,39 @@ struct BindingTestAccess {
             }
         }
     }
+    static void extraOwnedArgument() {
+        TypeChecker c;
+        auto resource = std::make_unique<Fixed<IdentifierNode>>("extraResource");
+        resource->type = owner();
+        std::vector<N> args;
+        args.push_back(value(basic("Int")));
+        args.push_back(std::move(resource));
+        std::vector<T> params;
+        params.push_back(basic("Int"));
+        c.checkFunctionArguments(args, params, "sink");
+        require(c.getErrorCount() == 1, "unmatched argument cannot transfer ownership implicitly");
+    }
     static void expiredBindings() {
         TypeChecker c;
         c.declareOwnership("retained", owner());
         c.declareOwnership("expired", owner());
         c.enterOwnershipScope();
         c.declareOwnership("nested", owner());
-        checker_rules::LoopEntry entry(c.ownershipScopes, c.ownershipScopes.size());
-        c.findOwnership("expired")->moved = true;
-        c.findOwnership("retained")->moved = true;
-        const auto branch = c.ownershipScopes;
-        c.exitOwnershipScope();
-        c.ownershipScopes.back().erase("expired");
-        c.findOwnership("retained")->moved = false;
-        c.mergeMovedFrom(branch);
+        struct ExitingBody final : BlockNode {
+            void accept(ASTVisitor& visitor) override {
+                auto& checker = static_cast<TypeChecker&>(visitor);
+                checker.findOwnership("expired")->moved = true;
+                checker.findOwnership("retained")->moved = true;
+                const auto branch = checker.ownershipScopes;
+                checker.exitOwnershipScope();
+                checker.ownershipScopes.back().erase("expired");
+                checker.findOwnership("retained")->moved = false;
+                checker.mergeMovedFrom(branch);
+            }
+        } body;
+        c.visitLoopBody(&body, c.ownershipScopes.size());
         require(!c.findOwnership("expired") && !c.findOwnership("nested"), "expired bindings stay out of scope");
-        BlockNode body;
-        const auto errors = entry.repeatedMoveErrors(c.ownershipScopes, &body, "loop");
-        require(errors.size() == 1 && errors.front().find("'retained'") != std::string::npos,
+        require(c.findOwnership("retained")->moved && c.getErrorCount() == 1,
                 "only the surviving moved binding repeats");
     }
     static void undefinedNames() {
@@ -939,6 +953,7 @@ void testBindings() {
     } guard;
     BindingTestAccess::ownership();
     BindingTestAccess::branchOwnership();
+    BindingTestAccess::extraOwnedArgument();
     BindingTestAccess::expiredBindings();
     BindingTestAccess::undefinedNames();
     BindingTestAccess::loopOwnership();
