@@ -162,7 +162,8 @@ def main():
     env = dict(os.environ, CSEC_LIB_PATH=str(ROOT / "lib"))
 
     def check(name):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp = os.path.realpath(temporary)
             output = Path(tmp) / "stage.ll"
             reference = Path(tmp) / "reference.ll"
             source = TESTS / name
