@@ -193,6 +193,7 @@
     <ClCompile Include="src/FilterStatementNode.cpp" />
     <ClCompile Include="src/ForStatementNode.cpp" />
     <ClCompile Include="src/FunctionCallNode.cpp" />
+    <ClCompile Include="src/call_platform.cpp" />
     <ClCompile Include="src/FunctionDeclarationNode.cpp" />
     <ClCompile Include="src/IdentifierNode.cpp" />
     <ClCompile Include="src/IfStatementNode.cpp" />
@@ -265,6 +266,8 @@
     <ClInclude Include="src/frame_ir.h" />
     <ClInclude Include="src/frame_exchange.h" />
     <ClInclude Include="src/verifier.h" />
+    <ClInclude Include="src/verification_solver.h" />
+    <ClInclude Include="src/call_ir_internal.h" />
     <ClInclude Include="src/AssignmentExpressionNode.h" />
     <ClInclude Include="src/AssignmentNode.h" />
     <ClInclude Include="src/ASTVisitor.h" />

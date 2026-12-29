@@ -120,7 +120,7 @@ int verifyProgram(ASTNode*, const std::string&, const frame::Bindings&, bool) {
 
 #else
 
-#include <z3++.h>
+#include "verification_solver.h"
 #include "frame_exchange.h"
 
 namespace {
@@ -511,25 +511,18 @@ private:
         return ctx.int_sort();
     }
 
-    z3::check_result solve(const z3::expr& formula, std::optional<z3::model>* model = nullptr) {
-        z3::solver solver(ctx);
-        z3::params params(ctx);
-        params.set("timeout", verifierOptions().timeoutMilliseconds);
-        solver.set(params);
-        solver.add(formula);
-        for (const auto& fact : background) solver.add(fact);
-        const auto start = definitions.timed ? Clock::now() : Clock::time_point{};
-        const z3::check_result result = solver.check();
-        if (definitions.timed) definitions.solverTime += Clock::now() - start;
-        if (verifierOptions().verifyFrame && result == z3::unknown)
+    verification::SolverResult solve(const z3::expr& formula,
+                                     verification::Query query = verification::Query::Feasibility) {
+        auto result = verification::solve(formula, background, query, verifierOptions().timeoutMilliseconds,
+                                          definitions.timed ? &definitions.solverTime : nullptr);
+        if (query != verification::Query::Dispatch && verifierOptions().verifyFrame && result.inconclusive())
             error(currentLine, "frame: inconclusive solver result");
-        if (result == z3::sat && model) *model = solver.get_model();
         return result;
     }
 
     bool satisfiable(const z3::expr& formula) {
         // Unknown counts as satisfiable: never conclude "impossible" without a proof.
-        return solve(formula) != z3::unsat;
+        return !solve(formula).ruledOut();
     }
 
     std::string valueText(const z3::model& model, const z3::expr& e, const Sort& sort) {
@@ -574,19 +567,18 @@ private:
     // Proves `property` on the path; reports `message` with a counterexample otherwise.
     bool check(const State& s, const z3::expr& property, int line, const std::string& message, bool asError = true) {
         ++obligations;
-        std::optional<z3::model> model;
-        const z3::check_result result = solve(s.pc && !property, &model);
-        if (result == z3::unsat) return true;
+        const auto result = solve(s.pc && !property, verification::Query::Counterexample);
+        if (result.ruledOut()) return true;
         ++failures;
         Diagnostic d;
         d.severity = asError ? Severity::Error : Severity::Warning;
         d.line = line;
-        if (result == z3::unknown) {
+        if (result.inconclusive()) {
             d.message = message + " (the solver could not decide it within the time limit; see --verify-timeout)";
         }
         else {
             d.message = message;
-            if (model) d.detail = counterexample(*model, s);
+            if (result.model) d.detail = counterexample(*result.model, s);
         }
         add(d);
         return false;
@@ -1141,12 +1133,7 @@ private:
             localScopes.pop_back();
             if (!q.proven) continue;
             --definitions.dispatchBudget;
-            z3::solver solver(ctx);
-            const unsigned timeout = verifierOptions().timeoutMilliseconds;
-            solver.set("timeout", timeout ? std::min(25u, timeout) : 25u);
-            solver.add(s.pc && !condition);
-            for (const auto& fact : background) solver.add(fact);
-            q.proven = solver.check() == z3::unsat;
+            q.proven = solve(s.pc && !condition, verification::Query::Dispatch).ruledOut();
         }
     }
 
@@ -1266,7 +1253,7 @@ private:
             Val c = evalContract(clause.expression.get(), calleeState);
             if (c.known() && c.sort.isBool) s.pc = s.pc && *c.e;
         }
-        if (preserving && !callee->contracts->ensuresClauses.empty() && solve(s.pc) != z3::sat)
+        if (preserving && !callee->contracts->ensuresClauses.empty() && !solve(s.pc).confirmed())
             error(currentLine, "frame: inconclusive postcondition of '" + callee->name + "'");
         localScopes.pop_back();
         expanding.erase(callee);

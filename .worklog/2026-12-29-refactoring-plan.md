@@ -50,3 +50,9 @@ python tests/compiler_session.py x64/Release/tess.exe
 
 - `tests/runtime_api.py`로 lib/std 선언 523개를 제공자·구현 위치·참조 위치별로 조회한다. Windows DLL의 공개 심벌 779개를 대조했고 호출 규약과 타입은 별도 검증 대상이다.
 - 한 바이트 문자열 치환은 길이가 같으므로 결과 버퍼를 한 번만 할당한다. 강화한 문자열 테스트와 792개 입력의 전후 차등 검사에서 결과가 일치했다. 같은 MSVC 설정으로 치환 함수만 다른 DLL을 7회씩 교대 실행한 중앙값은 142 → 19 ms였다. 전체 결과값과 체크섬을 대조했다. 측정 범위와 조건은 `docs/runtime-api.md`에 기록했다.
+
+## 3a·3c 플랫폼 호출과 검증기 분리
+
+- FunctionCallNode의 플랫폼별 LLVM 호출 생성 8개를 call_platform.cpp로 옮기고 Visual Studio·분기 커버리지 수집 목록을 맞췄다.
+- 검증기의 Z3 질의 실행, 결과 분류, 시간제한 적용을 분리했다. 일반 실행 가능성, 디스패치, 계약 증명의 기존 unknown 처리 정책을 보존했다.
+- Windows MSVC에서 네이티브와 stage2 빌드 및 run_suite.sh 전체 통과. Z3 비활성 verifier.cpp 컴파일도 확인했다. 별도 프런트엔드 단위 검사 대상은 기존 checkTensorCall 인자 수 불일치가 드러나 후속 검사 변경에서 바로잡는다.

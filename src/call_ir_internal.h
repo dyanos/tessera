@@ -7,6 +7,14 @@ class CodeGenerator;
 class FunctionDeclarationNode;
 
 namespace call_ir {
+llvm::Function* getOrCreateRuntimeFunction(
+    CodeGenerator& cg,
+    const std::string& name,
+    llvm::Type* returnType,
+    const std::vector<llvm::Type*>& paramTypes);
+llvm::Value* coerceMathValueToDouble(CodeGenerator& cg, llvm::Value* value);
+llvm::Value* coerceMathValueToI64(CodeGenerator& cg, llvm::Value* value);
+llvm::Value* asCStringPointer(CodeGenerator& cg, llvm::Value* value);
 llvm::Value* codegenNativeIOCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues,
