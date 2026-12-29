@@ -41,7 +41,7 @@ bool tess_script::lockWorker(std::string& error) {
 }
 
 int main() {
-    xpc_main(^(xpc_connection_t peer) {
+    xpc_main([](xpc_connection_t peer) {
         xpc_connection_set_event_handler(peer, ^(xpc_object_t message) {
             if (xpc_get_type(message) != XPC_TYPE_DICTIONARY || claimed.test_and_set()) _exit(1);
             auto level = xpc_dictionary_get_int64(message, "level");

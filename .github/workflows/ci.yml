@@ -55,15 +55,15 @@ jobs:
           echo "LLVM_BIN=$CONDA_PREFIX/bin" >> "$GITHUB_ENV"
           cmake --build build --parallel
 
-      - name: Test
-        run: sh tests/run_suite.sh Debug/tess
-
       - name: Check ScriptEngine
         run: cmake --build build --target check-script-engine --parallel 2
 
       - name: Check macOS XPC sandbox
         if: runner.os == 'macOS'
         run: python tests/check_script_macos.py Debug
+
+      - name: Test
+        run: sh tests/run_suite.sh Debug/tess
 
       - name: Compare grammar and generated programs
         run: |
