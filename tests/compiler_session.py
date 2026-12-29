@@ -178,7 +178,8 @@ if __name__ == "__main__":
     elif len(sys.argv) == 6 and sys.argv[5] == "--link":
         source, output, report = map(Path, sys.argv[2:5])
         timings = {}
-        if load_driver(compiler)("--emit-exe", source, "-o", output, emit=True, timings=timings, link=True):
+        if load_driver(compiler)("--emit-exe", "--link-path", compiler.parent, source, "-o", output,
+                                 emit=True, timings=timings, link=True):
             raise RuntimeError("compiler rejected link profiling request")
         report.write_text(json.dumps(timings), encoding="utf-8")
     elif len(sys.argv) == 6:

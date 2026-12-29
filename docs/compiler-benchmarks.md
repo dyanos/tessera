@@ -23,6 +23,18 @@ Linux와 macOS에서는 첫 인자에 실제 실행 파일 경로를 넣는다. 
 
 ## 생성 프로그램 실행
 
+### 디스패치
+
+```sh
+python tests/bench_dispatch.py x64/ref-baseline/tess.exe --compare x64/Release/tess.exe --build-repeats 7 --repeats 7 --output dispatch.json
+```
+
+일반 구현(`general`), 디스패치로 선택한 구현(`selected`), 특수화 함수를 직접 호출하는 구현(`direct`)을 각각 빌드한다. 두 판의 실행 파일과 런타임 디렉터리를 분리하고 라이브러리 해시를 확인한다. 빌드와 실행을 각각 한 번 예열하고 매 회차 순서를 뒤집는다. 컴파일·링크 시간에는 컴파일러 실행과 의존 파일 복사가 들어간다. 실행 시간은 프로세스 시작, 할당, 결과 확인과 종료를 포함한다. 테스트 프로그램이 잘못된 결과를 반환하면 측정을 중단한다.
+
+행렬곱과 attention은 `-O2`, 정렬과 런타임 가드는 `-O0`로 고정한다. 기존 Windows 도구 체인에서 최적화된 정렬 프로그램의 AOT 링크가 실패하는 조건을 유지했다. 재측정할 때는 `--case sorting --mode selected`처럼 범위를 지정할 수 있다. `--compare`를 생략하면 한 판만 측정한다. 기본값은 빌드 5회, 실행 7회다.
+
+### 병렬 줄 수 세기
+
 `examples/parallel_wc.csec`를 각 컴파일러로 한 번씩 `-O3` 빌드한다. 실행 파일 옆에 해당 판의 System.Native를 놓고 원본과 해시를 대조한다. Windows에서는 컴파일러 옆에 System.Native.lib도 필요하다.
 
 ```sh

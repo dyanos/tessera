@@ -4,13 +4,15 @@ The Windows AOT toolchain rejects LLVM target_mem emitted for optimized sorting,
 so that case uses -O0. Each build includes compiler startup and linking.
 """
 
+import argparse
 import ast
+import json
+import platform
 from pathlib import Path
 from statistics import median
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from bench_support import checked_runtime, digest, measure, runtime_environment
 
 
 def fixture(file, name):
@@ -73,41 +75,78 @@ def main(): Int {{
 """
 
 
-def timed(command):
-    start = perf_counter_ns()
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    elapsed = (perf_counter_ns() - start) / 1_000_000
-    if result.returncode:
-        raise RuntimeError((command, result.returncode, result.stdout.decode(errors="replace")))
-    return elapsed
-
-
-def benchmark(compiler, folder, name, count, source, flags, direct):
-    jobs = []
+def benchmark(compilers, folder, case, args):
+    name, count, source, flags, direct = case
     optimization = "-O0" if name in ("sorting", "guard") else "-O2"
     disabled = ["--no-dispatch"]
+    jobs = []
+    rows = []
     for mode, text, options in [("general", source, disabled), ("selected", source, flags), ("direct", direct, disabled)]:
+        if args.mode and mode not in args.mode:
+            continue
         path = folder / f"{name}_{mode}.t"
         path.write_text(text if name == "guard" else repeat(text, count), encoding="utf-8")
-        exe = path.with_suffix(".exe")
-        command = [compiler, optimization, "--emit-exe", *options, path, "-o", exe]
-        jobs.append((mode, command, exe, [], []))
-    for _ in range(5):
-        for _, command, exe, builds, _ in jobs:
+        for variant, compiler in compilers.items():
+            output = folder / variant
+            output.mkdir(exist_ok=True)
+            exe = output / path.with_suffix(".exe").name
+            command = [compiler, optimization, "--emit-exe", "--link-path", compiler.parent, *options, path, "-o", exe]
+            row = {"case": name, "opt": optimization, "iterations": count, "mode": mode, "variant": variant,
+                   "compile_ms": [], "process_ms": [], "peak_rss_bytes": []}
+            jobs.append((command, exe, runtime_environment(compiler, output), row))
+            rows.append(row)
+
+    for i in range(args.build_repeats + 1):
+        for command, exe, env, row in (jobs if i % 2 == 0 else reversed(jobs)):
             exe.unlink(missing_ok=True)
-            builds.append(timed(command))
-    for _, _, exe, _, _ in jobs:
-        timed([exe])
-    for _ in range(7):
-        for _, _, exe, _, runs in jobs:
-            runs.append(timed([exe]))
-    for mode, _, exe, builds, runs in jobs:
-        print(name, optimization, count, mode, f"{median(builds):.2f}", f"{median(runs):.2f}",
-              f"{min(runs):.2f}", f"{max(runs):.2f}", exe.stat().st_size, flush=True)
+            elapsed, _ = measure(command, env, False)
+            if i:
+                row["compile_ms"].append(elapsed)
+    for _, exe, _, row in jobs:
+        row["exe_bytes"] = exe.stat().st_size
+        row["runtime_sha256"] = checked_runtime(compilers[row["variant"]], exe.parent)
+    for i in range(args.repeats + 1):
+        for _, exe, env, row in (jobs if i % 2 == 0 else reversed(jobs)):
+            elapsed, peak = measure([exe], env, True, cwd=exe.parent)
+            if i:
+                row["process_ms"].append(elapsed)
+                row["peak_rss_bytes"].append(peak)
+    for row in rows:
+        builds = row["compile_ms"]
+        runs = row["process_ms"]
+        identity = [row["variant"]] if args.compare else []
+        print(name, optimization, count, row["mode"], *identity, f"{median(builds):.2f}", f"{median(runs):.2f}",
+              f"{min(runs):.2f}", f"{max(runs):.2f}", row["exe_bytes"], flush=True)
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare dispatch compilation and checked execution times.")
+    parser.add_argument("baseline", type=Path)
+    parser.add_argument("--compare", type=Path)
+    parser.add_argument("--repeats", type=int, default=7)
+    parser.add_argument("--build-repeats", type=int, default=5)
+    parser.add_argument("--case", choices=[case[0] for case in cases()], action="append")
+    parser.add_argument("--mode", choices=["general", "selected", "direct"], action="append")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if min(args.repeats, args.build_repeats) < 1:
+        parser.error("Both repeat counts must be positive")
+    compilers = {"baseline": args.baseline.resolve(strict=True)}
+    if args.compare:
+        compilers["candidate"] = args.compare.resolve(strict=True)
+    report = {"platform": platform.platform(), "cpu": platform.processor(), "warmups": 1,
+              "compiler_sha256": {name: digest(path) for name, path in compilers.items()}, "cases": []}
+    variant = " variant" if args.compare else ""
+    print(f"case opt iterations mode{variant} compile_link_ms_median{args.build_repeats} "
+          f"process_ms_median{args.repeats} min_ms max_ms exe_bytes", flush=True)
+    with TemporaryDirectory() as tmp:
+        for case in cases():
+            if not args.case or case[0] in args.case:
+                report["cases"].extend(benchmark(compilers, Path(tmp), case, args))
+    if args.output:
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    print("case opt iterations mode compile_link_ms_median5 process_ms_median7 min_ms max_ms exe_bytes", flush=True)
-    with TemporaryDirectory() as tmp:
-        for case in cases():
-            benchmark(Path(sys.argv[1]).resolve(), Path(tmp), *case)
+    main()

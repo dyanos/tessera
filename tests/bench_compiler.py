@@ -1,76 +1,20 @@
 import argparse
-import hashlib
 import json
 import os
 import platform
-import signal
 import subprocess
 import sys
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from bench_support import ROOT, checked_runtime, digest, measure, runtime_environment
 
 
-ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [
     "tests/positive/00_smoke/002_basic_functions.csec",
     "selfhost/src/compiler.csec",
 ]
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def peak_working_set(process):
-    import ctypes
-
-    class Counters(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_uint32), ("faults", ctypes.c_uint32),
-                    ("peak", ctypes.c_size_t), ("remaining", ctypes.c_size_t * 7)]
-
-    counters = Counters()
-    query = ctypes.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
-    query.argtypes = [ctypes.c_void_p, ctypes.POINTER(Counters), ctypes.c_uint32]
-    if not query(int(process._handle), ctypes.byref(counters), ctypes.sizeof(counters)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return counters.peak
-
-
-def wait_unix(process):
-    def timeout(*_):
-        raise subprocess.TimeoutExpired(process.args, 120)
-
-    previous = signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(120)
-    try:
-        _, status, usage = os.wait4(process.pid, 0)
-        process.returncode = os.waitstatus_to_exitcode(status)
-        return usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
-
-
-def measure(command, env, rss):
-    start = perf_counter_ns()
-    with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.DEVNULL) as process:
-        try:
-            if os.name == "nt":
-                process.wait(timeout=120)
-                peak = None
-            else:
-                peak = wait_unix(process)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raise
-        elapsed = (perf_counter_ns() - start) / 1_000_000
-        if process.returncode:
-            raise subprocess.CalledProcessError(process.returncode, command)
-        if rss and os.name == "nt":
-            peak = peak_working_set(process)
-    return elapsed, peak
 
 
 def benchmark(compilers, source, output, args, cache=None):
@@ -190,7 +134,9 @@ def main():
                 subprocess.run([sys.executable, ROOT / "tests/compiler_session.py", compiler, SOURCES[0],
                                 program, stages, "--link"], cwd=ROOT, check=True, timeout=180,
                                stdout=subprocess.DEVNULL)
-                run = subprocess.run([program], cwd=folder, timeout=30, capture_output=True)
+                checked_runtime(compiler, folder)
+                run = subprocess.run([program], cwd=folder, timeout=30, capture_output=True,
+                                     env=runtime_environment(compiler, folder))
                 if run.returncode != 22:
                     raise RuntimeError(f"{name}: linked program returned {run.returncode} instead of 22")
                 profiles[name] = json.loads(stages.read_text(encoding="utf-8"))

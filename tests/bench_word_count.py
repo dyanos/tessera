@@ -7,53 +7,30 @@ import subprocess
 import sys
 from pathlib import Path
 from statistics import median
-from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+from tempfile import TemporaryDirectory, TemporaryFile
 
-from bench_compiler import ROOT, digest, peak_working_set, wait_unix
-
-
-RUNTIME = {"win32": "System.Native.dll", "darwin": "libSystem.Native.dylib"}.get(sys.platform, "libSystem.Native.so")
+from bench_support import ROOT, checked_runtime, digest, measure, runtime_environment
 
 
 def build(compiler, folder):
     folder.mkdir()
-    runtime = (compiler.parent / RUNTIME).resolve(strict=True)
-    if os.name == "nt":
-        (compiler.parent / "System.Native.lib").resolve(strict=True)
+    env = runtime_environment(compiler, folder)
     executable = folder / ("parallel_wc.exe" if os.name == "nt" else "parallel_wc")
-    env = os.environ.copy()
-    search = {"win32": "PATH", "darwin": "DYLD_LIBRARY_PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
-    env[search] = os.pathsep.join([str(folder), str(compiler.parent), env.get(search, "")])
     subprocess.run([compiler, "-O3", "--emit-exe", "--link-path", compiler.parent,
                     "parallel_wc.csec", "-o", executable], cwd=folder.parent, env=env,
                    stdout=subprocess.DEVNULL, check=True, timeout=120)
-    local = folder / RUNTIME
-    if not local.exists():
-        shutil.copy2(runtime, local)
-    if digest(local) != digest(runtime):
-        raise RuntimeError(f"Unexpected runtime copied to {local}")
     return executable, env
 
 
-def measure(executable, env, args, expected):
+def count_lines(executable, env, args, expected):
     command = [executable, "../data.txt", str(args.threads), str(args.chunk_bytes)]
-    start = perf_counter_ns()
-    with subprocess.Popen(command, cwd=executable.parent, env=env, stdout=subprocess.PIPE) as process:
-        try:
-            if os.name == "nt":
-                process.wait(timeout=120)
-                peak = peak_working_set(process)
-            else:
-                peak = wait_unix(process)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            raise
-        elapsed = (perf_counter_ns() - start) / 1e9
-        output = process.stdout.read().strip()
-        if process.returncode or output != f"{expected} ../data.txt".encode():
-            raise RuntimeError(f"{executable}: exit {process.returncode}, expected {expected} lines, got {output!r}")
-    return elapsed, peak
+    with TemporaryFile() as output:
+        elapsed, peak = measure(command, env, True, cwd=executable.parent, stdout=output)
+        output.seek(0)
+        result = output.read().strip()
+        if result != f"{expected} ../data.txt".encode():
+            raise RuntimeError(f"{executable}: expected {expected} lines, got {result!r}")
+    return elapsed / 1000, peak
 
 
 def benchmark(args, folder):
@@ -75,11 +52,11 @@ def benchmark(args, folder):
         compiler = path.resolve(strict=True)
         jobs[name] = build(compiler, folder / name)
         report["variants"][name] = {"compiler": str(compiler), "compiler_sha256": digest(compiler),
-                                    "runtime_sha256": digest(folder / name / RUNTIME),
+                                    "runtime_sha256": checked_runtime(compiler, folder / name),
                                     "seconds": [], "peak_rss_bytes": []}
     for i in range(args.repeats + 1):
         for name in (jobs if i % 2 == 0 else reversed(jobs)):
-            elapsed, peak = measure(*jobs[name], args, lines)
+            elapsed, peak = count_lines(*jobs[name], args, lines)
             if i:
                 report["variants"][name]["seconds"].append(elapsed)
                 report["variants"][name]["peak_rss_bytes"].append(peak)

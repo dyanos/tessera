@@ -20,16 +20,13 @@ The C++ compiler is implemented first. The self-host compiler follows (section 9
 
 ## 1. Where it fits
 
-Current pipeline (`src/main.cpp`):
+The native driver in `src/compiler_driver.cpp` and the self-hosted driver in
+`selfhost/src/bootstrap.csec` use the same passes. Each invocation owns its
+macro registry, expansion state and procedural macro JIT.
 
 ```
-expandImports (text) → Lexer → Parser → lowerSugar → … → TypeChecker → codegen
-```
-
-New pipeline:
-
-```
-expandImports (text; records `import macro` modules)
+expandImports (records `import macro` modules)
+  → prepareProcMacros     register typed macros and load procedural macros
   → Lexer
   → MacroCollector        collect `macro` definitions, drop their tokens            (§3)
   → Parser                expands `name!(…)` / macro attributes in place, on tokens (§4, §6)
@@ -328,8 +325,9 @@ the request's LLVM contexts. On completion or error, engines are destroyed befor
 
 1. `expandImports` handles `import macro m;` / `import macro "path.t";` by recording the module path
    instead of inlining it.
-2. Before parsing the user program, the compiler runs itself:
-   `tess --proc-macro-module --emit-ir -o <cache>/<stem>-<hash>.ll m.t`. With
+2. Typed macros are registered in memory without creating a cache directory.
+   On a procedural macro cache miss the compiler runs itself with
+   `tess --proc-macro-module --emit-ir -o <cache>/<temporary> m.t`. With
    `--proc-macro-module` the compiler parses the module once, finds the `[@Macro]`,
    `[@AttributeMacro]` and `[@DeriveMacro("Name")]` functions, and appends
    `def __tess_macro_<f>(args: Long, item: Long): Long` wrappers plus
@@ -337,7 +335,7 @@ the request's LLVM contexts. On completion or error, engines are destroyed befor
    covers the expanded source, transitive imports, library search paths, driver options and compiler
    file identities. The child inherits explicit library roots. It writes a unique temporary file in
    `$CSEC_CACHE` or `.tess-cache/` next to the main file. A successful build publishes the complete
-   IR by renaming that file. A failed build prints the child log and removes its temporary files.
+   IR by renaming that file to `<stem>-<hash>.ll`. A failed build prints the child log and removes its temporary files.
 3. The IR is loaded into an MCJIT engine (as `--run-ir` does) with runtime symbols resolved from the
    loaded `System.Native` library and `tess_ts_*` from the compiler. `__tess_macro_list` registers the
    macros.
@@ -386,7 +384,7 @@ refer to names visible at the call site, like Rust's `proc_macro` crates.
 | Collector, matcher, transcriber, built-ins, `--expand` printer | `src/macro_expander.{h,cpp}` |
 | Splicing, fragment parser, attribute/derive | `src/macro_parser.cpp`; hooks in `parser.cpp`, `Expression.cpp`, `Statement.cpp`, `Token.cpp` |
 | Hygiene pass | `src/macro_hygiene.{h,cpp}`; `Type` friend in `type.h`; `ParameterNode::externalName`; `default_arguments.cpp` |
-| Proc macros | `src/macro_proc.{h,cpp}`, `src/main.cpp` (`import macro`, child build, cache, options) |
+| Proc macros | `src/macro_proc.{h,cpp}`, `src/compiler_services.cpp` (imports, child build and cache), `src/compiler_options.cpp` (driver options) |
 | Library | `lib/std/macro.csec` |
 | Tests | `tests/macros/**`, `tests/run_macros.ps1` |
 | Grammar sync | `docs/grammar.md`, `docs/syntax.md`, `LANGUAGE_SPEC.md` §20, `syntax.pegjs`, tmLanguage, vim, editor `docs.rs` |
