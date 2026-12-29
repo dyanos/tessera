@@ -250,9 +250,15 @@ C API 검사에서는 파일명이 같은 두 요청에 서로 다른 라이브�
 
 ### 운영체제별 CI
 
-[전체 검증 실행 기록](https://github.com/dyanos/tessera/actions/runs/52506713832)은 `c07d2bd`의 결과다. 아래 항목은 같은 커밋에서 완료된 실행만 집계했다.
+세 커밋을 네 환경에서 검증했다. 커밋을 선택하면 전체 실행 기록이, 통과 표시를 선택하면 해당 작업의 로그가 열린다. `7e6e5e2`에 LLVM 초기화 통합과 요청별 진단 처리가 포함됐다.
 
-| 환경 | 검사 결과 |
-|---|---|
-| [Windows x64](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029882) | 부트스트랩 4단계와 실행 비교 377건 통과 |
-| [Linux x86-64](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029905) | 부트스트랩 4단계와 실행 비교 377건 통과 |
+| 환경 | [`c07d2bd`](https://github.com/dyanos/tessera/actions/runs/52506713832) | [`62842ae`](https://github.com/dyanos/tessera/actions/runs/52517746538) | [`7e6e5e2`](https://github.com/dyanos/tessera/actions/runs/52522327968) | 드라이버별 추가 입력 |
+|---|---|---|---|---:|
+| Windows x64 | [통과](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029882) | [통과](https://github.com/dyanos/tessera/actions/runs/52517746538/job/162479125347) | [통과](https://github.com/dyanos/tessera/actions/runs/52522327968/job/162494619095) | 625 |
+| Linux x86-64 | [통과](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029905) | [통과](https://github.com/dyanos/tessera/actions/runs/52517746538/job/162479124725) | [통과](https://github.com/dyanos/tessera/actions/runs/52522327968/job/162494619589) | 624 |
+| macOS Intel | [통과](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029597) | [통과](https://github.com/dyanos/tessera/actions/runs/52517746538/job/162479125080) | [통과](https://github.com/dyanos/tessera/actions/runs/52522327968/job/162494619614) | 624 |
+| macOS Apple Silicon | [통과](https://github.com/dyanos/tessera/actions/runs/52506713832/job/162442029880) | [통과](https://github.com/dyanos/tessera/actions/runs/52517746538/job/162479125110) | [통과](https://github.com/dyanos/tessera/actions/runs/52522327968/job/162575625445) | 624 |
+
+- 모든 환경에서 각 부트스트랩 단계가 897건을 통과했다. stage4와 네이티브는 JIT `-O0`·`-O2` 및 AOT `-O2`로 377건의 실행 결과가 일치했다. 확장 검사는 [운영체제별 네이티브 예제](../tests/run_extended_parity.py)가 Windows에서 2개, Unix에서 1개여서 입력 수가 다르다.
+- `62842ae`와 `7e6e5e2`에서는 각 환경에서 독립 IR 51건도 실행했다. Windows CI는 핫 리로드를 두 드라이버에서 각각 20건 검사했다. Windows의 기본 스위트는 로컬에서 실행했고, Linux와 macOS에서는 CI에 포함했다. XPC 샌드박스 검사는 macOS 두 환경에서 실행했다.
+- `7e6e5e2`의 Apple Silicon 작업은 GitHub 실행기 용량 부족으로 시작 전에 취소됐다. 같은 커밋에서 해당 작업만 재실행해 통과했다.
