@@ -154,8 +154,10 @@ std::string locationText(int expandedLine) {
 struct Sort {
     bool isBool = false;
     unsigned width = 0;
+    bool isFP = false;
     bool supported() const { return isBool || width > 0; }
-    bool operator==(const Sort& o) const { return isBool == o.isBool && width == o.width; }
+    bool isInteger() const { return width && !isFP; }
+    bool operator==(const Sort& o) const { return isBool == o.isBool && width == o.width && isFP == o.isFP; }
 };
 
 Sort sortOf(const Type* type) {
@@ -167,6 +169,8 @@ Sort sortOf(const Type* type) {
     if (!type->isBasicType()) return {};
     const std::string& name = type->getName();
     if (name == "Bool" || name == "Boolean") return {true, 0};
+    if (name == "Float") return {false, 32, true};
+    if (type->isDoubleTy()) return {false, 64, true};
     if (name == "Int") return {false, 32};
     if (name == "Long" || name == "Natural" || name == "Integer") return {false, 64};
     if (name == "Short") return {false, 16};
@@ -176,6 +180,7 @@ Sort sortOf(const Type* type) {
 
 std::string sortName(const Sort& sort) {
     if (sort.isBool) return "Bool";
+    if (sort.isFP) return sort.width == 32 ? "Float" : "Double";
     switch (sort.width) {
         case 8: return "Byte";
         case 16: return "Short";
@@ -337,7 +342,7 @@ public:
         if (function.contracts && !function.contracts->decreases.empty()) {
             for (auto& clause : function.contracts->decreases) {
                 Val d = evalContract(clause.expression.get(), start, true);
-                if (!d.known() || d.sort.isBool) {
+                if (!d.known() || !d.sort.isInteger()) {
                     note(clause.line, "'decreases " + clause.text + "' uses values the verifier does not model");
                     entryMeasures.clear();
                     break;
@@ -489,6 +494,7 @@ private:
     z3::expr fresh(const Sort& sort, const std::string& hint, bool bounded = true) {
         const std::string name = hint + "!" + std::to_string(freshCounter++);
         if (sort.isBool) return ctx.bool_const(name.c_str());
+        if (sort.isFP) return ctx.constant(name.c_str(), z3SortOf(sort));
         if (!intMode()) return ctx.bv_const(name.c_str(), sort.width);
         z3::expr value = ctx.int_const(name.c_str());
         if (bounded) background.push_back(inRange(value, sort.width));  // every value of a type lies in its range
@@ -497,6 +503,7 @@ private:
 
     z3::sort z3SortOf(const Sort& sort) {
         if (sort.isBool) return ctx.bool_sort();
+        if (sort.isFP) return sort.width == 32 ? ctx.fpa_sort<32>() : ctx.fpa_sort<64>();
         if (!intMode()) return ctx.bv_sort(sort.width);
         return ctx.int_sort();
     }
@@ -525,6 +532,7 @@ private:
     std::string valueText(const z3::model& model, const z3::expr& e, const Sort& sort) {
         z3::expr v = model.eval(e, true);
         if (sort.isBool) return v.is_true() ? "true" : "false";
+        if (v.is_fpa()) return v.to_string();
         if (v.is_int()) {
             int64_t value = 0;
             return v.is_numeral_i64(value) ? std::to_string(value) : v.to_string();
@@ -609,9 +617,11 @@ private:
     }
 
     Val unknownOf(ASTNode* node, const std::string& what) {
-        unsupported(what);
         auto type = node ? node->getType() : nullptr;
-        return unknown(sortOf(type.get()), "unknown");
+        const Sort sort = sortOf(type.get());
+        if (sort.isFP) error(currentLine, "unsupported floating-point expression: " + what);
+        else unsupported(what);
+        return unknown(sort, "unknown");
     }
 
     z3::expr widen(const Val& v, unsigned width) {
@@ -619,17 +629,23 @@ private:
         return resize(*v.e, v.sort.width, width);
     }
 
-    // Converts an integer value to `sort` the way assignments and returns do (sign-extend/truncate).
     std::optional<z3::expr> convert(const Val& v, const Sort& sort) {
+        if (sort.isFP && !v.known()) error(currentLine, "unsupported floating-point value for " + sortName(sort));
         if (!v.known() || !sort.supported()) return std::nullopt;
+        if (v.sort == sort) return *v.e;
+        if (sort.isFP && v.sort.isFP) return z3::fpa_to_fpa(*v.e, z3SortOf(sort));
+        if (sort.isFP && v.sort.isInteger() && !intMode()) return z3::sbv_to_fpa(*v.e, z3SortOf(sort));
+        if (sort.isFP || v.sort.isFP) {
+            error(currentLine, "unsupported floating-point conversion from " + sortName(v.sort) + " to " + sortName(sort));
+            return std::nullopt;
+        }
         if (sort.isBool != v.sort.isBool) return std::nullopt;
-        if (sort.isBool || v.sort.width == sort.width) return *v.e;
         return resize(*v.e, v.sort.width, sort.width);
     }
 
     // Converting to a narrower type must keep the value (integer encoding) -- it would wrap otherwise.
     void checkNarrowing(const State& s, const Val& v, const Sort& sort, const std::string& what) {
-        if (contractMode || !intMode() || !v.known() || v.sort.isBool || !sort.supported() || sort.isBool) return;
+        if (contractMode || !intMode() || !v.known() || !v.sort.isInteger() || !sort.isInteger()) return;
         if (sort.width >= v.sort.width) return;
         sideCheck(s, ctx.bool_val(true), inRange(*v.e, sort.width),
                   what + " may not fit in " + sortName(sort) + " (the value would wrap around)");
@@ -707,6 +723,11 @@ private:
         auto type = value.getType();
         const Sort sort = sortOf(type.get());
         if (value.valueType == TokenType::BOOLEAN_LITERAL) return boolVal(ctx.bool_val(value.value == "true"));
+        if (value.valueType == TokenType::FLOAT_LITERAL || value.valueType == TokenType::EXPONENTIAL_LITERAL) {
+            if (value.valueType == TokenType::FLOAT_LITERAL || (sort.isFP && sort.width == 32))
+                return {{false, 32, true}, ctx.fpa_val(std::strtof(value.value.c_str(), nullptr))};
+            return {{false, 64, true}, ctx.fpa_val(std::strtod(value.value.c_str(), nullptr))};
+        }
         if (value.valueType == TokenType::CHAR_LITERAL) {
             unsigned char ch = 0;
             const std::string& t = value.value;
@@ -728,7 +749,7 @@ private:
         }
         if (value.valueType == TokenType::INTEGER_LITERAL || value.valueType == TokenType::HEX_LITERAL ||
             value.valueType == TokenType::BINARY_LITERAL || value.valueType == TokenType::OCTAL_LITERAL) {
-            if (!sort.supported() || sort.isBool) return {};
+            if (!sort.isInteger()) return unknownOf(&value, "integer literal " + value.value);
             const IntegerLiteral literal(value.valueType, value.value);
             errno = 0;
             const unsigned long long parsed = std::strtoull(literal.digits, nullptr, literal.base);
@@ -755,6 +776,31 @@ private:
         check(guarded, property, currentLine, message, asError);
     }
 
+    Sort commonFP(const Sort& a, const Sort& b) {
+        return {false, (a.isFP && a.width == 64) || (b.isFP && b.width == 64) ? 64u : 32u, true};
+    }
+
+    Val evalFP(const std::string& op, const Val& left, const Val& right, Sort resultSort) {
+        const Sort sort = commonFP(left.sort, right.sort);
+        auto x = convert(left, sort);
+        auto y = convert(right, sort);
+        if (!x || !y) return unknown(resultSort, "fp");
+        const auto& a = *x;
+        const auto& b = *y;
+        if (op == "==") return boolVal(z3::fp_eq(a, b));
+        if (op == "!=") return boolVal(a < b || a > b);
+        if (op == "<") return boolVal(a < b);
+        if (op == "<=") return boolVal(a <= b);
+        if (op == ">") return boolVal(a > b);
+        if (op == ">=") return boolVal(a >= b);
+        if (op == "+") return {sort, a + b};
+        if (op == "-") return {sort, a - b};
+        if (op == "*") return {sort, a * b};
+        if (op == "/") return {sort, a / b};
+        error(currentLine, "unsupported floating-point operator '" + op + "'");
+        return unknown(resultSort, "fp");
+    }
+
     Val evalBinary(BinaryExpressionNode& node, State& s) {
         const std::string& op = node.op;
         // Short-circuit: the right side's checks only apply where it is evaluated.
@@ -773,7 +819,12 @@ private:
         Val right = eval(node.right.get(), s);
         auto resultType = node.getType();
         const Sort resultSort = sortOf(resultType.get());
-        if (!left.known() || !right.known()) return unknown(resultSort, "value");
+        if (!left.known() || !right.known()) {
+            if (left.sort.isFP || right.sort.isFP || resultSort.isFP)
+                error(currentLine, "unsupported floating-point operands in " + exprText(&node));
+            return unknown(resultSort, "value");
+        }
+        if (left.sort.isFP || right.sort.isFP) return evalFP(op, left, right, resultSort);
 
         if (left.sort.isBool && right.sort.isBool) {
             if (op == "==" || op == "iff") return boolVal(*left.e == *right.e);
@@ -796,7 +847,7 @@ private:
         if (op == ">") return boolVal(a > b);
         if (op == ">=") return boolVal(a >= b);
 
-        const unsigned width = resultSort.supported() && !resultSort.isBool ? resultSort.width : common;
+        const unsigned width = resultSort.isInteger() ? resultSort.width : common;
         const z3::expr x = resize(a, common, width);
         const z3::expr y = resize(b, common, width);
         const bool wrapReport = !contractMode && !intMode() && verifierOptions().reportOverflow;
@@ -848,6 +899,10 @@ private:
         if (!v.known()) return unknownOf(&node, "expression '" + exprText(&node) + "'");
         if (node.op == "!" && v.sort.isBool) return boolVal(!*v.e);
         if (node.op == "+" && !v.sort.isBool) return v;
+        if (v.sort.isFP) {
+            if (node.op == "-") return {v.sort, -*v.e};
+            return unknownOf(&node, "unary operator '" + node.op + "'");
+        }
         if (node.op == "-" && !v.sort.isBool) {
             if (!contractMode && (intMode() || verifierOptions().reportOverflow)) {
                 sideCheck(s, ctx.bool_val(true), *v.e != num(minOf(v.sort.width), v.sort.width),
@@ -878,6 +933,13 @@ private:
         Val b = eval(elseExpr, elseState);
         if (!a.known() || !b.known() || a.sort.isBool != b.sort.isBool) return unknownOf(&node, "if-expression");
         if (a.sort.isBool) return boolVal(z3::ite(*c.e, *a.e, *b.e));
+        if (a.sort.isFP || b.sort.isFP) {
+            const Sort sort = commonFP(a.sort, b.sort);
+            auto x = convert(a, sort);
+            auto y = convert(b, sort);
+            if (!x || !y) return unknown(sort, "if");
+            return {sort, z3::ite(*c.e, *x, *y)};
+        }
         const unsigned width = a.sort.width > b.sort.width ? a.sort.width : b.sort.width;
         return intVal(z3::ite(*c.e, widen(a, width), widen(b, width)), width);
     }
@@ -1062,12 +1124,20 @@ private:
                 preserving = true;
             }
         }
+        const bool fpArgument = std::any_of(arguments.begin(), arguments.end(), [](const Val& v) { return v.sort.isFP; });
         if (!callee) {
             havocMutableArguments(call.arguments, s);
+            if (!resultSort.isFP && (contractMode || resultSort.supported()) && fpArgument) {
+                error(currentLine, "unsupported floating-point call to '" + call.functionName + "'");
+                return unknown(resultSort, call.functionName);
+            }
             return unknownOf(&call, "call to '" + call.functionName + "'");
         }
         if (verifierOptions().verifyFrame) definitions.dependencies[&function].insert(callee);
         if (callee->returnType) resultSort = sortOf(callee->returnType.get());
+        if (!callee->isSpecification && (!callee->contracts || callee->contracts->ensuresClauses.empty()) &&
+            (resultSort.isFP || (resultSort.supported() && fpArgument)))
+            error(currentLine, "unsupported floating-point call without a postcondition: '" + call.functionName + "'");
         if (clauseDepth == 0) checkRecursiveCall(call, *callee, arguments, s);
         Val result = callee->isSpecification && !callee->isLemma ? specificationValue(*callee, arguments, s)
                                                                   : unknown(resultSort, call.functionName);
@@ -1172,7 +1242,7 @@ private:
         std::vector<z3::expr> next;
         for (auto& clause : callee.contracts->decreases) {
             Val d = evalContract(clause.expression.get(), calleeState);
-            if (!d.known() || d.sort.isBool) return;
+            if (!d.known() || !d.sort.isInteger()) return;
             next.push_back(widen(d, 64));
         }
         std::string measures;
@@ -1363,7 +1433,12 @@ private:
         if (auto* postfix = dynamic_cast<PostfixExpressionNode*>(statement)) {
             if (auto* target = dynamic_cast<IdentifierNode*>(postfix->expression.get())) {
                 Val current = eval(target, s);
-                if (current.known() && !current.sort.isBool) {
+                if (current.known() && current.sort.isFP) {
+                    const auto one = current.sort.width == 32 ? ctx.fpa_val(1.0f) : ctx.fpa_val(1.0);
+                    assign(s, target->value, {current.sort, postfix->op == "++" ? *current.e + one : *current.e - one});
+                    return {s};
+                }
+                if (current.known() && current.sort.isInteger()) {
                     const z3::expr one = num(1, current.sort.width);
                     const z3::expr next = postfix->op == "++" ? *current.e + one : *current.e - one;
                     checkRange(s, ctx.bool_val(true), next, current.sort.width, exprText(statement));
@@ -1544,7 +1619,7 @@ private:
             auto& clause = contracts->decreases.front();
             measureText = clause.text;
             Val d = evalContract(clause.expression.get(), bodyState, true);
-            if (d.known() && !d.sort.isBool) {
+            if (d.known() && d.sort.isInteger()) {
                 measure = widen(d, 64);
                 check(bodyState, *measure >= num(0, 64), clause.line,
                       "'decreases " + clause.text + "' may be negative at the start of an iteration");
@@ -1570,7 +1645,7 @@ private:
                 }
                 if (measure) {
                     Val d = evalContract(contracts->decreases.front().expression.get(), end);
-                    if (d.known() && !d.sort.isBool) {
+                    if (d.known() && d.sort.isInteger()) {
                         check(end, widen(d, 64) < *measure, contracts->decreases.front().line,
                               "'decreases " + measureText + "' may not decrease in an iteration (the loop may not terminate)");
                     }
@@ -1592,7 +1667,7 @@ private:
         if (!range) return {s};
         Val first = eval(range->startExpr.get(), s);
         Val last = eval(range->endExpr.get(), s);
-        if (!first.known() || first.sort.isBool || !last.known() || last.sort.isBool) {
+        if (!first.known() || !first.sort.isInteger() || !last.known() || !last.sort.isInteger()) {
             std::set<std::string> modified;
             collectAssigned(loop.body.get(), modified);
             havoc(s, modified);
@@ -1684,7 +1759,7 @@ private:
         std::optional<z3::expr> measure;
         if (contracts && !contracts->decreases.empty()) {
             Val d = evalContract(contracts->decreases.front().expression.get(), bodyState, true);
-            if (d.known() && !d.sort.isBool) {
+            if (d.known() && d.sort.isInteger()) {
                 measure = widen(d, 64);
                 check(bodyState, *measure >= num(0, 64), contracts->decreases.front().line,
                       "'decreases " + contracts->decreases.front().text + "' may be negative at the start of an iteration");
@@ -1711,7 +1786,7 @@ private:
                 }
                 if (measure) {
                     Val d = evalContract(contracts->decreases.front().expression.get(), end);
-                    if (d.known() && !d.sort.isBool) {
+                    if (d.known() && d.sort.isInteger()) {
                         check(end, widen(d, 64) < *measure, contracts->decreases.front().line,
                               "'decreases " + contracts->decreases.front().text + "' may not decrease in an iteration (the loop may not terminate)");
                     }

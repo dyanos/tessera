@@ -150,11 +150,13 @@ llvm::Value* coerceValueForString(CodeGenerator& cg, llvm::Value* value, const T
             "str.bool.call");
     }
     if (type->isFloatTy() || type->isDoubleTy()) {
+        if (value->getType()->isFloatTy()) {
+            return cg.builder.CreateCall(
+                getOrCreateRuntimeFunction("csec_to_string_float", i8PtrTy, {value->getType()}),
+                {value}, "str.float.call");
+        }
         llvm::Value* doubleValue = value->getType()->isDoubleTy()
-            ? value
-            : (value->getType()->isFloatTy()
-                ? cg.builder.CreateFPExt(value, f64Ty, "str.fpext")
-                : cg.builder.CreateSIToFP(value, f64Ty, "str.sitofp"));
+            ? value : cg.builder.CreateSIToFP(value, f64Ty, "str.sitofp");
         return cg.builder.CreateCall(
             getOrCreateRuntimeFunction("csec_to_string_double", i8PtrTy, {f64Ty}),
             {doubleValue},

@@ -1036,7 +1036,7 @@ joins patterns that bind nothing. A match on an enum must handle every variant, 
 inside nested patterns: `Both(Some(_), None) is not handled` names a missing case.
 Enums may be generic (`enum Tree<T> { Leaf, Node(left: Tree<T>, value: T, right: Tree<T>) }`)
 and recursive, may declare methods after the variants (`def size(): Int = this match {...}`),
-and get a `toString()` (`Rect(2.000000, 3.000000)`) used by `println` and string `+`.
+and get a `toString()` (`Rect(2, 3)`) used by `println` and string `+`.
 Enum values are immutable and copied freely; enums without data compare with `==`.
 
 Write `T?` for `Option<T>` in a type annotation. For example, an empty slot

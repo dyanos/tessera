@@ -168,12 +168,13 @@ std::string capturedAssignment(LambdaExpressionNode& lambda) {
 
 const char* kFormatPrelude = R"TESSERA(
 external def csec_format_i64(value: Long, spec: String): String;
+external def csec_format_float(value: Float, spec: String): String;
 external def csec_format_double(value: Double, spec: String): String;
 external def csec_format_string(value: String, spec: String): String;
 def __fmt(value: Int, spec: String): String = csec_format_i64(value, spec)
 def __fmt(value: Long, spec: String): String = csec_format_i64(value, spec)
 def __fmt(value: Double, spec: String): String = csec_format_double(value, spec)
-def __fmt(value: Float, spec: String): String = csec_format_double(value, spec)
+def __fmt(value: Float, spec: String): String = csec_format_float(value, spec)
 def __fmt(value: String, spec: String): String = csec_format_string(value, spec)
 def __fmt(value: Bool, spec: String): String = csec_format_string("" + value, spec)
 def __fmt(value: Char, spec: String): String = csec_format_string("" + value, spec)

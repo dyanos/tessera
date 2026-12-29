@@ -23,6 +23,7 @@
 external def csec_json_parse(text: String): Long;
 external def csec_json_parse_strict(text: String): Long;
 external def csec_json_matches(doc: Long, path: String, typeName: String): Int;
+external def csec_json_put_float(doc: Long, path: String, value: Float): Int;
 external def csec_json_put_double(doc: Long, path: String, value: Double): Int;
 external def csec_json_put_string(doc: Long, path: String, value: String): Int;
 external def csec_json_last_error(): String;
@@ -35,6 +36,7 @@ external def csec_json_has(doc: Long, path: String): Int;
 external def csec_json_type(doc: Long, path: String): String;
 external def csec_json_get_string(doc: Long, path: String): String;
 external def csec_json_get_long(doc: Long, path: String, fallback: Long): Long;
+external def csec_json_get_float(doc: Long, path: String, fallback: Float): Float;
 external def csec_json_get_double(doc: Long, path: String, fallback: Double): Double;
 external def csec_json_get_bool(doc: Long, path: String, fallback: Int): Int;
 external def csec_json_length(doc: Long, path: String): Long;
@@ -74,7 +76,7 @@ struct Json(h: Long) {
     def putString(path: String, value: String): Boolean = csec_json_put_string(h, path, value) != 0
     def putInt(path: String, value: Int): Boolean = csec_json_set_long(h, path, value) != 0
     def putLong(path: String, value: Long): Boolean = csec_json_set_long(h, path, value) != 0
-    def putFloat(path: String, value: Float): Boolean = csec_json_put_double(h, path, value) != 0
+    def putFloat(path: String, value: Float): Boolean = csec_json_put_float(h, path, value) != 0
     def putDouble(path: String, value: Double): Boolean = csec_json_put_double(h, path, value) != 0
     def putBoolean(path: String, value: Boolean): Boolean = csec_json_set_bool(h, path, jsonFlag(value)) != 0
 
@@ -88,7 +90,9 @@ struct Json(h: Long) {
     def getString(): String = csec_json_get_string(h, "")
     def getLong(path: String): Long = csec_json_get_long(h, path, 0)
     def getLong(path: String, fallback: Long): Long = csec_json_get_long(h, path, fallback)
+    def getFloat(path: String): Float = csec_json_get_float(h, path, 0.0e0)
     def getDouble(path: String): Double = csec_json_get_double(h, path, 0.0e0)
+    def getFloat(path: String, fallback: Float): Float = csec_json_get_float(h, path, fallback)
     def getDouble(path: String, fallback: Double): Double = csec_json_get_double(h, path, fallback)
     def getBool(path: String): Boolean = csec_json_get_bool(h, path, 0) != 0
     def getBool(path: String, fallback: Boolean): Boolean = csec_json_get_bool(h, path, jsonFlag(fallback)) != 0

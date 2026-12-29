@@ -49,7 +49,7 @@ def main(): Int {
     val limits = parseJsonStrict("[1e-60,3.4028234663852886e38,-1e-45,1e-308,1.0000000596046448]");
     if (limits.matches("[0]", "Float") || !limits.matches("[1]", "Float")) { return 30; }
     if (!limits.matches("[2]", "Float") || !limits.matches("[3]", "Double")) { return 31; }
-    if (limits.matches("[4]", "Float")) { return 32; }
+    if (!limits.matches("[4]", "Float") || limits.getFloat("[4]") != 1.00000011920928955078125f) { return 32; }
     limits.free();
     return 0;
 }

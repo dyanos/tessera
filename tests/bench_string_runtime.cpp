@@ -33,7 +33,7 @@ int main() {
         std::strcmp(semanticUpper, "AZ-9") == 0 &&
         std::strcmp(semanticLower, "az-9") == 0 &&
         std::strcmp(semanticInteger, "-1234567890123456789") == 0 &&
-        std::strcmp(semanticDecimal, "1.500000") == 0;
+        std::strcmp(semanticDecimal, "1.5") == 0;
     std::free(semanticTrim);
     std::free(semanticUpper);
     std::free(semanticLower);

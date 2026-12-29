@@ -809,6 +809,7 @@ int csec_generate_llvm_module_into(const char* tokens, long long builder) {
         "declare i8 @csec_read_char()\n"
         "declare i32 @csec_read_int()\n"
         "declare double @csec_read_double()\n"
+        "declare void @csec_print_float(float)\n"
         "declare void @csec_print_double(double)\n"
         "declare void @csec_print_bool(i32)\n"
         "declare void @csec_print_char(i8)\n"

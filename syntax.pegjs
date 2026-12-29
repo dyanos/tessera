@@ -473,7 +473,7 @@ Interpolation
   = "${" _ Expression (":" FormatSpec)? _ "}"   // plain (non-u) strings only
 
 FormatSpec
-  = (. [<>^] / [<>^])? [+ ]? [0-9]* ("." [0-9]+)? [dxXobfFeEgGs%]?
+  = (. [<>^] / [<>^])? [+ ]? [0-9]* ("." [0-9]+)? [dxXobfFeEgGrs%]?
 
 RegexLiteral
   = [rR] "\"" (!"\"" .)* "\""

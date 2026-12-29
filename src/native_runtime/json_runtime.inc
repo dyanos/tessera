@@ -446,12 +446,7 @@ std::string toText(const Value& value, int indent) {
 
 std::string numberText(double number) {
     if (!(number == number) || number > 1.7976931348623157e308 || number < -1.7976931348623157e308) return "null";
-    char buffer[40];
-    for (int precision = 15; precision <= 17; ++precision) {
-        std::snprintf(buffer, sizeof(buffer), "%.*g", precision, number);
-        if (std::strtod(buffer, nullptr) == number) break;
-    }
-    return buffer;
+    return csecShortest(number);
 }
 
 // ---- Paths ----
@@ -682,11 +677,8 @@ int csec_json_matches(long long handle, const char* path, const char* typeName) 
         return csec_json::readNumber(node->text, value);
     }
     if (type == "Float") {
-        double wide;
-        float rounded;
-        return csec_json::readNumber(node->text, wide) &&
-            std::abs(wide) <= (std::numeric_limits<float>::max)() &&
-            csec_json::readNumber(node->text, rounded) && static_cast<float>(wide) == rounded;
+        float value;
+        return csec_json::readNumber(node->text, value) && std::isfinite(value);
     }
     if (type == "Double" || type == "Real") {
         double value;
@@ -775,17 +767,30 @@ long long csec_json_get_long(long long handle, const char* path, long long fallb
     return static_cast<long long>(number);
 }
 
-double csec_json_get_double(long long handle, const char* path, double fallback) {
+extern "C++" {
+template<class T>
+static T csecJsonGetNumber(long long handle, const char* path, T fallback) {
     using csec_json::Value;
     auto node = csec_json::at(handle, path);
     if (!node) return fallback;
-    if (node->kind == Value::Bool) return node->flag ? 1.0 : 0.0;
+    if (node->kind == Value::Bool) return static_cast<T>(node->flag);
     if (node->kind != Value::Number && node->kind != Value::String) return fallback;
-    double exact;
-    if (node->kind == Value::Number && csec_json::readNumber(node->text, exact)) return exact;
+    T number;
+    if (csec_json::readNumber(node->text, number)) return number;
+    const char* text = node->text.c_str();
     char* stop = nullptr;
-    const double number = std::strtod(node->text.c_str(), &stop);
-    return stop == node->text.c_str() || *stop != '\0' ? fallback : number;
+    if constexpr (std::is_same_v<T, float>) number = std::strtof(text, &stop);
+    else number = std::strtod(text, &stop);
+    return stop == text || *stop != '\0' ? fallback : number;
+}
+}
+
+float csec_json_get_float(long long handle, const char* path, float fallback) {
+    return csecJsonGetNumber(handle, path, fallback);
+}
+
+double csec_json_get_double(long long handle, const char* path, double fallback) {
+    return csecJsonGetNumber(handle, path, fallback);
 }
 
 int csec_json_get_bool(long long handle, const char* path, int fallback) {
@@ -835,21 +840,27 @@ int csec_json_put_string(long long handle, const char* path, const char* value) 
     return csec_json_set_string(handle, path, value);
 }
 
-int csec_json_put_double(long long handle, const char* path, double value) {
+extern "C++" {
+template<class T>
+static int csecJsonPutNumber(long long handle, const char* path, T value) {
     if (!std::isfinite(value)) {
         csec_json::setError("non-finite JSON number");
         return 0;
     }
-    char buffer[64];
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-    if (result.ec != std::errc{}) {
-        csec_json::setError("cannot format JSON number");
-        return 0;
-    }
     csec_json::Value v;
     v.kind = csec_json::Value::Number;
-    v.text.assign(buffer, result.ptr);
+    v.text = csecShortest(value);
+    if (v.text.empty()) return 0;
     return csec_json::assign(handle, path, v);
+}
+}
+
+int csec_json_put_float(long long handle, const char* path, float value) {
+    return csecJsonPutNumber(handle, path, value);
+}
+
+int csec_json_put_double(long long handle, const char* path, double value) {
+    return csecJsonPutNumber(handle, path, value);
 }
 
 int csec_json_set_long(long long handle, const char* path, long long value) {

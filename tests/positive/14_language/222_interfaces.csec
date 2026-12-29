@@ -36,7 +36,7 @@ def main(): Int {
     var sum = 0.0;
     for (s <- shapes) { sum = sum + s.area(); }
     if (sum != 19.0) { return 2; }
-    if (shapes[0].describe() != "circle with area 3.000000") { return 3; }
+    if (shapes[0].describe() != "circle with area 3") { return 3; }
     if (shapes[1].describe() != "a square") { return 4; }
     val s: Shape = new Square(5.0);
     if (bigger(s, new Circle(1.0)).name() != "square") { return 5; }

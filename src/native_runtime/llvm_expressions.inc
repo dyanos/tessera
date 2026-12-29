@@ -1333,7 +1333,7 @@ static std::string csec_emit_f32_expression(const char* tokens, int start, int e
     if (csec_native_token_is(tokens, start, 'O', "-") && start + 1 < end) {
         const std::string value = resultName + ".value";
         return csec_emit_f32_expression(tokens, start + 1, end, value) +
-            "  " + resultName + " = fsub float 0.000000e+00, " + value + "\n";
+            "  " + resultName + " = fneg float " + value + "\n";
     }
     const int operation = csec_i32_top_level_operator(tokens, start, end);
     if (operation >= start) {
@@ -1457,7 +1457,7 @@ static std::string csec_emit_f64_expression(const char* tokens, int start, int e
         return csec_emit_f64_expression(tokens, start + 1, end, resultName);
     if (csec_native_token_is(tokens, start, 'O', "-") && start + 1 < end) {
         const std::string value = resultName + ".value";
-        return csec_emit_f64_expression(tokens, start + 1, end, value) + "  " + resultName + " = fsub double 0.000000e+00, " + value + "\n";
+        return csec_emit_f64_expression(tokens, start + 1, end, value) + "  " + resultName + " = fneg double " + value + "\n";
     }
     const int operation = csec_i32_top_level_operator(tokens, start, end);
     if (operation >= start) {
@@ -2081,8 +2081,7 @@ static std::string csec_emit_println_statement(const char* tokens, int start, in
         if (type == "Long") return csec_emit_i64_expression(tokens, first, close, value) +
             "  call void @csec_print_i64(i64 " + value + ")\n" + suffix;
         if (type == "Float") return csec_emit_f32_expression(tokens, first, close, value) +
-            "  " + value + ".wide = fpext float " + value + " to double\n" +
-            "  call void @csec_print_double(double " + value + ".wide)\n" + suffix;
+            "  call void @csec_print_float(float " + value + ")\n" + suffix;
         if (kind == 'F' || type == "Double") return csec_emit_f64_expression(tokens, first, close, value) +
             "  call void @csec_print_double(double " + value + ")\n" + suffix;
         if (kind == 'B' || type == "Boolean") return csec_emit_i1_expression(tokens, first, close, value) +

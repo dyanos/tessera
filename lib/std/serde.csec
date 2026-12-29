@@ -16,7 +16,6 @@ def serdeTokens(source: String): TokenStream {
 
 def serdeGet(t: String): String {
     if (t == "Int") { return "Long"; }
-    if (t == "Float") { return "Double"; }
     if (t == "Boolean") { return "Bool"; }
     return t;
 }

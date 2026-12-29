@@ -42,6 +42,6 @@ def main(): Int {
     if (describe(Number(-5)) != "negative" || describe(Number(5)) != "number") { return 3; }
     if (describe(Word("let")) != "keyword" || describe(Word("x")) != "word x") { return 4; }
     if (pairScore(Some(2), Some(3)) != 5 || pairScore(None, Some(3)) != -1) { return 5; }
-    if (Rect(2.0, 3.0).toString() != "Rect(2.000000, 3.000000)") { return 6; }
+    if (Rect(2.0, 3.0).toString() != "Rect(2, 3)") { return 6; }
     return 0;
 }

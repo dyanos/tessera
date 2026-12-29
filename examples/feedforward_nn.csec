@@ -73,7 +73,7 @@ def main(): Int {
 
     val y: Tensor<Double, 1, 2> = forward(&x, &w1, &b1, &w2, &b2);
     print("output = [");
-    print(y[0, 0]); print(", "); print(y[0, 1]);
+    print("${y[0, 0]:.6f}, ${y[0, 1]:.6f}");
     println("]");
 
     return 0;

@@ -99,7 +99,7 @@ static std::string csec_i32_literal(const char* text) {
 }
 
 static std::string csec_llvm_float_literal(const char* text) {
-    const float narrowed = static_cast<float>(std::strtod(text ? text : "0", nullptr));
+    const float narrowed = std::strtof(text ? text : "0", nullptr);
     const double value = static_cast<double>(narrowed);
     std::uint64_t bits = 0;
     static_assert(sizeof(bits) == sizeof(value), "unexpected double width");

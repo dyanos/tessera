@@ -471,21 +471,12 @@ char* csec_to_string_i64(long long value) {
     return result;
 }
 
+char* csec_to_string_float(float value) {
+    return csecCopyText(csecShortest(value));
+}
+
 char* csec_to_string_double(double value) {
-    char stackBuffer[512];
-    const int written = std::snprintf(stackBuffer, sizeof(stackBuffer), "%f", value);
-    if (written < 0) return nullptr;
-    const size_t length = static_cast<size_t>(written);
-    if (length < sizeof(stackBuffer)) {
-        char* result = static_cast<char*>(csecAlloc(length + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, stackBuffer, length + 1);
-        return result;
-    }
-    char* result = static_cast<char*>(csecAlloc(length + 1));
-    if (!result) return nullptr;
-    std::snprintf(result, length + 1, "%f", value);
-    return result;
+    return csecCopyText(csecShortest(value));
 }
 
 extern "C++" {
@@ -617,12 +608,29 @@ char* csec_format_i64(long long value, const char* specText) {
     return csecFormatResult(csecPad(csecIntegerBody(value, spec), spec, true));
 }
 
-char* csec_format_double(double value, const char* specText) {
+extern "C++" {
+template<class T>
+static char* csecFormatFloating(T value, const char* specText) {
     const CsecFormatSpec spec = csecParseFormatSpec(specText);
+    if (spec.type == 'r') {
+        auto body = csecShortest(value);
+        if (!std::signbit(value) && spec.sign) body.insert(body.begin(), spec.sign);
+        return csecFormatResult(csecPad(body, spec, true));
+    }
     if (spec.type == 'd' || spec.type == 'x' || spec.type == 'X' || spec.type == 'o' || spec.type == 'b') {
         return csecFormatResult(csecPad(csecIntegerBody(std::llround(value), spec), spec, true));
     }
     return csecFormatResult(csecPad(csecDoubleBody(value, spec), spec, true));
+}
+
+}
+
+char* csec_format_float(float value, const char* specText) {
+    return csecFormatFloating(value, specText);
+}
+
+char* csec_format_double(double value, const char* specText) {
+    return csecFormatFloating(value, specText);
 }
 
 char* csec_format_string(const char* value, const char* specText) {

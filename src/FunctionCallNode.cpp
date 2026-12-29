@@ -240,6 +240,11 @@ llvm::Value* codegenNativeIOCall(
                     getOrCreateRuntimeFunction(cg, "csec_print_bool", voidTy, {i32Ty}),
                     {value});
             }
+            else if (argType && argType->isFloatTy() && argValues[i]->getType()->isFloatTy()) {
+                cg.builder.CreateCall(
+                    getOrCreateRuntimeFunction(cg, "csec_print_float", voidTy, {argValues[i]->getType()}),
+                    {argValues[i]});
+            }
             else if (argType && (argType->isFloatTy() || argType->isDoubleTy())) {
                 cg.builder.CreateCall(
                     getOrCreateRuntimeFunction(cg, "csec_print_double", voidTy, {f64Ty}),

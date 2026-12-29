@@ -59,7 +59,7 @@ inline size_t formatEnd(const std::string& text, size_t start) {
         while (isDigit(text[i])) ++i;
         if (i == digits) return std::string::npos;
     }
-    if (std::string_view("dxXobfFeEgGs%").find(text[i]) != std::string_view::npos) ++i;
+    if (std::string_view("dxXobfFeEgGrs%").find(text[i]) != std::string_view::npos) ++i;
     return i != start && text[i] == '}' ? i : std::string::npos;
 }
 

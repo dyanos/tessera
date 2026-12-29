@@ -1,4 +1,12 @@
 namespace {
+template<class T>
+std::string csecShortest(T value) {
+    char buffer[64];
+    const auto end = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    if (end.ec != std::errc{}) return {};
+    return std::string(buffer, end.ptr);
+}
+
 int g_argc = 0;
 char** g_argv = nullptr;
 
@@ -389,8 +397,12 @@ void csec_print_i64(long long value) {
     std::printf("%lld", value);
 }
 
+void csec_print_float(float value) {
+    std::fputs(csecShortest(value).c_str(), stdout);
+}
+
 void csec_print_double(double value) {
-    std::printf("%f", value);
+    std::fputs(csecShortest(value).c_str(), stdout);
 }
 
 void csec_print_bool(int value) {
@@ -466,13 +478,9 @@ int csec_lex_quoted(const char* source, int index) {
     return source[cursor] == quote ? cursor + 1 : cursor;
 }
 
-// The text of a Float literal (`0.1f`): its value rounded to float precision, written so a double
-// parse gives that float exactly ("0.100000001"), the same value tess uses for the literal.
 char* csec_lex_float_text(const char* text) {
     const float value = std::strtof(text ? text : "0", nullptr);
-    char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(value));
-    std::string result = buffer;
+    std::string result = csecShortest(static_cast<double>(value));
     if (result.find_first_of(".eEn") == std::string::npos) result += ".0";  // keep it a decimal literal
     char* copy = static_cast<char*>(csecAlloc(result.size() + 1));
     std::memcpy(copy, result.c_str(), result.size() + 1);

@@ -98,7 +98,7 @@ string-lit   = '"' { char | '\' escape | interpolation } '"'
              | ('u'|'U') '"' { char | '\' escape } '"' ;
 interpolation= '${' expr [ ':' format-spec ] '}' ;          (* plain strings only; '\${' is a literal '${' *)
 format-spec  = [ [ char ] ( '<' | '>' | '^' ) ] [ '+' | ' ' ] { digit } [ '.' digit { digit } ]
-               [ 'd' | 'x' | 'X' | 'o' | 'b' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 's' | '%' ] ;
+               [ 'd' | 'x' | 'X' | 'o' | 'b' | 'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'r' | 's' | '%' ] ;
 regex-lit    = ('r'|'R') '"' { char } '"' ;                        (* used by `match` patterns *)
 bool-lit     = 'true' | 'false' ;
 ```

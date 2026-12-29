@@ -879,6 +879,13 @@ def closedForm(n: Int): Int
 
 ### 12.4 Modelled fragment
 
+For `Float` and `Double`, the verifier uses Z3 floating-point values, including
+signed zeros, infinities and NaNs. It models decimal literals, variables, unary
+negation, `+`, `-`, `*`, `/`, ordered comparisons and conversions between these
+two formats. For example, `0.1 + 0.2 > 0.3` holds in binary64. An unmodelled
+floating-point operation (such as a call to `sqrt` without a postcondition) or a
+conversion from mathematical integers to floating point produces an error.
+
 Modelled: `Int`, `Long`, `Short`, `Byte`, `Char`, `Bool` locals and parameters; literals;
 arithmetic, comparison, logical (`and`, `or`, `!`, `implies`, `iff`, `xor`), and bitwise operators;
 `val`/`var`, assignment (`=`, `op=`, `++`, `--`), `if`/`else` (also as an expression), `while`,
@@ -1058,6 +1065,18 @@ lexer reads `42.foo()`, `1.e()` and `1.f()` as an integer followed by a
 member call. `1.f` is a floating-point literal and `1.e-2` has an exponent.
 Two consecutive dots in `0..10` form the range operator.
 
+Float and Double use IEEE 754 binary32 and binary64 respectively. Decimal literals
+round directly to the target type, nearest with ties to even. The same rule applies to
+JSON numbers read with `getFloat` and `getDouble`. Strict matching accepts nonzero
+subnormals and rejects overflow and nonzero numbers that round to zero.
+
+For a shortest round-trip decimal use `${x:r}`. For example, `${0.1f:r}` produces
+`0.1`, and `${123.1:.20f}` produces `123.09999999999999431566`. Round-trip output
+preserves negative zero as `-0`. Read it back as a floating-point number of the
+same type. JSON `putFloat` and `putDouble` use that type's shortest representation.
+Plain printing and string concatenation use the same shortest representation.
+Use `${x:.6f}` for six digits after the decimal point.
+
 A decimal literal is a `Double`; `1.5f` (also `1e3f`) is a `Float`. Where a `Float` is expected —
 an annotated `Float` declaration, a `Float` parameter, return value or assignment target, or the
 other operand of an arithmetic or comparison operator whose operand is a `Float` — a literal
@@ -1167,7 +1186,7 @@ assignment target, a field of an enclosing variant) or inferred from the payload
 `Option<Int>.None`.
 Enum values are immutable and Copy (a recursive enum shares its heap nodes). `==`/`!=` compare
 enums without fields by variant; comparing enums with fields is an error. Every enum without its
-own `toString()` gets one printing the variant and its fields (`Rect(2.000000, 3.000000)`);
+own `toString()` gets one printing the variant and its fields (`Rect(2, 3)`);
 `println` and string concatenation call `toString()` on any class value that has one.
 
 ### 15.2 Patterns

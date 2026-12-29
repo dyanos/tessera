@@ -173,7 +173,7 @@ fn has_format_fill(bytes: &[u8]) -> bool {
             return false;
         }
     }
-    if bytes.get(i).is_some_and(|b| b"dxXobfFeEgGs%".contains(b)) {
+    if bytes.get(i).is_some_and(|b| b"dxXobfFeEgGrs%".contains(b)) {
         i += 1;
     }
     bytes.get(i) == Some(&b'}')
