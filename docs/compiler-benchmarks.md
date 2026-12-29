@@ -15,7 +15,7 @@ Linux와 macOS에서는 첫 인자에 실제 실행 파일 경로를 넣는다. 
 | 기본값 | 작은 함수 예제와 셀프호스트 원본을 각각 한 번 예열한다. 이후 새 프로세스에서 `--emit-ir` 시작부터 종료까지 걸린 시간을 기록한다. 두 판의 순서는 매 회차 뒤집는다. 출력 파일 삭제와 IR 해시 검사는 측정에서 제외한다. IR이 다르면 비교를 중단한다. |
 | `--rss` | CLI 호출별 최고 메모리를 바이트로 기록한다. Windows는 주 프로세스의 PeakWorkingSetSize, Linux와 macOS는 `wait4`의 ru_maxrss다. 하위 프로세스 처리 방식은 OS마다 다르다. 프로세스 트리 메모리 합계로 해석하지 않는다. |
 | `--profile` | 별도 Python 프로세스에서 System.Compiler 패스별 시간을 한 번 기록한다. DLL 로드와 요청 초기화·종료는 제외된다. 병목 후보를 고르는 데 쓴다. |
-| `--link-profile` | 작은 예제를 `--emit-exe`로 한 번 컴파일한다. 링크 패스에는 오브젝트 출력과 외부 링커 실행이 포함된다. 실행 파일의 종료 코드가 22인지 확인한다. |
+| `--link-profile` | 작은 예제를 `--emit-exe`로 예열 후 교대 측정하고 매번 종료 코드 22를 확인한다. 링크 패스에는 오브젝트 출력과 외부 링커 실행이 포함된다. `link_profile_ms`는 패스별 중앙값, `link_profile_samples_ms`는 각 회차의 시간이다. |
 | `--batch` | 버전과 입력별로 라이브러리를 한 번 로드하고 요청 한 번을 예열한다. 이후 같은 프로세스에서 요청 시작부터 종료까지 반복 측정한다. Python과 C API 사이의 호출 비용을 포함한다. 매번 IR이 같고 CLI 결과와도 같은지 확인한다. |
 | `--macro-cache` | CLI에서 매크로 모듈이 두 파일을 순차적으로 import하는 예제를 컴파일한다. cold는 매번 새 `CSEC_CACHE`를 쓰고 warm은 예열 때 생성된 IR의 경로와 수정 시간이 유지되는지 검사한다. OS 파일 캐시는 유지한다. 두 경우의 출력 IR도 대조한다. |
 
@@ -32,6 +32,17 @@ python tests/bench_dispatch.py x64/ref-baseline/tess.exe --compare x64/Release/t
 일반 구현(`general`), 디스패치로 선택한 구현(`selected`), 특수화 함수를 직접 호출하는 구현(`direct`)을 각각 빌드한다. 두 판의 실행 파일과 런타임 디렉터리를 분리하고 라이브러리 해시를 확인한다. 빌드와 실행을 각각 한 번 예열하고 매 회차 순서를 뒤집는다. 컴파일·링크 시간에는 컴파일러 실행과 의존 파일 복사가 들어간다. 실행 시간은 프로세스 시작, 할당, 결과 확인과 종료를 포함한다. 테스트 프로그램이 잘못된 결과를 반환하면 측정을 중단한다.
 
 행렬곱과 attention은 `-O2`, 정렬과 런타임 가드는 `-O0`로 고정한다. 기존 Windows 도구 체인에서 최적화된 정렬 프로그램의 AOT 링크가 실패하는 조건을 유지했다. 재측정할 때는 `--case sorting --mode selected`처럼 범위를 지정할 수 있다. `--compare`를 생략하면 한 판만 측정한다. 기본값은 빌드 5회, 실행 7회다.
+
+### 문자열 런타임
+
+`tess-runtime-tests` 실행 파일 하나를 두 임시 디렉터리에 복사하고 각 컴파일러 옆의 System.Native를 배치한다. 컴파일러 경로는 런타임을 찾는 데만 사용한다. 빌드한 벤치마크가 변경판 컴파일러와 다른 폴더에 있으면 `--benchmark`로 실행 파일을 지정한다.
+
+```sh
+cmake --build build --target tess-runtime-tests
+python tests/bench_strings.py x64/ref-baseline/tess.exe --compare x64/Release/tess.exe --repeats 7 --output strings.json
+```
+
+각 판을 한 번 예열한 다음 회차별로 순서를 바꾼다. 각 연산의 내부 시간, 프로세스 전체 실행 시간, 최대 메모리의 중앙값·최솟값·최댓값을 출력한다. 결과 파일에는 반복별 측정값과 실행 파일·런타임의 SHA-256을 기록한다. [치환 결과 검사](runtime-api.md#문자열-치환-검증)에 실패하거나 회차별 체크섬이 달라지면 중단한다.
 
 ### 병렬 줄 수 세기
 

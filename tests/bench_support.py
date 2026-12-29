@@ -12,6 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = {"win32": "System.Native.dll", "darwin": "libSystem.Native.dylib"}.get(sys.platform, "libSystem.Native.so")
 
 
+def alternating_runs(jobs, repeats):
+    for index in range(repeats + 1):
+        order = jobs if index % 2 == 0 else reversed(jobs)
+        for job in order:
+            yield index, job
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

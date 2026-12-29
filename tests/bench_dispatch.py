@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 
-from bench_support import checked_runtime, digest, measure, runtime_environment
+from bench_support import alternating_runs, checked_runtime, digest, measure, runtime_environment
 
 
 def fixture(file, name):
@@ -96,21 +96,19 @@ def benchmark(compilers, folder, case, args):
             jobs.append((command, exe, runtime_environment(compiler, output), row))
             rows.append(row)
 
-    for i in range(args.build_repeats + 1):
-        for command, exe, env, row in (jobs if i % 2 == 0 else reversed(jobs)):
-            exe.unlink(missing_ok=True)
-            elapsed, _ = measure(command, env, False)
-            if i:
-                row["compile_ms"].append(elapsed)
+    for i, (command, exe, env, row) in alternating_runs(jobs, args.build_repeats):
+        exe.unlink(missing_ok=True)
+        elapsed, _ = measure(command, env, False)
+        if i:
+            row["compile_ms"].append(elapsed)
     for _, exe, _, row in jobs:
         row["exe_bytes"] = exe.stat().st_size
         row["runtime_sha256"] = checked_runtime(compilers[row["variant"]], exe.parent)
-    for i in range(args.repeats + 1):
-        for _, exe, env, row in (jobs if i % 2 == 0 else reversed(jobs)):
-            elapsed, peak = measure([exe], env, True, cwd=exe.parent)
-            if i:
-                row["process_ms"].append(elapsed)
-                row["peak_rss_bytes"].append(peak)
+    for i, (_, exe, env, row) in alternating_runs(jobs, args.repeats):
+        elapsed, peak = measure([exe], env, True, cwd=exe.parent)
+        if i:
+            row["process_ms"].append(elapsed)
+            row["peak_rss_bytes"].append(peak)
     for row in rows:
         builds = row["compile_ms"]
         runs = row["process_ms"]

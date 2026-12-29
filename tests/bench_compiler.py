@@ -8,7 +8,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 
-from bench_support import ROOT, checked_runtime, digest, measure, runtime_environment
+from bench_support import ROOT, alternating_runs, checked_runtime, digest, measure, runtime_environment
 
 
 SOURCES = [
@@ -21,33 +21,30 @@ def benchmark(compilers, source, output, args, cache=None):
     samples = {name: [] for name in compilers}
     peaks = {name: [] for name in compilers}
     expected = None
-    order = list(compilers)
-    for round_index in range(args.repeats + 1):
-        for name in order:
-            output.unlink(missing_ok=True)
-            command = [compilers[name], "--emit-ir", source, "-o", output]
-            env = None
-            if cache:
-                folder = output.parent / name / (str(round_index) if cache == "cold" else "warm")
-                env = dict(os.environ, CSEC_CACHE=str(folder))
-                before = {p: p.stat().st_mtime_ns for p in folder.glob("*.ll")}
-            elapsed, peak = measure(command, env, args.rss)
-            if cache:
-                after = {p: p.stat().st_mtime_ns for p in folder.glob("*.ll")}
-                if not after or (round_index and cache == "warm" and before != after):
-                    raise RuntimeError(f"{name}: unexpected macro cache contents for {cache}")
-            if not output.stat().st_size:
-                raise RuntimeError(f"{name}: empty IR for {source}")
-            actual = digest(output)
-            if expected is None:
-                expected = actual
-            elif actual != expected:
-                raise RuntimeError(f"{name}: IR differs from baseline for {source}, round {round_index}")
-            if round_index:
-                samples[name].append(elapsed)
-                if args.rss:
-                    peaks[name].append(peak)
-        order.reverse()
+    for round_index, name in alternating_runs(compilers, args.repeats):
+        output.unlink(missing_ok=True)
+        command = [compilers[name], "--emit-ir", source, "-o", output]
+        env = None
+        if cache:
+            folder = output.parent / name / (str(round_index) if cache == "cold" else "warm")
+            env = dict(os.environ, CSEC_CACHE=str(folder))
+            before = {p: p.stat().st_mtime_ns for p in folder.glob("*.ll")}
+        elapsed, peak = measure(command, env, args.rss)
+        if cache:
+            after = {p: p.stat().st_mtime_ns for p in folder.glob("*.ll")}
+            if not after or (round_index and cache == "warm" and before != after):
+                raise RuntimeError(f"{name}: unexpected macro cache contents for {cache}")
+        if not output.stat().st_size:
+            raise RuntimeError(f"{name}: empty IR for {source}")
+        actual = digest(output)
+        if expected is None:
+            expected = actual
+        elif actual != expected:
+            raise RuntimeError(f"{name}: IR differs from baseline for {source}, round {round_index}")
+        if round_index:
+            samples[name].append(elapsed)
+            if args.rss:
+                peaks[name].append(peak)
     result = {
         "ir_sha256": expected,
         "samples_ms": samples,
@@ -94,6 +91,29 @@ def macro_cases(compilers, output, args):
     return cases
 
 
+def link_profiles(compilers, root, repeats):
+    samples = {name: [] for name in compilers}
+    for index, name in alternating_runs(compilers, repeats):
+        compiler = compilers[name]
+        folder = root / ("link-" + name)
+        folder.mkdir(exist_ok=True)
+        program = folder / ("example.exe" if os.name == "nt" else "example")
+        stages = folder / "stages.json"
+        program.unlink(missing_ok=True)
+        stages.unlink(missing_ok=True)
+        subprocess.run([sys.executable, ROOT / "tests/compiler_session.py", compiler, SOURCES[0],
+                        program, stages, "--link"], cwd=ROOT, check=True, timeout=180,
+                       stdout=subprocess.DEVNULL)
+        checked_runtime(compiler, folder)
+        run = subprocess.run([program], cwd=folder, timeout=30, capture_output=True,
+                             env=runtime_environment(compiler, folder))
+        if run.returncode != 22:
+            raise RuntimeError(f"{name}: linked program returned {run.returncode} instead of 22")
+        if index:
+            samples[name].append(json.loads(stages.read_text(encoding="utf-8")))
+    return samples
+
+
 def main():
     parser = argparse.ArgumentParser(description="Measure fresh-process --emit-ir time with one warmup.")
     parser.add_argument("baseline", type=Path)
@@ -125,22 +145,12 @@ def main():
         if args.macro_cache:
             report["macro_cache"] = macro_cases(compilers, output, args)
         if args.link_profile:
-            profiles = {}
-            for name, compiler in compilers.items():
-                folder = output.parent / ("link-" + name)
-                folder.mkdir()
-                program = folder / ("example.exe" if os.name == "nt" else "example")
-                stages = folder / "stages.json"
-                subprocess.run([sys.executable, ROOT / "tests/compiler_session.py", compiler, SOURCES[0],
-                                program, stages, "--link"], cwd=ROOT, check=True, timeout=180,
-                               stdout=subprocess.DEVNULL)
-                checked_runtime(compiler, folder)
-                run = subprocess.run([program], cwd=folder, timeout=30, capture_output=True,
-                                     env=runtime_environment(compiler, folder))
-                if run.returncode != 22:
-                    raise RuntimeError(f"{name}: linked program returned {run.returncode} instead of 22")
-                profiles[name] = json.loads(stages.read_text(encoding="utf-8"))
-            report["link_profile_ms"] = profiles
+            samples = link_profiles(compilers, output.parent, args.repeats)
+            report["link_profile_samples_ms"] = samples
+            report["link_profile_ms"] = {
+                name: {phase: median(row[phase] for row in rows) for phase in rows[0]}
+                for name, rows in samples.items()
+            }
     result = json.dumps(report, indent=2)
     if args.output:
         args.output.write_text(result + "\n", encoding="utf-8")

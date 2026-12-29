@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from bench_support import ROOT, checked_runtime, digest, measure, runtime_environment
+from bench_support import ROOT, alternating_runs, checked_runtime, digest, measure, runtime_environment
 
 
 def build(compiler, folder):
@@ -54,12 +54,11 @@ def benchmark(args, folder):
         report["variants"][name] = {"compiler": str(compiler), "compiler_sha256": digest(compiler),
                                     "runtime_sha256": checked_runtime(compiler, folder / name),
                                     "seconds": [], "peak_rss_bytes": []}
-    for i in range(args.repeats + 1):
-        for name in (jobs if i % 2 == 0 else reversed(jobs)):
-            elapsed, peak = count_lines(*jobs[name], args, lines)
-            if i:
-                report["variants"][name]["seconds"].append(elapsed)
-                report["variants"][name]["peak_rss_bytes"].append(peak)
+    for i, name in alternating_runs(jobs, args.repeats):
+        elapsed, peak = count_lines(*jobs[name], args, lines)
+        if i:
+            report["variants"][name]["seconds"].append(elapsed)
+            report["variants"][name]["peak_rss_bytes"].append(peak)
     for stats in report["variants"].values():
         stats["median_seconds"] = median(stats["seconds"])
         stats["median_gib_per_second"] = size / (1 << 30) / stats["median_seconds"]
