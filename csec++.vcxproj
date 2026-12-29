@@ -201,6 +201,8 @@
     <ClCompile Include="src/LatexMathEqParser.cpp" />
     <ClCompile Include="src/lexer.cpp" />
     <ClCompile Include="src/main.cpp" />
+    <ClCompile Include="src/compiler_options.cpp" />
+    <ClCompile Include="src/compiler_output.cpp" />
     <ClCompile Include="src/compiler_driver.cpp" />
     <ClCompile Include="src/compiler_services.cpp" />
     <ClCompile Include="src/cli.cpp" />
@@ -291,6 +293,8 @@
     <ClInclude Include="src/identifier_utf8.h" />
     <ClInclude Include="src/interpolation.h" />
     <ClInclude Include="src/compiler_driver.h" />
+    <ClInclude Include="src/compiler_output.h" />
+    <ClInclude Include="src/codegen_session.h" />
     <ClInclude Include="src/compiler_invocation.h" />
     <ClInclude Include="src/compiler_services.h" />
     <ClInclude Include="src/mangling.h" />

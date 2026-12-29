@@ -1,5 +1,6 @@
 // codegen.cpp
 #include "codegen.h"
+#include "codegen_session.h"
 #include "class_layout.h"
 #include "TensorRuntime.h"
 #include "type_utils.h"
@@ -32,20 +33,31 @@ void addUnique(std::vector<std::string>& values, const std::string& value) {
 }
 
 namespace {
-std::unique_ptr<CodeGenerator>& activeGenerator() {
-    static std::unique_ptr<CodeGenerator> instance;
-    return instance;
+thread_local tessera::CodegenSession* currentSession = nullptr;
 }
+
+tessera::CodegenSession::CodegenSession() : previous(currentSession) {
+    currentSession = this;
+}
+
+tessera::CodegenSession::~CodegenSession() {
+    currentSession = previous;
+}
+
+std::unique_ptr<CodeGenerator>& tessera::CodegenSession::active() {
+    if (currentSession) return currentSession->generator;
+    static thread_local std::unique_ptr<CodeGenerator> standalone;
+    return standalone;
 }
 
 CodeGenerator& CodeGenerator::getInstance() {
-    auto& instance = activeGenerator();
+    auto& instance = tessera::CodegenSession::active();
     if (!instance) instance.reset(new CodeGenerator());
     return *instance;
 }
 
 std::unique_ptr<CodeGenerator> CodeGenerator::takeInstance() {
-    return std::move(activeGenerator());
+    return std::move(tessera::CodegenSession::active());
 }
 
 CodeGenerator::CodeGenerator()

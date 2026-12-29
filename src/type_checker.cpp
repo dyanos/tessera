@@ -2084,6 +2084,23 @@ void TypeChecker::mergeMovedFrom(
     }
 }
 
+namespace {
+struct BranchFlow {
+    bool diverges;
+    bool breaks;
+    bool fallsThrough;
+
+    bool joinsMoves() const { return !diverges && !breaks; }
+};
+
+BranchFlow branchFlow(const ASTNode* body, int loopDepth, bool diverges) {
+    if (diverges) return {true, false, false};
+    if (!loopDepth) return {false, false, true};
+    const bool breaks = statementLeavesLoop(body);
+    return {false, breaks, !breaks && !statementLeavesLoop(body, true)};
+}
+}
+
 void TypeChecker::visit(IfStatementNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (node.condition) {
@@ -2095,43 +2112,36 @@ void TypeChecker::visit(IfStatementNode& node) {
     // join only the paths that fall through: a value is moved after the `if` iff it is moved on some
     // surviving path. A branch that diverges (always returns) contributes no post-branch moves, so a
     // `<-` inside `if (c) { return f(<- x); }` no longer falsely marks `x` moved for the code after.
-    const auto before = ownershipScopes;
+    auto before = ownershipScopes;
 
     if (node.thenBlock) {
         node.thenBlock->accept(*this);
     }
-    const bool thenDiverges = node.thenBlock && statementDiverges(node.thenBlock.get());
-    const bool thenBreaks = !thenDiverges && loopDepth > 0 && statementLeavesLoop(node.thenBlock.get());
-    const auto afterThen = ownershipScopes;
-    if (thenBreaks) loopExitStates.back().push_back(afterThen);
+    const auto thenFlow = branchFlow(node.thenBlock.get(), loopDepth, statementDiverges(node.thenBlock.get()));
+    const auto afterThen = std::move(ownershipScopes);
+    if (thenFlow.breaks) loopExitStates.back().push_back(afterThen);
 
     // The else arm runs on the false path, from the pre-branch state — not the then arm's state.
     ownershipScopes = before;
     if (node.elseBlock) {
         node.elseBlock->accept(*this);
     }
-    const bool elseDiverges = node.elseBlock && statementDiverges(node.elseBlock.get());
-    const bool elseBreaks = !elseDiverges && loopDepth > 0 && statementLeavesLoop(node.elseBlock.get());
-    const auto afterElse = ownershipScopes;
-    if (elseBreaks) loopExitStates.back().push_back(afterElse);
+    const auto elseFlow = branchFlow(node.elseBlock.get(), loopDepth, statementDiverges(node.elseBlock.get()));
+    const auto afterElse = std::move(ownershipScopes);
+    if (elseFlow.breaks) loopExitStates.back().push_back(afterElse);
 
     // Join the surviving paths. With no else arm, the false path falls through with `before` (no
     // extra moves), which is exactly what starting from `before` and skipping the else merge gives.
-    ownershipScopes = before;
-    if (!thenDiverges && !thenBreaks) {
-        mergeMovedFrom(afterThen);
-    }
-    if (!elseDiverges && !elseBreaks) {
-        mergeMovedFrom(afterElse);
-    }
-    const bool thenExits = thenDiverges || (loopDepth && statementLeavesLoop(node.thenBlock.get(), true));
-    const bool elseExits = elseDiverges || (loopDepth && statementLeavesLoop(node.elseBlock.get(), true));
+    ownershipScopes = std::move(before);
     for (size_t i = 0; i < ownershipScopes.size(); ++i) {
         for (auto& [name, state] : ownershipScopes[i]) {
-            const auto& thenState = (thenDiverges || thenBreaks ? afterElse : afterThen)[i].at(name);
-            const auto& elseState = (elseDiverges || elseBreaks ? afterThen : afterElse)[i].at(name);
-            if (thenExits) state.initialization = afterElse[i].at(name).initialization;
-            else if (elseExits) state.initialization = afterThen[i].at(name).initialization;
+            const auto& left = afterThen[i].at(name);
+            const auto& right = afterElse[i].at(name);
+            state.moved |= (thenFlow.joinsMoves() && left.moved) || (elseFlow.joinsMoves() && right.moved);
+            const auto& thenState = thenFlow.joinsMoves() ? left : right;
+            const auto& elseState = elseFlow.joinsMoves() ? right : left;
+            if (!thenFlow.fallsThrough) state.initialization = right.initialization;
+            else if (!elseFlow.fallsThrough) state.initialization = left.initialization;
             else state.initialization = thenState.initialization == elseState.initialization
                 ? thenState.initialization : Initialization::Conditional;
             state.addressExposed = thenState.addressExposed || elseState.addressExposed;
@@ -2149,7 +2159,7 @@ void TypeChecker::visit(IfStatementNode& node) {
     rememberTensor(&node, thenShape && elseShape && TensorShape::match(thenShape.get(), elseShape.get()).empty()
         ? thenShape : nullptr);
 
-    if (thenDiverges && !elseDiverges && node.elseBlock)
+    if (thenFlow.diverges && !elseFlow.diverges && node.elseBlock)
         node.type = node.elseBlock->getType();
     else
         node.type = node.getType();
@@ -3012,23 +3022,21 @@ void TypeChecker::visit(MatchExpressionNode& node) {
         exitOwnershipScope();
         cg.symbolTable.exitScope();
 
-        const bool breaks = !diverges && loopDepth && statementLeavesLoop(casePair.second.get());
-        if (breaks) loopExitStates.back().push_back(ownershipScopes);
+        const auto flow = branchFlow(casePair.second.get(), loopDepth, diverges);
+        if (flow.breaks) loopExitStates.back().push_back(ownershipScopes);
         for (auto& move : moves) {
             auto& moved = ownershipScopes[move.scope].at(move.name).moved;
-            if (!diverges && !breaks) move.joined |= moved;
+            if (flow.joinsMoves()) move.joined |= moved;
             moved = move.before;
         }
-        const bool survives = !diverges &&
-            !(loopDepth && statementLeavesLoop(casePair.second.get(), true));
         for (auto& binding : pending) {
             auto& status = ownershipScopes[binding.scope].at(binding.name).initialization;
-            if (survives) {
+            if (flow.fallsThrough) {
                 binding.joined = !fallsThrough || status == binding.joined ? status : Initialization::Conditional;
             }
             status = Initialization::Pending;
         }
-        fallsThrough |= survives;
+        fallsThrough |= flow.fallsThrough;
         if (!node.guards[i]) {
             exhaustive |= first->isIrrefutable();
             rows.push_back({first});

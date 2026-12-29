@@ -17,4 +17,5 @@ void beginFunction(llvm::Function* function, const std::string& name, int expand
 void setLine(int expandedLine);
 // Repairs locations and finishes the debug information; call before verifying the module.
 void finalize();
+void reset();
 }

@@ -21,7 +21,7 @@ struct DebugState {
 };
 
 DebugState& state() {
-    static DebugState s;
+    static thread_local DebugState s;
     return s;
 }
 
@@ -51,6 +51,8 @@ void enable(const std::string& mainFile, bool codeView) {
     s.unit = s.builder->createCompileUnit(llvm::dwarf::DW_LANG_C_plus_plus, fileFor(mainFile), "tess (Tessera)",
                                           false, "", 0);
 }
+
+void reset() { state() = {}; }
 
 bool enabled() { return state().builder != nullptr; }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "compiler_services.h"
+#include "codegen_session.h"
 #include "hot_reload.h"
 #include "type_checker.h"
 #include "verifier.h"
@@ -53,6 +54,7 @@ public:
     int execute();
 
 private:
+    CodegenSession session;
     std::string program;
     std::string memoryMap;
     std::vector<std::string> driverPrefix;

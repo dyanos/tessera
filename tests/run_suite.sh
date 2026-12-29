@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 python_cmd=python3
 if ! python3 --version >/dev/null 2>&1; then python_cmd=python; fi
-for test in tests/review_front.py tests/review_ownership_cache.py; do
+for test in tests/compiler_session.py tests/review_front.py tests/review_ownership_cache.py; do
   "$python_cmd" "$test" "$compiler" || failures=$((failures + 1))
 done
 for selfhost in "$(dirname "$compiler")/tess-selfhost-stage2" "$(dirname "$compiler")/tess-selfhost"; do

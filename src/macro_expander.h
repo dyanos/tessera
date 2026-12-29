@@ -88,7 +88,8 @@ public:
     std::map<std::string, MacroDef> macros;
     std::vector<Expansion> expansions{Expansion{}};
     uint32_t nextMark = 1;
-    int depthLimit = 128;
+    static constexpr int defaultDepth = 128;
+    int depthLimit = defaultDepth;
     std::string mainFile;
     ProcInvoker procInvoker;
     std::string callSiteMarks;

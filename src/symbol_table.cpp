@@ -463,50 +463,28 @@ Symbol* SymbolTable::lookupGlobal(const std::string& name) {
 }
 
 Symbol* SymbolTable::lookup(const std::string& name) {
-    auto names = split(name, '.');
-
-    if (names.size() > 1) {
+    auto findInScopes = [this](const std::string& key) -> Symbol* {
         for (auto* scope = currentScope; scope; scope = scope->outer) {
-            auto exact = scope->symbols.find(name);
-            if (exact != scope->symbols.end() && exact->second->symbolType == SymbolType::CLASS) {
-                return exact->second.get();
-            }
+            auto it = scope->symbols.find(key);
+            if (it != scope->symbols.end()) return it->second.get();
         }
-        // Multi-part name: resolve first part via scope chain, then walk members
-        Symbol* current = nullptr;
-        Scope* curScope = this->currentScope;
-        while (curScope != nullptr) {
-            auto it = curScope->symbols.find(names[0]);
-            if (it != curScope->symbols.end()) {
-                current = it->second.get();
-                break;
-            }
-            curScope = curScope->outer;
-        }
-        if (!current) return nullptr;
+        return nullptr;
+    };
+    if (name.find('.') == std::string::npos) return findInScopes(name);
 
-        for (size_t i = 1; i < names.size(); ++i) {
-            current = checkSymbol(current, names[i]);
-            if (!current) return nullptr;
+    auto names = split(name, '.');
+    if (names.size() < 2) return findInScopes(name);
+    for (auto* scope = currentScope; scope; scope = scope->outer) {
+        auto exact = scope->symbols.find(name);
+        if (exact != scope->symbols.end() && exact->second->symbolType == SymbolType::CLASS) {
+            return exact->second.get();
         }
-        return current;
     }
-
-    // Single-part name: scope chain walk
-    Scope* curScope = this->currentScope;
-    while (curScope != nullptr) {
-        for (auto& pair : curScope->symbols) {
-            if (pair.first != name) {
-                continue;
-            }
-
-            return pair.second.get();
-        }
-
-        curScope = curScope->outer;
+    Symbol* current = findInScopes(names.front());
+    for (size_t i = 1; current && i < names.size(); ++i) {
+        current = checkSymbol(current, names[i]);
     }
-
-    return nullptr;
+    return current;
 }
 
 ClassSymbol* SymbolTable::lookupClass(const std::string& name) {
