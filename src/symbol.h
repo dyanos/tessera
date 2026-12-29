@@ -189,7 +189,7 @@ struct ClassSymbol : public Symbol {
     std::unordered_map<std::string, std::unique_ptr<ASTNode>> methodBodies;
     bool isStruct = false;
 
-    ClassSymbol() : superClassName(""), superClassSymbol(nullptr), classType(nullptr) {
+    ClassSymbol() : classType(nullptr), superClassSymbol(nullptr) {
         this->symbolType = SymbolType::CLASS;
     }
 

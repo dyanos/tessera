@@ -50,7 +50,7 @@ endif()
 option(CSEC_COMPILER_IPO "Enable interprocedural optimization in Release compiler targets" ${_csec_ipo_default})
 
 # Clang compiler options
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fcolor-diagnostics -fansi-escape-codes")
     set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
     set(CMAKE_CXX_FLAGS_RELEASE "-O3")
@@ -214,6 +214,16 @@ if(WIN32)
     )
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         target_compile_definitions(csec_native_runtime PRIVATE _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH)
+        if(MSVC)
+            execute_process(
+                COMMAND "${CMAKE_CXX_COMPILER}" /clang:--rtlib=compiler-rt /clang:-print-libgcc-file-name
+                OUTPUT_VARIABLE _csec_clang_builtins OUTPUT_STRIP_TRAILING_WHITESPACE)
+            file(TO_CMAKE_PATH "${_csec_clang_builtins}" _csec_clang_builtins)
+            if(NOT EXISTS "${_csec_clang_builtins}")
+                message(FATAL_ERROR "clang-cl requires the compiler-rt builtins library for 128-bit arithmetic")
+            endif()
+            target_link_libraries(csec_native_runtime PRIVATE "${_csec_clang_builtins}")
+        endif()
     endif()
 endif()
 set_target_properties(csec_native_runtime PROPERTIES

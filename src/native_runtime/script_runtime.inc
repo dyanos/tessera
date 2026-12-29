@@ -143,6 +143,12 @@ static int bindValue(long long id, const char* name, TessValue value, int access
     return item->api.bindValue(item->engine, name, value, access);
 }
 
+static const char* copyCallbackResult(const char* result) {
+    static thread_local std::string text;
+    text = result;
+    return text.c_str();
+}
+
 template<class T, class Read>
 static T evaluate(long long id, const char* expression, char expected, Read read) {
     auto item = lookup(id);
@@ -275,15 +281,13 @@ int csec_script_bind_string(long long handle, const char* name, const void* clos
             auto& target = *static_cast<csec_script::BoundFunction*>(context);
             auto fn = reinterpret_cast<const char* (*)(void*, const char*)>(target.code);
             out->type = 's';
-            static thread_local std::string text;
             using StringOwner = std::unique_ptr<const char, decltype(&csec_rc_release)>;
             StringOwner input(csecCopyText(args[0].s), csec_rc_release);
             if (!input) return 0;
             csec_rc_adopt(input.get());
             StringOwner result(fn(target.env, input.get()), csec_rc_release);
             if (!result) return 0;
-            text = result.get();
-            out->s = text.c_str();
+            out->s = csec_script::copyCallbackResult(result.get());
             return 1;
         });
 }

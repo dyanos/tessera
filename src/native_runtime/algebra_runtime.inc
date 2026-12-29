@@ -16,7 +16,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && !defined(__SIZEOF_INT128__)
 #include <intrin.h>
 #endif
 
@@ -39,7 +39,7 @@ i64 norm(i64 a, i64 n) {
 }
 
 u64 mulmodU(u64 a, u64 b, u64 n) {
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && !defined(__SIZEOF_INT128__)
     u64 high = 0;
     const u64 low = _umul128(a, b, &high);
     u64 remainder = 0;
