@@ -169,7 +169,6 @@ static std::vector<std::pair<std::string, std::string>> csec_class_constructor_p
     return params;
 }
 
-extern "C++" {
 static std::vector<std::pair<std::string, std::pair<int, int>>> csec_class_i32_fields(const char* tokens, int classStart) {
     std::vector<std::pair<std::string, std::pair<int, int>>> fields;
     const int bodyStart = csec_find_decl_body_start(tokens, classStart);
@@ -258,7 +257,6 @@ csec_class_wide_fields(const char* tokens, int classStart) {
             std::make_pair(std::make_pair(initializer + 1, statementEnd), type));
     }
     return fields;
-}
 }
 
 static int csec_find_class_declaration(const char* tokens, const char* className) {
@@ -738,7 +736,6 @@ static std::string csec_lambda_function_name(int declaration) {
 
 #include "llvm_lambda_types.inc"
 
-extern "C++" {
 static std::vector<std::string> csec_lambda_capture_names(const char* tokens, int declaration, int declarationEnd) {
     std::vector<std::string> captures;
     const int initializer = csec_find_top_level_operator(tokens, declaration, declarationEnd, 1);
@@ -767,7 +764,6 @@ static std::vector<std::string> csec_lambda_capture_names(const char* tokens, in
             captures.push_back(name);
     }
     return captures;
-}
 }
 
 static bool csec_lambda_captures_by_reference(const char* tokens, int declaration, int declarationEnd) {
@@ -1389,11 +1385,6 @@ static int csec_resolve_class_method_by_args(const char* tokens, int classStart,
     return firstMatch;
 }
 
-// Whether `<receiver>.<method>(args...)` — receiver at receiverOrdinal, `.` at +1, method name at
-// +2, `(` at +3, matching `)` at methodClose — resolves to a user class instance method returning
-// String. Declared in NativeRuntime.h so csec_c_local_type (compiled earlier, under an enclosing
-// extern "C" region) can reach the class-resolution helpers without a cross-linkage forward
-// declaration, and type a `val g = obj.stringMethod()` local as String rather than Int.
 int csec_instance_call_returns_string(const char* tokens, int receiverOrdinal, int methodClose) {
     const int classStart = csec_local_instance_class(tokens, receiverOrdinal,
         csec_token_text_at(tokens, receiverOrdinal));
@@ -1468,9 +1459,7 @@ static bool csec_expression_is_double(const char* tokens, int start, int end) {
     return false;
 }
 
-extern "C++" {
 static std::string csec_emit_value_of_llvm_type(const char*, int, int, const std::string&, const std::string&);
-}
 
 static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, const std::string& resultName, std::string& output) {
     if (csec_token_kind_at(tokens, start) != 'I' || start + 3 >= end ||

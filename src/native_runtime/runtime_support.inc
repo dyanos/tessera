@@ -378,8 +378,6 @@ std::string resolveSystemLibraryPath(const char* path) {
 }
 }
 
-extern "C" {
-
 // A failed assert(...): `where` is "file:line", `message` the condition text (and the user message).
 void csec_assert_fail(const char* where, const char* message) {
     std::fflush(stdout);
@@ -579,6 +577,7 @@ int csec_validate_balanced(const char* tokens) {
     return expected.empty();
 }
 
+namespace {
 std::string llvmGenerateIRAssignmentDefinition() {
     return R"IR(define ptr @generateIRAssignment(ptr %arg.tokens, i32 %arg.start, i32 %arg.end) {
 entry:
@@ -1103,4 +1102,5 @@ temporary.return:
 @.str.i32.callarg.zero = private unnamed_addr constant [2 x i8] c"0\00"
 @.str.i32.callarg.arg = private unnamed_addr constant [5 x i8] c".arg\00"
 )I32CALLARGLLVM";
+}
 }

@@ -190,6 +190,11 @@ target_compile_definitions(csec_native_runtime PRIVATE CSEC_NATIVE_RUNTIME_BUILD
 if(MSVC)
     target_compile_options(csec_native_runtime PRIVATE /EHsc /utf-8)
 endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    target_compile_options(csec_native_runtime PRIVATE /we4190)
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(csec_native_runtime PRIVATE -Werror=return-type-c-linkage)
+endif()
 # std.dataframe reads ZSTD-compressed Parquet pages only when libzstd is available (the other codecs
 # are built in). AUTO uses it when found; point CMAKE_PREFIX_PATH at its install if it is elsewhere.
 set(CSEC_WITH_ZSTD AUTO CACHE STRING "Link libzstd for ZSTD Parquet pages (AUTO, ON, OFF)")

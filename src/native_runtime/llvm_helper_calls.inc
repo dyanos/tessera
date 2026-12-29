@@ -1,3 +1,4 @@
+namespace {
 std::string llvmCallArgumentValueDefinition() {
     std::string output = R"(define ptr @llvmCallArgumentValue(ptr %arg.tokens, i32 %arg.start, i32 %arg.rawEnd, ptr %arg.resultName, i32 %arg.index) {
 entry:
@@ -1004,4 +1005,5 @@ operator.return:
     output += llvmStringGlobal(".str.expr.i64.operator.middle", " i64 ");
     output += llvmStringGlobal(".str.expr.i64.operator.comma", ", ");
     return output;
+}
 }

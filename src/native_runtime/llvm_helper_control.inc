@@ -1,3 +1,4 @@
+namespace {
 std::string llvmBlockEndsWithTopLevelReturnDefinition() {
     std::string output = R"(define i1 @llvmBlockEndsWithTopLevelReturn(ptr %arg.tokens, i32 %arg.bodyStart, i32 %arg.bodyEnd) {
 entry:
@@ -1024,4 +1025,5 @@ condition.return:
     output += llvmStringGlobal(".str.expr.i1.and", " = and i1 ");
     output += llvmStringGlobal(".str.expr.i1.comma", ", ");
     return output;
+}
 }

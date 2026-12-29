@@ -491,7 +491,6 @@ char* csec_to_string_double(double value) {
     return csecCopyText(csecShortest(value));
 }
 
-extern "C++" {
 namespace {
 struct CsecFormatSpec {
     char fill = ' ';
@@ -612,7 +611,6 @@ bool csecIsFloatingType(char type) {
     return type == 'f' || type == 'F' || type == 'e' || type == 'E' || type == 'g' || type == 'G' || type == '%';
 }
 }  // namespace
-}
 
 char* csec_format_i64(long long value, const char* specText) {
     const CsecFormatSpec spec = csecParseFormatSpec(specText);
@@ -620,7 +618,6 @@ char* csec_format_i64(long long value, const char* specText) {
     return csecFormatResult(csecPad(csecIntegerBody(value, spec), spec, true));
 }
 
-extern "C++" {
 template<class T>
 static char* csecFormatFloating(T value, const char* specText) {
     const CsecFormatSpec spec = csecParseFormatSpec(specText);
@@ -633,8 +630,6 @@ static char* csecFormatFloating(T value, const char* specText) {
         return csecFormatResult(csecPad(csecIntegerBody(std::llround(value), spec), spec, true));
     }
     return csecFormatResult(csecPad(csecDoubleBody(value, spec), spec, true));
-}
-
 }
 
 char* csec_format_float(float value, const char* specText) {
@@ -885,8 +880,6 @@ int csec_file_exists(const char* path) {
 int csec_file_delete(const char* path) {
     if (!path) return -1;
     return std::remove(path);
-}
-
 }
 
 namespace {

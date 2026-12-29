@@ -1,4 +1,3 @@
-extern "C++" {
 struct CsecLambdaSignature {
     std::vector<std::string> parameters;
     std::string result;
@@ -215,5 +214,4 @@ static CsecLambdaSignature csec_lambda_signature(const char* tokens, int use, co
         if (csec_returns_closure(tokens,fn)) return cache[id] = csec_read_signature(tokens,csec_function_param_end(tokens,fn)+2,false);
     }
     return {};
-}
 }

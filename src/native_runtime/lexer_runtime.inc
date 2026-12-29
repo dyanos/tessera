@@ -1,10 +1,4 @@
 char* csec_llvm_lexer_helper_definition(const char* name) {
-    if (name) {
-        if (FILE* trace = std::fopen("selfhost\\last_llvm_helper.txt", "w")) {
-            std::fputs(name, trace);
-            std::fclose(trace);
-        }
-    }
     const char* definition = "";
     char tokenKind = '\0';
     if (name && std::strcmp(name, "kindIdentifier") == 0) tokenKind = 'I';
@@ -711,8 +705,6 @@ char* csec_token_builder_finish(long long handle) {
     return result;
 }
 
-}
-
 static bool csec_lex_starts_with(const std::string& source, size_t index, const char* text) {
     size_t len = std::strlen(text);
     return index + len <= source.size() && source.compare(index, len, text) == 0;
@@ -847,8 +839,6 @@ static std::string csec_lex_repair_leading_r_token(const std::string& text) {
     if (text == "Regex") return "Regex";
     return text;
 }
-
-extern "C" {
 
 // Contract clauses (`requires`/`ensures` after a function signature, `invariant`/`decreases` after a
 // while/for header) are specifications for `tess --verify`; they are never compiled. Remove their

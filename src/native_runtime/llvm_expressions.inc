@@ -1,4 +1,3 @@
-extern "C++" {
 // ---- Concurrency: std.microthread / std.thread intrinsics, `go`, `async`, `await` ------------------
 // Mirrors the native compiler (LANGUAGE_SPEC.md sections 1.2 and 3). In the self-host, spawn/threadStart and
 // go/async take named functions only. Every path here is guarded by an intrinsic declaration or a
@@ -449,7 +448,6 @@ static std::string csec_concurrency_definitions(const char* tokens) {
     return output;
 }
 
-
 // A whole-range call `name(args)` of an `external def` (not an intrinsic, not shadowed by a `def`):
 // arguments follow the declared parameter types and the result is converted to `contextType`.
 // Returns "" when [start, end) is not such a call or the result cannot be converted.
@@ -536,7 +534,6 @@ static std::string csec_emit_string_index(const char* tokens, int start, int end
         "  " + resultName + ".ptr = getelementptr inbounds i8, ptr " + resultName + ".base, i64 " + resultName + ".index\n" +
         "  " + resultName + " = load i8, ptr " + resultName + ".ptr\n";
 }
-} // extern "C++"
 
 static int csec_method_result_class(const char* tokens, int method) {
     if (method < 0 || csec_enclosing_class_declaration(tokens, method) < 0) return -1;

@@ -1,4 +1,3 @@
-extern "C++" {
 namespace {
 struct SelfhostDeclarations {
     struct Type {
@@ -765,7 +764,6 @@ struct SelfhostDeclarations {
         }
     }
 };
-}
 }
 
 char* csec_prepare_declarations(char* tokens) {

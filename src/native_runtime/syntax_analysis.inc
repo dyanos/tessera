@@ -756,8 +756,6 @@ int csec_find_function_param_start(const char* tokens, int declStart) {
     return -1;
 }
 
-}
-
 static bool csec_is_i64_type_name(const std::string& typeName) {
     return typeName == "Long" || typeName == "Natural" || typeName == "Integer";
 }
@@ -1033,11 +1031,9 @@ char* csec_llvm_body_fallback(int kind) {
 }
 
 // Defined in llvm_dicts.inc: the type of a dictionary-valued initializer, or "" (see there).
-extern "C++" {
 static std::string csec_dict_initializer_type(const char* tokens, int start, int end);
-}
 
-extern "C" { static bool csec_is_string_expression(const char* tokens, int start, int end); }
+static bool csec_is_string_expression(const char* tokens, int start, int end);
 
 static std::string csec_c_local_type(const char* tokens, int start, int end, int initializer) {
     // `val d = {k: v}` is a Dict; `val x = d[k]` / `d.get(..)` / `d.size()` take the dictionary's
@@ -1227,8 +1223,6 @@ static int csec_find_visible_local(const char* tokens, int limit, const char* na
     }
     return visible;
 }
-
-extern "C" {
 
 char* csec_generate_expression_ast(const char* tokens, int start, int end) {
     return csec_owned_string(csec_generate_expression_ast_impl(tokens, start, end));

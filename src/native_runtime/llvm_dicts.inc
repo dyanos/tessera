@@ -8,9 +8,6 @@
 // Every hook here first checks that the tokens name a dictionary, so modules without dictionaries
 // (including the self-host compiler itself) lower exactly as before.
 
-// This file is included inside an extern "C" region; its helpers are internal C++ functions.
-extern "C++" {
-
 struct CsecDictTypes {
     std::string key;
     std::string value;
@@ -587,5 +584,3 @@ static std::string csec_emit_dict_store(const char* tokens, int cursor, int next
     output += "  call void @csec_dict_set(ptr " + seed + ".dict, i64 " + seed + ".key, i64 " + seed + ".value)\n";
     return output;
 }
-
-} // extern "C++"

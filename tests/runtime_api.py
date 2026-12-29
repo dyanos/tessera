@@ -1,7 +1,9 @@
 import argparse
 import csv
 import ctypes
+import os
 import re
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -60,6 +62,34 @@ def inventory():
         yield name, provider, binding, ";".join(declarations[name]), ";".join(callers[name])
 
 
+def check_llvm_helpers(library):
+    generate = library.csec_llvm_lexer_helper_definition
+    generate.argtypes = [ctypes.c_char_p]
+    generate.restype = ctypes.c_void_p
+    release = library.csec_free
+    release.argtypes = [ctypes.c_void_p]
+    release.restype = None
+    original = Path.cwd()
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            os.chdir(folder)
+            trace = Path("selfhost/last_llvm_helper.txt")
+            trace.parent.mkdir()
+            trace.write_bytes(b"preserve")
+            for name in (b"kindIdentifier", b"generateIRAssignment", b"llvmCallArgumentValue",
+                         b"llvmBlockEndsWithTopLevelReturn"):
+                result = generate(name)
+                try:
+                    if not result or b"@" + name + b"(" not in ctypes.string_at(result):
+                        raise RuntimeError(f"Incorrect LLVM helper for {name!r}")
+                finally:
+                    release(result)
+            if trace.read_bytes() != b"preserve" or set(Path().rglob("*")) != {trace.parent, trace}:
+                raise RuntimeError("LLVM helper generation modified the working directory")
+        finally:
+            os.chdir(original)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Map Tessera standard library bindings and source references.")
     parser.add_argument("--csv", type=Path)
@@ -82,6 +112,8 @@ def main():
         missing.extend(name for name in symbols if not hasattr(library, name))
     if missing:
         raise SystemExit("Missing bindings: " + ", ".join(missing))
+    if args.library:
+        check_llvm_helpers(library)
 
 
 if __name__ == "__main__":
