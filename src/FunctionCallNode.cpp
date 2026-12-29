@@ -5,6 +5,7 @@
 #include "source_map.h"
 #include "verifier.h"
 #include "dict_support.h"
+#include "dispatch.h"
 
 #include "call_ir_internal.h"
 #include "FunctionDeclarationNode.h"
@@ -1568,7 +1569,47 @@ llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
     return llvm::Constant::getNullValue(returnType);
 }
 
-llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues) {
+static llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* specialized,
+                                    const dispatch::Guard& guard, const std::vector<llvm::Value*>& args) {
+    auto& cg = CodeGenerator::getInstance();
+    auto& builder = cg.builder;
+    if (guard.argument >= args.size() || !args[guard.argument]->getType()->isIntegerTy(32)) {
+        cg.error("Dispatch guard requires an Int argument");
+        return nullptr;
+    }
+    llvm::CmpInst::Predicate predicate;
+    if (guard.op == "==") predicate = llvm::CmpInst::ICMP_EQ;
+    else if (guard.op == "!=") predicate = llvm::CmpInst::ICMP_NE;
+    else if (guard.op == "<") predicate = llvm::CmpInst::ICMP_SLT;
+    else if (guard.op == "<=") predicate = llvm::CmpInst::ICMP_SLE;
+    else if (guard.op == ">") predicate = llvm::CmpInst::ICMP_SGT;
+    else if (guard.op == ">=") predicate = llvm::CmpInst::ICMP_SGE;
+    else {
+        cg.error("Invalid dispatch guard operator '", guard.op, "'");
+        return nullptr;
+    }
+    auto* matches = builder.CreateICmp(predicate, args[guard.argument], builder.getInt32(guard.value), "dispatch.guard");
+    auto* caller = builder.GetInsertBlock()->getParent();
+    auto* fast = llvm::BasicBlock::Create(cg.context, "dispatch.specialized", caller);
+    auto* fallback = llvm::BasicBlock::Create(cg.context, "dispatch.general", caller);
+    auto* merge = llvm::BasicBlock::Create(cg.context, "dispatch.merge", caller);
+    builder.CreateCondBr(matches, fast, fallback);
+    builder.SetInsertPoint(fast);
+    auto* selected = builder.CreateCall(specialized, args);
+    builder.CreateBr(merge);
+    builder.SetInsertPoint(fallback);
+    auto* ordinary = builder.CreateCall(general, args);
+    builder.CreateBr(merge);
+    builder.SetInsertPoint(merge);
+    if (general->getReturnType()->isVoidTy()) return nullptr;
+    auto* result = builder.CreatePHI(general->getReturnType(), 2, "dispatch.result");
+    result->addIncoming(selected, fast);
+    result->addIncoming(ordinary, fallback);
+    return result;
+}
+
+static llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues,
+                                                const dispatch::Decision* choice) {
     auto& cg = CodeGenerator::getInstance();
     if (!function || argValues.size() != function->arg_size()) {
         return function ? defaultValueForReturnType(function->getReturnType()) : nullptr;
@@ -1589,7 +1630,20 @@ llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vec
         adjustedArgs.push_back(adjusted);
     }
 
+    if (choice) {
+        auto* target = dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookupGlobal(choice->name));
+        if (!target || !target->function || target->function->getFunctionType() != function->getFunctionType()) {
+            cg.error("Invalid dispatch target '", choice->name, "'");
+            return nullptr;
+        }
+        if (choice->guard) return emitGuardedCall(function, target->function, *choice->guard, adjustedArgs);
+        function = target->function;
+    }
     return cg.builder.CreateCall(function, adjustedArgs, function->getReturnType()->isVoidTy() ? "" : "calltmp");
+}
+
+llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues) {
+    return createCallWithAdjustedArgs(function, argValues, nullptr);
 }
 
 llvm::Value* createTypedCallWithAdjustedArgs(
@@ -1721,7 +1775,7 @@ llvm::Value* FunctionCallNode::codegen() {
             return nullptr;
         }
         for (const auto& check : axisChecks) emitAxisCheck(cg, functionName, check, argValues);
-        return createCallWithAdjustedArgs(shapedTarget->function, argValues);
+        return createCallWithAdjustedArgs(shapedTarget->function, argValues, dispatch::decision(this));
     }
 
     if (functionName == "__token_matches") {
@@ -2092,13 +2146,13 @@ llvm::Value* FunctionCallNode::codegen() {
             }
             if (allConstant && !function->getReturnType()->isVoidTy()) {
                 // Generate the call with AlwaysInline - LLVM optimizer will constant-fold
-                llvm::Value* result = createCallWithAdjustedArgs(function, argValues);
+                llvm::Value* result = createCallWithAdjustedArgs(function, argValues, dispatch::decision(this));
                 type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
                 return result;
             }
         }
 
-        llvm::Value* result = createCallWithAdjustedArgs(function, argValues);
+        llvm::Value* result = createCallWithAdjustedArgs(function, argValues, dispatch::decision(this));
 
         type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
         return result;

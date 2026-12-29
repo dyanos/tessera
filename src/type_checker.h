@@ -247,7 +247,7 @@ private:
     OwnershipState* findShapeBinding(const std::string& name);
     void checkTensorConstructor(ClassInstanceCreationNode& node);
     void checkTensorReturn(ASTNode* expression);
-    void checkTensorCall(FunctionCallNode& node, const FunctionType& signature);
+    void checkTensorCall(FunctionCallNode& node, const FunctionType& signature, const FunctionDeclarationNode* declaration);
     std::vector<std::vector<std::vector<std::unordered_map<std::string, OwnershipState>>>> loopExitStates;
     void visitLoopBody(ASTNode* body, size_t outerScopes);
     void reportError(const std::string& message, const Type* expected = nullptr, const Type* actual = nullptr);

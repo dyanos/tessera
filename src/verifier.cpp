@@ -14,6 +14,7 @@
 
 #include "integer_literal.h"
 #include "verifier.h"
+#include "dispatch.h"
 #include "source_map.h"
 #include "frame_analysis.h"
 #include "frame_fields.h"
@@ -111,7 +112,7 @@ void stripSpecifications(ASTNode* program) {
 
 #if !defined(CSEC_HAVE_Z3)
 
-int verifyProgram(ASTNode*, const std::string&, const frame::Bindings&) {
+int verifyProgram(ASTNode*, const std::string&, const frame::Bindings&, bool) {
     std::cerr << "error: this tess was built without Z3, so --verify is unavailable. Run "
                  "scripts/fetch_z3.ps1 (Windows) or scripts/fetch_z3.sh, then rebuild." << std::endl;
     return 2;
@@ -272,6 +273,8 @@ void collectAssigned(ASTNode* node, std::set<std::string>& names,
 struct SpecDefinitions {
     Clock::duration solverTime{};
     bool timed = false;
+    bool automatic = false;
+    unsigned dispatchBudget = 64;
     std::map<const FunctionDeclarationNode*, std::set<const FunctionDeclarationNode*>> dependencies;
     std::map<const FunctionDeclarationNode*, z3::func_decl> recursive;
 };
@@ -450,7 +453,7 @@ private:
     // checked to stay in it (so the model agrees with the machine). --verify-wrap: bit-vectors of the
     // machine width, with the compiled program's wrap-around.
 
-    bool intMode() const { return !verifierOptions().wrapAround; }
+    bool intMode() const { return !definitions.automatic && !verifierOptions().wrapAround; }
 
     z3::expr num(long long value, unsigned width) {
         if (intMode()) return ctx.int_val(static_cast<int64_t>(value));
@@ -1081,6 +1084,72 @@ private:
         return nullptr;
     }
 
+    bool safeDispatchContext(FunctionCallNode& call) {
+        if (function.isUnsafe || function.isAsync || enclosing || program.recursive.count(&function)) return false;
+        for (auto& arg : function.parameters) {
+            auto* p = dynamic_cast<ParameterNode*>(arg.get());
+            if (!p || p->isMutable || !p->type->isBasicType()) return false;
+        }
+        bool safe = true;
+        ast_walk::walk(function.body.get(), nullptr, [&](ASTNode* n, auto*) {
+            if (n == &call || dynamic_cast<BlockNode*>(n) || dynamic_cast<ReturnStatementNode*>(n) ||
+                dynamic_cast<IfStatementNode*>(n) || dynamic_cast<BinaryExpressionNode*>(n) ||
+                dynamic_cast<UnaryExpressionNode*>(n) || dynamic_cast<ValueNode*>(n) ||
+                dynamic_cast<IdentifierNode*>(n) || dynamic_cast<VariableDeclarationNode*>(n)) return true;
+            safe = false;
+            return false;
+        });
+        return safe;
+    }
+
+    void proveDispatch(FunctionCallNode& call, FunctionDeclarationNode& api,
+                       const std::vector<Val>& arguments, State& s) {
+        auto* pending = dispatch::queries(call);
+        if (!pending || contractMode || clauseDepth || !dispatch::participating(&api)) return;
+        const bool safe = safeDispatchContext(call) && !program.unverifiedContracts.count(&api);
+        for (auto& q : *pending) {
+            q.seen = true;
+            if (!safe || !q.proven || !definitions.dispatchBudget) {
+                q.proven = false;
+                continue;
+            }
+            State bound(ctx);
+            bound.pc = s.pc;
+            auto& impl = *q.candidate;
+            for (size_t i = 0; i < arguments.size(); ++i) {
+                auto* p = static_cast<ParameterNode*>(impl.parameters[i].get());
+                const auto sort = sortOf(p->type.get());
+                if (!p->type->isBasicType() || sort.isFP || !sort.supported() || !arguments[i].known() ||
+                    !(arguments[i].sort == sort)) {
+                    q.proven = false;
+                    break;
+                }
+                bound.env[p->name] = arguments[i];
+            }
+            if (!q.proven) continue;
+            auto condition = ctx.bool_val(true);
+            const int before = unknownCount;
+            localScopes.push_back(impl.contracts.get());
+            for (size_t i = 0; i < q.conditions; ++i) {
+                auto value = evalContract(impl.contracts->requiresClauses[i].expression.get(), bound);
+                if (before != unknownCount || !value.known() || !value.sort.isBool) {
+                    q.proven = false;
+                    break;
+                }
+                condition = condition && *value.e;
+            }
+            localScopes.pop_back();
+            if (!q.proven) continue;
+            --definitions.dispatchBudget;
+            z3::solver solver(ctx);
+            const unsigned timeout = verifierOptions().timeoutMilliseconds;
+            solver.set("timeout", timeout ? std::min(25u, timeout) : 25u);
+            solver.add(s.pc && !condition);
+            for (const auto& fact : background) solver.add(fact);
+            q.proven = solver.check() == z3::unsat;
+        }
+    }
+
     Val evalCall(FunctionCallNode& call, State& s) {
         if (call.functionName == "assert") return unknown({}, "assert");
         FunctionDeclarationNode* callee = resolveCallee(call);
@@ -1133,12 +1202,17 @@ private:
             }
             return unknownOf(&call, "call to '" + call.functionName + "'");
         }
+        if (definitions.automatic && program.unverifiedContracts.count(callee)) {
+            havocMutableArguments(call.arguments, s);
+            return unknown(resultSort, call.functionName);
+        }
         if (verifierOptions().verifyFrame) definitions.dependencies[&function].insert(callee);
         if (callee->returnType) resultSort = sortOf(callee->returnType.get());
         if (!callee->isSpecification && (!callee->contracts || callee->contracts->ensuresClauses.empty()) &&
             (resultSort.isFP || (resultSort.supported() && fpArgument)))
             error(currentLine, "unsupported floating-point call without a postcondition: '" + call.functionName + "'");
         if (clauseDepth == 0) checkRecursiveCall(call, *callee, arguments, s);
+        proveDispatch(call, *callee, arguments, s);
         Val result = callee->isSpecification && !callee->isLemma ? specificationValue(*callee, arguments, s)
                                                                   : unknown(resultSort, call.functionName);
         if (!callee->contracts || expanding.count(callee)) {
@@ -1168,7 +1242,11 @@ private:
         }
         for (auto& clause : callee->contracts->requiresClauses) {
             Val c = evalContract(clause.expression.get(), calleeState);
-            if (!c.known() || !c.sort.isBool || suppressSideChecks) continue;
+            if (!c.known() || !c.sort.isBool || suppressSideChecks) {
+                if (!suppressSideChecks && dispatch::participating(callee))
+                    error(currentLine, "dispatch: inconclusive public requirement");
+                continue;
+            }
             check(s, *c.e, currentLine,
                   "call '" + exprText(&call) + "' may violate the requirement '" + clause.text + "' of '" +
                   callee->name + "'");
@@ -1371,6 +1449,7 @@ private:
         for (auto& clause : function.contracts->ensuresClauses) {
             Val c = evalContract(clause.expression.get(), post, true);
             if (!c.known() || !c.sort.isBool) {
+                if (dispatch::participating(&function)) error(clause.line, "dispatch: inconclusive postcondition");
                 if (verifierOptions().verifyFrame) error(clause.line, "frame: inconclusive postcondition");
                 note(clause.line, "ensures '" + clause.text + "' uses values the verifier does not model; it was not checked");
                 continue;
@@ -1969,7 +2048,7 @@ void analyzeFrames(ProgramNode& root, ProgramInfo& info, const frame::Bindings& 
 
 } // namespace
 
-int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bindings& bindings) {
+int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bindings& bindings, bool automatic) {
     ProgramInfo info;
     collectFunctions(program, info);
     buildCallGraph(info);
@@ -1977,6 +2056,12 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
     if (!root) return 1;
     const bool timed = std::getenv("TESS_FRAME_TIMING") != nullptr;
     auto start = timed ? Clock::now() : Clock::time_point{};
+    if (automatic) {
+        for (auto& [name, overloads] : info.functions)
+            for (auto* fn : overloads)
+                if (fn->contracts && (fn->isExternal || !fn->body || !definedIn(*fn, mainFile)))
+                    info.unverifiedContracts.insert(fn);
+    }
     if (verifierOptions().framesEnabled()) analyzeFrames(*root, info, bindings, mainFile);
     if (timed) std::cerr << "summary_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
         Clock::now() - start).count() << std::endl;
@@ -2008,6 +2093,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
     std::set<const FunctionDeclarationNode*> failed;
     SpecDefinitions specs;
     specs.timed = timed;
+    specs.automatic = automatic;
     auto verifyOne = [&](FunctionDeclarationNode& function, FunctionDeclarationNode* enclosing) {
         ++functionCount;
         const size_t before = diagnostics.size();
@@ -2036,7 +2122,14 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
     };
     for (auto& statement : root->statements) {
         auto* function = dynamic_cast<FunctionDeclarationNode*>(statement.get());
-        if (!function || function->isExternal || !function->body || !definedIn(*function, mainFile)) continue;
+        if (!function || function->isExternal || !function->body) continue;
+        if (!definedIn(*function, mainFile)) {
+            if (dispatch::participating(function)) {
+                std::cerr << "dispatch: cannot verify imported implementation " << function->name << std::endl;
+                return 1;
+            }
+            continue;
+        }
         if (function->contracts) {
             for (auto& definition : function->contracts->definitions) {
                 auto* local = dynamic_cast<FunctionDeclarationNode*>(definition.get());
@@ -2054,6 +2147,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
         const char* label = d.severity == Severity::Error ? "error" : d.severity == Severity::Warning ? "warning" : "note";
         if (d.severity == Severity::Error) ++errors;
         if (d.severity == Severity::Warning) ++warnings;
+        if (automatic && (!dispatch::mandatory() || d.severity == Severity::Note)) continue;
         std::cout << locationText(d.line) << ": " << label << ": " << d.message << std::endl;
         if (!d.detail.empty()) std::cout << "    " << d.detail << std::endl;
     }
@@ -2068,6 +2162,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
                     if (failed.count(callee)) failed.insert(caller);
         } while (before != failed.size());
     }
+    if (automatic) return errors || warnings ? 1 : 0;
     for (const auto& [function, name] : verified)
         if (!failed.count(function)) std::cout << "verified: " << name << std::endl;
     std::cout << "verify: " << functionCount << " function(s), " << obligations << " check(s), " << errors

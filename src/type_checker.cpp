@@ -16,6 +16,7 @@
 
 #include "all_ast.h"
 #include "ctfe.h"
+#include "dispatch.h"
 #include "typed_rules.h"
 #include "ast_walk.h"
 #include "array_methods.h"
@@ -866,6 +867,8 @@ void TypeChecker::checkTensorLifetimes(ASTNode& root) {
                                 if (parameter && dynamic_cast<const BorrowType*>(parameter->type.get()) &&
                                     TensorShape::tensor(parameter->type.get())) {
                                     forwards.emplace_back(source, parameter);
+                                    for (auto* impl : dispatch::alternatives(call))
+                                        forwards.emplace_back(source, impl->parameters[i].get());
                                     localUse = true;
                                 }
                                 break;
@@ -997,8 +1000,8 @@ void TypeChecker::checkTensorReturn(ASTNode* expression) {
     if (!error.empty()) reportError("Type error: tensor return: " + error);
 }
 
-void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& signature) {
-    if (!TensorShape::hasSignature(signature)) return;
+void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& signature,
+                                  const FunctionDeclarationNode* declaration) {
     node.type.reset();
     if (node.arguments.size() != signature.parameterTypes.size()) {
         reportError("Type error: wrong number of arguments to '" + node.functionName + "'");
@@ -1016,6 +1019,7 @@ void TypeChecker::checkTensorCall(FunctionCallNode& node, const FunctionType& si
             return;
         }
     }
+    if (declaration) dispatch::bind(node, declaration, &constraints);
     node.axisChecks = std::move(constraints.checks);
     node.type = TensorShape::substitute(signature.returnType.get(), constraints.bindings);
     if (TensorShape::tensor(node.type.get())) rememberTensor(&node, node.type->clone());
@@ -3744,7 +3748,12 @@ void TypeChecker::visit(FunctionCallNode& node) {
         return prefix && tensorLifetimeUses.count(prefix->expression.get());
     });
     if (target) {
-        if (const auto* signature = dynamic_cast<const FunctionType*>(target->type.get())) checkTensorCall(node, *signature);
+        if (const auto* signature = dynamic_cast<const FunctionType*>(target->type.get())) {
+            auto found = tensorBorrowTargets.find(target);
+            const auto* declaration = found == tensorBorrowTargets.end() ? nullptr : found->second;
+            if (TensorShape::hasSignature(*signature)) checkTensorCall(node, *signature, declaration);
+            else if (declaration) dispatch::bind(node, declaration);
+        }
         if ((frameTargets || hasLifetimeArg) && cg.symbolTable.functionOverloads(node.functionName).size() == 1) {
             if (frameTargets) {
                 auto it = tensorBorrowTargets.find(target);

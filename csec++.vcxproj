@@ -167,6 +167,7 @@
     <ClCompile Include="src/hot_reload_ir.cpp" />
     <ClCompile Include="src/LoopControlNode.cpp" />
     <ClCompile Include="src/frame_analysis.cpp" />
+    <ClCompile Include="src/dispatch.cpp" />
     <ClCompile Include="src/verifier.cpp" />
     <ClCompile Include="src/sugar.cpp" />
     <ClCompile Include="src/macro_expander.cpp" />

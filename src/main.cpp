@@ -5,6 +5,7 @@
 #include "compiler_services.h"
 #include "repl.h"
 #include "verifier.h"
+#include "dispatch.h"
 #include "default_arguments.h"
 #include "sugar.h"
 #include "enums.h"
@@ -87,6 +88,10 @@ void printUsage(const char* programName) {
     std::cerr
         << "Usage: " << programName << " [options] <input.t>\n"
         << "Options:\n"
+        << "  --no-dispatch                Disable function specialization\n"
+        << "  --experimental-dispatch      Enable scalar and target specialization\n"
+        << "  --experimental-runtime-dispatch  Also allow a single cheap Int guard\n"
+        << "  --trace-dispatch             Print dispatch decisions\n"
         << "  --verify            Prove requires/ensures/assert/invariant with Z3 (no code is generated)\n"
         << "  --frame-ir <file>   Export scalar frame obligations to a new F1 file\n"
         << "  --frame-checker <path>  Require independent framecheck validation with --verify-frame\n"
@@ -1107,6 +1112,7 @@ bool writeExecutableToFile(
 namespace tessera {
 
 int Invocation::options(int argc, char** argv, bool positional, const char* launcher) {
+    dispatch::options() = {};
     program = argv[0];
     if (launcher) driverPrefix = {launcher, program, "--"};
     quiet = positional;
@@ -1174,6 +1180,13 @@ int Invocation::options(int argc, char** argv, bool positional, const char* laun
         }
         if (arg.rfind("--macro-depth=", 0) == 0) {
             macros::registry().depthLimit = std::max(1, std::atoi(arg.c_str() + 14));
+            continue;
+        }
+        if (arg == "--no-dispatch") { dispatch::options().disabled = true; continue; }
+        if (arg == "--trace-dispatch") { dispatch::options().trace = true; continue; }
+        if (arg == "--experimental-dispatch" || arg == "--experimental-runtime-dispatch") {
+            dispatch::options().experimental = true;
+            if (arg == "--experimental-runtime-dispatch") dispatch::options().runtime = true;
             continue;
         }
         if (arg == "--verify") {
@@ -1517,13 +1530,19 @@ int Invocation::target() {
 int Invocation::types() {
     checker = std::make_unique<TypeChecker>();
     if (verifierOptions().framesEnabled()) checker->frameTargets = &bindings;
-    return checkTypes(ast.get(), *checker) ? 0 : 1;
+    if (!dispatch::prepare(ast.get(), hostTarget.features) || !checkTypes(ast.get(), *checker)) return 1;
+    if (outputMode == OutputMode::Verify) return 0;
+    if (dispatch::needsVerification()) return verify();
+    return dispatch::finish() ? 0 : 1;
 }
 
 int Invocation::verify() {
     std::error_code canonicalError;
     auto mainFile = std::filesystem::weakly_canonical(std::filesystem::path(inputFile), canonicalError);
-    return verifyProgram(ast.get(), canonicalError ? inputFile : mainFile.string(), bindings);
+    const bool automatic = outputMode != OutputMode::Verify;
+    const int status = verifyProgram(ast.get(), canonicalError ? inputFile : mainFile.string(), bindings, automatic);
+    if (status && (!automatic || dispatch::mandatory())) return status;
+    return dispatch::finish(status == 0) ? 0 : 1;
 }
 
 int Invocation::codegen() {

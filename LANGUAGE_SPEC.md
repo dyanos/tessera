@@ -679,9 +679,69 @@ while the program is type-checked are registered then and generated with the res
 ## 12. Contracts and static verification (`tess --verify`)
 
 Functions and loops may carry specifications that `tess --verify` proves with the Z3 SMT solver
-(an external library; see "Building with Z3" below). Specifications are never compiled: `requires`,
-`ensures`, `invariant`, and `decreases` only affect `--verify`. `assert` is both proved by `--verify`
-and checked at run time.
+(an external library, see "Building with Z3" below). Ordinary specifications are erased before
+code generation. Registered dispatch functions can also trigger contract checks during compilation.
+Only the opt-in runtime dispatcher can lower an eligible extra requirement to a guard.
+`assert` is both proved by `--verify` and checked at run time.
+
+### Registered function implementations
+
+```tessera
+[@Dispatch]
+def product(a: &Tensor<Float, :_m, :_k>, b: &Tensor<Float, :_k, :_n>): Tensor<Float, :_m, :_n> = a @ b
+
+[@Specialize(product, 100, _m == 2 and _k == 2 and _n == 2)]
+def product2(a: &Tensor<Float, :_m, :_k>, b: &Tensor<Float, :_k, :_n>): Tensor<Float, :_m, :_n> = a @ b
+
+[@Specialize(product, 50, _k >= 128 and _k % 32 == 0)]
+def productTile(a: &Tensor<Float, :_m, :_k>, b: &Tensor<Float, :_k, :_n>): Tensor<Float, :_m, :_n> = a @ b
+```
+
+These examples use the same numerical kernel to isolate call selection. The operator `@` itself
+has its own lowering. Call the registered function to use dispatch. Use distinct, non-overloaded,
+ordinary top-level functions in the same source file. Parameter names, labels, types, mutability,
+return types and declared effect sets must agree. Effect declarations are compared as metadata.
+The compiler does not infer effects from bodies.
+
+The third argument is a compile-time Boolean expression over named input axes without the initial
+colon. All referenced sizes must be positive Int literals in the type checker's shape bindings.
+Unresolved or runtime-checked axes cannot establish eligibility. Unsupported expressions,
+arithmetic overflow and division by zero cannot establish a match. The highest nonnegative Int
+priority wins among eligible implementations. A tie at the highest priority is an error.
+Otherwise the API body is the fallback. Selection preserves the public signature and shape checks.
+
+```tessera
+[@Dispatch]
+def identity(n: Int): Int requires n >= 0 ensures result == n { return n; }
+
+[@Specialize(identity, 10)]
+def seven(n: Int): Int requires n == 7 { return 7; }
+```
+
+- `--experimental-dispatch` enables extra `requires` clauses and optional target features.
+  For example `[@Specialize(identity, 10, true, "avx2")]` requires an explicitly enabled
+  feature in the compilation target (use `-march=native` for host features). The shape predicate,
+  target feature and all extra requirements must hold together.
+  Literal Int and Bool arguments use constant evaluation. With Z3, simple scalar callers can also
+  use path and contract facts. The proof pass conservatively excludes mutation, alias operations,
+  loops and other calls in that caller. It intersects proofs across visited paths and limits
+  candidate queries to 64 per compilation and 25 ms each. Missing proofs leave the API available.
+- `--experimental-runtime-dispatch` includes the previous option. When no static candidate wins
+  and only one candidate remains undecided, a single comparison of an immutable Int parameter
+  against a nonnegative Int literal may guard two direct calls. Arguments are evaluated once.
+  The false branch calls the API. There is no runtime solver, tensor copy or input scan for selection.
+- `--no-dispatch` disables selection even when experimental flags are set.
+  `--trace-dispatch` reports the selected name and conditions or the reason for fallback.
+
+Implementations inherit public requirements and guarantees. The caller is checked against the API.
+Public requirements or declared guarantees require a Z3-enabled compiler for automatic verification,
+including when selection is disabled. Automatic checking models machine integer wraparound.
+Explicit `--verify` keeps its usual integer semantics. The shape predicate is separate from scalar
+proofs, so a scalar guarantee must hold without assuming the shape predicate. An absent guarantee
+does not imply that numerical equivalence, element preservation or any other property was proved.
+The executable examples in `tests/dispatch.py` and `tests/dispatch_domains.py` check direct calls,
+exact products for constant matrices, masked attention with absolute tolerance 1e-12 for the
+nontrivial probability, and sorted prefixes including duplicates and the untouched suffix.
 
 ```
 function   = ... 'def' fn-name '(' [ params ] ')' [ ':' type ] { contract | fn-spec | extra } fn-body ;

@@ -113,6 +113,9 @@ else
   for test in tests/test_function_metadata.py tests/metadata_behavior.py; do
     TESS="$compiler" "$python_cmd" "$test" || failures=$((failures + 1))
   done
+  for test in tests/dispatch.py tests/dispatch_domains.py; do
+    "$python_cmd" "$test" "$compiler" || failures=$((failures + 1))
+  done
   passed=0; failed=0
   for f in tests/verify/*.csec; do
     flags="$(tr -d '\r' < "$f" | sed -n 's#^// verify-flags:[[:space:]]*##p' | head -n 1)"
