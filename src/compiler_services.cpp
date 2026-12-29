@@ -259,21 +259,28 @@ std::filesystem::path compilerPassLibrary(const NativeRuntimeLibrary& runtime) {
 #endif
 }
 
+std::filesystem::path reserveTemporaryFile(const std::filesystem::path& directory, const std::string& pattern,
+                                            llvm::FileRemover& cleanup, std::error_code& error) {
+    llvm::SmallString<64> leaf;
+    llvm::sys::fs::createUniquePath(pattern, leaf, false);
+    const auto path = directory / leaf.str().str();
+    const auto utf8 = path.u8string();
+    llvm::raw_fd_ostream reserve(utf8, error, llvm::sys::fs::CD_CreateNew);
+    if (error) return {};
+    cleanup.setFile(utf8);
+    return path;
+}
+
 static bool buildMacroIR(const std::string& compiler, const std::vector<std::string>& options,
                          const std::string& module, const std::filesystem::path& destination) {
-    llvm::SmallString<32> leaf;
-    llvm::sys::fs::createUniquePath("macro-%%%%%%%%%%%%%%%%.tmp", leaf, false);
-    const auto temporaryPath = destination.parent_path() / leaf.str().str();
-    const std::string temporary = temporaryPath.u8string();
+    llvm::FileRemover removeIR;
     std::error_code ec;
-    {
-        llvm::raw_fd_ostream reserve(temporary, ec, llvm::sys::fs::CD_CreateNew);
-        if (ec) {
-            std::cerr << "Error: cannot create temporary macro IR for " << module << ": " << ec.message() << '\n';
-            return false;
-        }
+    const auto temporaryPath = reserveTemporaryFile(destination.parent_path(), "macro-%%%%%%%%%%%%%%%%.tmp", removeIR, ec);
+    if (ec) {
+        std::cerr << "Error: cannot create temporary macro IR for " << module << ": " << ec.message() << '\n';
+        return false;
     }
-    llvm::FileRemover removeIR(temporary);
+    const auto temporary = temporaryPath.u8string();
     const std::string log = temporary + ".log";
     llvm::FileRemover removeLog(log);
     std::vector<llvm::StringRef> args{compiler};

@@ -12,6 +12,7 @@ class TypeChecker;
 class ASTNode;
 class CodeGenerator;
 namespace hot_reload { struct SourceSnapshot; }
+namespace llvm { class FileRemover; }
 
 namespace tessera::passes {
 
@@ -39,6 +40,8 @@ struct NativeRuntimeLibrary {
 
 bool loadNativeRuntime(const char* programName, NativeRuntimeLibrary& runtime);
 std::filesystem::path utf8Path(const std::string& utf8);
+std::filesystem::path reserveTemporaryFile(const std::filesystem::path& directory, const std::string& pattern,
+                                            llvm::FileRemover& cleanup, std::error_code& error);
 std::vector<std::string>& importErrors();
 std::string expandImports(const std::filesystem::path& inputPath,
                           hot_reload::SourceSnapshot* snapshot,

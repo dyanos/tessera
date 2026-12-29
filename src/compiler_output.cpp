@@ -1,7 +1,6 @@
 #include "debug_info.h"
 #include "compiler_output.h"
 #include "compiler_services.h"
-#include <llvm/ADT/SmallString.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Support/FileUtilities.h>
@@ -12,22 +11,26 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <string_view>
 
 namespace tessera::passes {
 namespace {
-std::string quoteCommandArg(const std::string& value) {
-    std::string quoted = "\"";
-    for (char ch : value) {
-        if (ch == '"') {
-            quoted += "\\\"";
-        }
-        else {
-            quoted += ch;
-        }
+bool runTool(const std::filesystem::path& tool, const std::vector<std::string>& arguments) {
+    const auto program = llvm::sys::findProgramByName(tool.u8string());
+    if (!program) {
+        std::cerr << "Cannot locate " << tool << ": " << program.getError().message() << '\n';
+        return false;
     }
-    quoted += "\"";
-    return quoted;
+    std::vector<llvm::StringRef> argv{*program};
+    for (const auto& arg : arguments) argv.emplace_back(arg);
+    std::string error;
+    const int status = llvm::sys::ExecuteAndWait(*program, argv, std::nullopt, {}, 0, 0, &error);
+    if (status == 0) return true;
+    std::cerr << *program << " exited with code " << status;
+    if (!error.empty()) std::cerr << ": " << error;
+    std::cerr << '\n';
+    return false;
 }
 
 std::string getEnvironmentVariable(const std::string& name) {
@@ -46,36 +49,29 @@ std::string getEnvironmentVariable(const std::string& name) {
 #endif
 }
 
-std::filesystem::path findToolPath(const std::string& envVar, const std::string& fallbackName) {
-    std::string envValue = getEnvironmentVariable(envVar);
-    if (!envValue.empty()) {
-        std::filesystem::path path(envValue);
-        std::error_code ec;
-        if (std::filesystem::is_directory(path, ec)) {
-            path /= fallbackName;
-        }
-        if (std::filesystem::exists(path, ec)) {
-            auto canonicalPath = std::filesystem::weakly_canonical(path, ec);
-            return ec ? path : canonicalPath;
-        }
-        return path;
-    }
-    return fallbackName;
+#ifndef _WIN32
+std::filesystem::path cxxDriver() {
+    const auto value = getEnvironmentVariable("CXX");
+    if (value.empty()) return "c++";
+    std::filesystem::path path(value);
+    std::error_code ec;
+    if (std::filesystem::is_directory(path, ec)) path /= "c++";
+    return path;
 }
+#endif
 
 std::filesystem::path temporaryObject(llvm::FileRemover& cleanup) {
 #ifdef _WIN32
-    constexpr auto suffix = "obj";
+    constexpr auto pattern = "tess-%%%%%%%%%%%%%%%%.obj";
 #else
-    constexpr auto suffix = "o";
+    constexpr auto pattern = "tess-%%%%%%%%%%%%%%%%.o";
 #endif
-    llvm::SmallString<128> path;
-    if (auto error = llvm::sys::fs::createTemporaryFile("tess", suffix, path)) {
-        std::cerr << "Failed to create temporary object: " << error.message() << '\n';
-        return {};
-    }
-    cleanup.setFile(path);
-    return utf8Path(path.str().str());
+    std::error_code error;
+    const auto directory = std::filesystem::temp_directory_path(error);
+    std::filesystem::path object;
+    if (!error) object = reserveTemporaryFile(directory, pattern, cleanup, error);
+    if (error) std::cerr << "Failed to create temporary object: " << error.message() << '\n';
+    return object;
 }
 
 std::filesystem::path findNativeRuntimeSource() {
@@ -289,7 +285,7 @@ std::string nativeLinkLibraryArg(const std::string& library) {
     const bool hasDirectory = path.has_parent_path();
     const std::string extension = path.extension().string();
     if (hasDirectory || extension == ".o") {
-        return quoteCommandArg(library);
+        return library;
     }
     if (extension == ".so") {
         return "-l:" + path.filename().string();
@@ -300,7 +296,7 @@ std::string nativeLinkLibraryArg(const std::string& library) {
         if (stemName.rfind("lib", 0) == 0 && stemName.size() > 3) {
             return "-l" + stemName.substr(3);
         }
-        return quoteCommandArg(library);
+        return library;
 #else
         return "-l:" + path.filename().string();
 #endif
@@ -310,7 +306,7 @@ std::string nativeLinkLibraryArg(const std::string& library) {
         if (stem.rfind("lib", 0) == 0 && stem.size() > 3) {
             return "-l" + stem.substr(3);
         }
-        return quoteCommandArg(library);
+        return library;
     }
     std::string stem = path.stem().string();
     if (path.filename().string().rfind("lib", 0) == 0 && stem.size() > 3) {
@@ -335,7 +331,7 @@ std::string resolvedNativeLinkLibraryArg(
         runtimeLibraries.push_back(sharedLibrary);
     }
     if (!linkLibrary.empty()) {
-        return quoteCommandArg(linkLibrary.string());
+        return linkLibrary.u8string();
     }
 
 #ifdef __APPLE__
@@ -356,23 +352,23 @@ std::string resolvedWindowsLinkLibraryArg(
     const std::string& outputPath,
     std::vector<std::filesystem::path>& runtimeLibraries) {
     if (!startsWithSystemLibraryPrefix(library)) {
-        return quoteCommandArg(library);
+        return library;
     }
 
     auto directories = systemLibrarySearchDirectories(linkPaths, outputPath);
     std::filesystem::path importLibrary = findLibraryFile(library, systemLinkLibraryFileName(library), directories);
     if (!importLibrary.empty() && (library == "System.Compiler" || library == "System.Native")) {
         runtimeLibraries.push_back(importLibrary.parent_path() / systemSharedLibraryFileName(library));
-        return quoteCommandArg(importLibrary.string());
+        return importLibrary.u8string();
     }
     std::filesystem::path sharedLibrary = findLibraryFile(library, systemSharedLibraryFileName(library), directories);
     if (!sharedLibrary.empty()) {
         runtimeLibraries.push_back(sharedLibrary);
     }
     if (!importLibrary.empty()) {
-        return quoteCommandArg(importLibrary.string());
+        return importLibrary.u8string();
     }
-    return quoteCommandArg(systemLinkLibraryFileName(library));
+    return systemLinkLibraryFileName(library);
 }
 
 #ifdef _WIN32
@@ -486,27 +482,17 @@ bool compileNativeRuntimeObject(const std::filesystem::path& linkPath, const std
     const auto versionDir = linkPath.parent_path().parent_path().parent_path().parent_path();
     const auto vcInclude = versionDir / "include";
     const auto sdkRoot = findWindowsSdkLibRoot();
-    std::string command =
-        quoteCommandArg(clPath.string()) +
-        " /nologo /c /EHsc /std:c++17 /utf-8 /MT /O2 /DCSEC_NATIVE_STATIC /D_CRT_SECURE_NO_WARNINGS /D_WINSOCK_DEPRECATED_NO_WARNINGS " +
-        "/I" + quoteCommandArg(vcInclude.string()) + " ";
+    std::vector<std::string> args = {
+        "/nologo", "/c", "/EHsc", "/std:c++17", "/utf-8", "/MT", "/O2", "/DCSEC_NATIVE_STATIC",
+        "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS", "/I" + vcInclude.u8string()
+    };
     if (!sdkRoot.empty()) {
-        auto sdkBase = sdkRoot.parent_path().parent_path();
-        command +=
-            "/I" + quoteCommandArg((sdkBase / "Include" / sdkRoot.filename() / "ucrt").string()) + " " +
-            "/I" + quoteCommandArg((sdkBase / "Include" / sdkRoot.filename() / "shared").string()) + " " +
-            "/I" + quoteCommandArg((sdkBase / "Include" / sdkRoot.filename() / "um").string()) + " ";
+        const auto include = sdkRoot.parent_path().parent_path() / "Include" / sdkRoot.filename();
+        for (const char* part : {"ucrt", "shared", "um"}) args.push_back("/I" + (include / part).u8string());
     }
-    command +=
-        quoteCommandArg(sourcePath.string()) +
-        " /Fo:" + quoteCommandArg(outputObject.string());
-    command = "\"" + command + "\"";
-    int result = std::system(command.c_str());
-    if (result != 0) {
-        std::cerr << "Failed to compile NativeRuntime.cpp. Command exited with code " << result << std::endl;
-        return false;
-    }
-    return true;
+    args.push_back(sourcePath.u8string());
+    args.push_back("/Fo" + outputObject.u8string());
+    return runTool(clPath, args);
 }
 #endif
 
@@ -533,85 +519,44 @@ bool writeExecutableToFile(
         if (staticRuntimeObject.empty()) return false;
     }
 
-#ifndef _WIN32
-    std::filesystem::path cxxPath = findToolPath("CXX", "c++");
-    std::string cxx = cxxPath.string();
     std::vector<std::filesystem::path> runtimeLibrariesToCopy;
-
+#ifndef _WIN32
+    const auto linkPath = cxxDriver();
+    std::vector<std::string> linkArgs = {"-o", outputPath, tempObject.u8string()};
     if (staticRuntime) {
-        std::filesystem::path runtimeSource = findNativeRuntimeSource();
-        std::string compileCommand =
-            quoteCommandArg(cxx) + " -std=c++17 -O2 -DCSEC_NATIVE_STATIC -c " +
-            quoteCommandArg(runtimeSource.string()) + " -o " + quoteCommandArg(staticRuntimeObject.string());
-        if (std::system(compileCommand.c_str()) != 0) {
-            std::cerr << "Failed to compile native runtime for --static from " << runtimeSource << std::endl;
+        const auto source = findNativeRuntimeSource();
+        if (!runTool(linkPath, {"-std=c++17", "-O2", "-DCSEC_NATIVE_STATIC", "-c",
+                                source.u8string(), "-o", staticRuntimeObject.u8string()})) {
+            std::cerr << "Failed to compile native runtime for --static from " << source << '\n';
             return false;
         }
+        linkArgs.push_back(staticRuntimeObject.u8string());
     }
-
-    std::string linkCommand =
-        quoteCommandArg(cxx) +
-        " -o " + quoteCommandArg(outputPath) + " " +
-        quoteCommandArg(tempObject.string());
-    if (staticRuntime) {
-        linkCommand += " " + quoteCommandArg(staticRuntimeObject.string());
+    for (const auto& path : linkPaths) {
+        if (!path.empty()) linkArgs.push_back("-L" + path);
     }
-    for (const auto& linkPathArg : linkPaths) {
-        if (!linkPathArg.empty()) {
-            linkCommand += " -L" + quoteCommandArg(linkPathArg);
-        }
-    }
+    bool linksSystemLibrary = false;
     for (const auto& library : linkLibraries) {
-        // The runtime object already satisfies the System.* symbols under --static; skip its shared lib.
-        if (staticRuntime && library == "System.Native") {
-            continue;
-        }
-        std::string linkArg = resolvedNativeLinkLibraryArg(library, linkPaths, outputPath, runtimeLibrariesToCopy);
-        if (!linkArg.empty()) {
-            linkCommand += " " + linkArg;
-        }
+        if (library.empty() || (staticRuntime && library == "System.Native")) continue;
+        auto arg = resolvedNativeLinkLibraryArg(library, linkPaths, outputPath, runtimeLibrariesToCopy);
+        if (!arg.empty()) linkArgs.push_back(std::move(arg));
+        if (startsWithSystemLibraryPrefix(library)) linksSystemLibrary = true;
     }
-    linkCommand += " -pthread";
-    bool linksSharedSystemLibrary = false;
-    for (const auto& library : linkLibraries) {
-        if ((!staticRuntime || library != "System.Native") && startsWithSystemLibraryPrefix(library)) {
-            linksSharedSystemLibrary = true;
-        }
-    }
+    linkArgs.push_back("-pthread");
+    if (linksSystemLibrary || !runtimeLibrariesToCopy.empty()) {
 #ifdef __APPLE__
-    // libSystem.Native.dylib's install name is @rpath/..., and it is copied next to the
-    // executable, so the executable needs an LC_RPATH of @executable_path to load it.
-    if (linksSharedSystemLibrary || !runtimeLibrariesToCopy.empty()) {
-        linkCommand += " -Wl,-rpath,@executable_path";
-    }
+        linkArgs.push_back("-Wl,-rpath,@executable_path");
 #else
-    if (linksSharedSystemLibrary || !runtimeLibrariesToCopy.empty()) {
-        linkCommand += " -Wl,-rpath,\\$ORIGIN";
-    }
+        linkArgs.push_back("-Wl,-rpath,$ORIGIN");
 #endif
+    }
 #ifndef __APPLE__
-    linkCommand += " -ldl";
+    linkArgs.push_back("-ldl");
 #endif
-
-    int linkResult = std::system(linkCommand.c_str());
-    if (linkResult != 0) {
-        std::cerr << "Failed to emit executable via native linker. Command exited with code " << linkResult << std::endl;
-        return false;
-    }
-
-    if (!copyRuntimeLibrariesNextToOutput(runtimeLibrariesToCopy, outputPath)) return false;
-    std::cout << "Wrote executable: " << outputPath << (staticRuntime ? " (static runtime)" : "") << std::endl;
-    return true;
 #else
-    std::filesystem::path linkPath = findWindowsLinker();
-    std::vector<std::filesystem::path> runtimeLibrariesToCopy;
+    const auto linkPath = findWindowsLinker();
     std::vector<std::string> linkArgs = {
-        quoteCommandArg(linkPath.string()),
-        "/NOLOGO",
-        "/SUBSYSTEM:CONSOLE",
-        "/STACK:16777216",
-        "/OUT:" + quoteCommandArg(outputPath),
-        quoteCommandArg(tempObject.string())
+        "/NOLOGO", "/SUBSYSTEM:CONSOLE", "/STACK:16777216", "/OUT:" + outputPath, tempObject.u8string()
     };
 
     if (staticRuntime) {
@@ -619,21 +564,21 @@ bool writeExecutableToFile(
             std::cerr << "Failed to build native runtime object for --static." << std::endl;
             return false;
         }
-        linkArgs.push_back(quoteCommandArg(staticRuntimeObject.string()));
+        linkArgs.push_back(staticRuntimeObject.u8string());
     }
 
     auto msvcLibPath = findMsvcX64LibPath(linkPath);
     if (!msvcLibPath.empty()) {
-        linkArgs.push_back("/LIBPATH:" + quoteCommandArg(msvcLibPath.string()));
+        linkArgs.push_back("/LIBPATH:" + msvcLibPath.u8string());
     }
     auto sdkLibRoot = findWindowsSdkLibRoot();
     if (!sdkLibRoot.empty()) {
-        linkArgs.push_back("/LIBPATH:" + quoteCommandArg((sdkLibRoot / "ucrt" / "x64").string()));
-        linkArgs.push_back("/LIBPATH:" + quoteCommandArg((sdkLibRoot / "um" / "x64").string()));
+        linkArgs.push_back("/LIBPATH:" + (sdkLibRoot / "ucrt" / "x64").u8string());
+        linkArgs.push_back("/LIBPATH:" + (sdkLibRoot / "um" / "x64").u8string());
     }
     for (const auto& linkPathArg : linkPaths) {
         if (!linkPathArg.empty()) {
-            linkArgs.push_back("/LIBPATH:" + quoteCommandArg(linkPathArg));
+            linkArgs.push_back("/LIBPATH:" + linkPathArg);
         }
     }
     if (debuginfo::enabled()) linkArgs.push_back("/DEBUG");
@@ -661,28 +606,15 @@ bool writeExecutableToFile(
         const auto manifest = compiler->parent_path() / "System.Compiler.res";
         std::error_code ec;
         if (std::filesystem::is_regular_file(manifest, ec)) {
-            linkArgs.push_back(quoteCommandArg(manifest.string()));
+            linkArgs.push_back(manifest.u8string());
             runtimeLibrariesToCopy.push_back(manifest);
         }
     }
 
-    std::string command;
-    for (size_t i = 0; i < linkArgs.size(); ++i) {
-        if (i > 0) {
-            command += " ";
-        }
-        command += linkArgs[i];
-    }
-    command = "\"" + command + "\"";
-    int result = std::system(command.c_str());
-    if (result != 0) {
-        std::cerr << "Failed to emit executable via link.exe. Command exited with code " << result << std::endl;
-        return false;
-    }
-
+#endif
+    if (!runTool(linkPath, linkArgs)) return false;
     if (!copyRuntimeLibrariesNextToOutput(runtimeLibrariesToCopy, outputPath)) return false;
     std::cout << "Wrote executable: " << outputPath << (staticRuntime ? " (static runtime)" : "") << std::endl;
     return true;
-#endif
 }
 }

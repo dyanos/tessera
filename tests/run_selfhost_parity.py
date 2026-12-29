@@ -100,7 +100,7 @@ def compare_cli(native, selfhost, run, static):
         source.write_text("def main(args: Array[String]): Int { for (arg <- args) { println(arg); } return 17; }",
                           encoding="utf8")
 
-        def check(*options, status=0, stdin=b"", marker=b"", output=None, default_output=False):
+        def check(*options, status=0, stdin=b"", marker=b"", output=None, default_output=False, temp=None):
             results = []
             for compiler in (native, selfhost):
                 args = list(options)
@@ -108,7 +108,7 @@ def compare_cli(native, selfhost, run, static):
                     output.unlink(missing_ok=True)
                     if not default_output:
                         args.extend(["-o", output])
-                result = run(compiler, *args, stdin=stdin)
+                result = run(compiler, *args, stdin=stdin, temp=temp)
                 if result.returncode != status or marker not in result.stdout + result.stderr:
                     raise AssertionError(result)
                 if status == 17:
@@ -162,6 +162,9 @@ def compare_cli(native, selfhost, run, static):
         check("--emit-obj", source, output=source.with_suffix(".o"))
         check("-c", source, output=source.with_suffix(".o"))
         check("--emit-exe", source, output=source.with_suffix(".exe"))
+        special = source.parent / "literal %TESS_TEST_PATH% $TESS_TEST_PATH \uce90\uc2dc"
+        special.mkdir()
+        check("--emit-exe", source, output=special / "cli output.exe", temp=special)
         check("--link-path", native.parent, "--link-lib", "System.Native", source,
               output=source.with_suffix(".exe"))
         if static:
@@ -269,12 +272,14 @@ def main():
     env = dict(os.environ, CSEC_LIB_PATH=str(ROOT / "lib"))
     cases = grammar_cases() if args.all else {case: int("negative/" in case or case.endswith(".error.t")) for case in SMOKE}
 
-    def run(*command, stdin=b"", cache=None):
+    def run(*command, stdin=b"", cache=None, temp=None):
         compiler = command[0]
         process_env = dict(env, TESS_LIB_PATH=compiler_library(compiler),
                            PATH=str(compiler.parent) + os.pathsep + env["PATH"])
         if cache:
             process_env["CSEC_CACHE"] = cache
+        if temp:
+            process_env.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp), TESS_TEST_PATH="expanded")
         return subprocess.run(command, cwd=ROOT, env=process_env, input=stdin, capture_output=True,
                               timeout=240 if "--static" in command else 120)
 
