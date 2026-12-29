@@ -11,9 +11,6 @@
 //   * FUNC: sin cos tan exp ln sqrt abs, folded when the argument is numeric.
 // Subtraction is a + (-1)*b and division is a * b^(-1); the printer renders these as
 // "a - b" and "a/b".
-//
-// Included last from NativeRuntime.cpp (after windows.h, so std::min/std::max are
-// deliberately avoided). Compiles standalone as well.
 
 #ifndef CSEC_NATIVE_API
 #define CSEC_NATIVE_API
@@ -1111,7 +1108,7 @@ inline Id parse(const char* text) {
 // ---------------------------------------------------------------------------
 
 inline char* dupStr(const std::string& s) {
-    char* out = static_cast<char*>(csecAlloc(s.size() + 1));
+    char* out = static_cast<char*>(csec_alloc(static_cast<long long>(s.size() + 1)));
     if (!out) return nullptr;
     std::memcpy(out, s.c_str(), s.size() + 1);
     return out;

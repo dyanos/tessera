@@ -76,3 +76,10 @@ python tests/compiler_session.py x64/Release/tess.exe
 - if와 match의 분기 합류, while 조건과 while·for 본문에서 반복할 수 있는 이동 검사를 ownership_flow.h로 모았다. 반복 진입 시 기존 전체 상태 복사를 이동 가능한 바인딩의 스코프 번호와 이름 보관으로 줄였다. 종료 상태 복원이 필요한 스냅샷은 유지했다.
 - 분기별 return·break·continue·합류, 반복 조건 이동, 가려진 이름과 심벌 조회를 프런트엔드 단위 검사에 추가했다.
 - 단위 검사와 Windows run_suite.sh 전체 통과. 수정된 동시 캐시 검사와 함께 기존 fixture 466건, 검증기 7건, 셀프호스트 27건을 포함한다.
+
+## 4c 기호 연산 모듈 분리
+
+- CMake 공유 라이브러리는 symbolic_runtime.cpp를 별도 컴파일하고, 단일 파일 정적·동적 빌드는 기존 include 방식을 유지한다. 기호 연산 문자열을 공용 csec_alloc으로 할당해 csec_free로 해제한다.
+- 격리 실험에서 같은 /O2 조건의 증분 빌드 3회 중앙값은 60.139초와 4.790초였다. 동시에 다른 빌드가 진행된 구간이 있어 최종 빌드는 별도 측정한다.
+- 실제 CMake 산출물의 Windows DLL 779개 export 집합이 분리 전과 일치했다. 표준 라이브러리 선언 523개, 기호 연산 26종의 단일 실행 및 4스레드 128회, 누수 0건, 07_symbolic.csec와 native/game/smoke.t 종료 0을 확인했다.
+- symbolic_runtime.inc의 수정 시각만 변경하자 해당 오브젝트 한 개와 DLL만 다시 빌드됐다. 한글 MSVC의 include 의존성 추적 누락에도 대응하도록 .inc 의존성을 명시했다.

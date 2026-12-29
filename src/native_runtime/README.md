@@ -1,8 +1,9 @@
 # Native Runtime Modules
 
-`NativeRuntime.cpp` intentionally includes these files into one translation unit. This
-keeps the existing private helper linkage and initialization order intact while giving
-each compiler-runtime area a focused file.
+The CMake shared library compiles the symbolic algebra engine separately. Its wrapper
+uses the public allocator so callers still release returned text with `csec_free`.
+The remaining modules share private helpers in `NativeRuntime.cpp`. Single-file builds,
+including `--static`, include the symbolic module there as well.
 
 | Module | Responsibility |
 | --- | --- |

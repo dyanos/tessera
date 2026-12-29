@@ -329,14 +329,25 @@ target_compile_features(tess_passes PRIVATE cxx_std_17)
 add_library(csec_native_runtime SHARED
     "src/NativeRuntime.cpp"
     "src/NativeRuntime.h"
+    "src/native_runtime/symbolic_runtime.cpp"
     ${NATIVE_RUNTIME_MODULES}
 )
 source_group("Native Runtime" FILES ${NATIVE_RUNTIME_MODULES})
+set(SYMBOLIC_RUNTIME_MODULE "${CMAKE_CURRENT_SOURCE_DIR}/src/native_runtime/symbolic_runtime.inc")
+set(SHARED_RUNTIME_MODULES ${NATIVE_RUNTIME_MODULES})
+list(REMOVE_ITEM SHARED_RUNTIME_MODULES "${SYMBOLIC_RUNTIME_MODULE}")
 set_property(SOURCE src/NativeRuntime.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/native_runtime/script_runtime.inc"
+    ${SHARED_RUNTIME_MODULES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/script_engine.h")
+set_property(SOURCE src/native_runtime/symbolic_runtime.cpp APPEND PROPERTY OBJECT_DEPENDS
+    "${SYMBOLIC_RUNTIME_MODULE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.h")
 target_compile_features(csec_native_runtime PRIVATE cxx_std_17)
-target_compile_definitions(csec_native_runtime PRIVATE CSEC_NATIVE_RUNTIME_BUILD)
+target_compile_definitions(csec_native_runtime PRIVATE CSEC_NATIVE_RUNTIME_BUILD CSEC_SEPARATE_SYMBOLIC_RUNTIME)
+if(MSVC)
+    target_compile_options(csec_native_runtime PRIVATE /EHsc /utf-8)
+endif()
 # std.dataframe reads ZSTD-compressed Parquet pages only when libzstd is available (the other codecs
 # are built in). AUTO uses it when found; point CMAKE_PREFIX_PATH at its install if it is elsewhere.
 set(CSEC_WITH_ZSTD AUTO CACHE STRING "Link libzstd for ZSTD Parquet pages (AUTO, ON, OFF)")
