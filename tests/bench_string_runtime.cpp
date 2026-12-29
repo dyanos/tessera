@@ -17,13 +17,14 @@ long long elapsedMilliseconds(const std::function<void()>& work) {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     char* semanticTrim = csec_string_trim("  Alpha  ");
     char* semanticUpper = csec_string_to_upper("aZ-9");
     char* semanticLower = csec_string_to_lower("Az-9");
     char* semanticInteger = csec_to_string_i64(-1234567890123456789LL);
     char* semanticDecimal = csec_to_string_double(1.5);
-    const bool valid = csec_string_is_empty("") &&
+    const bool valid = semanticTrim && semanticUpper && semanticLower && semanticInteger && semanticDecimal &&
+        csec_string_is_empty("") &&
         csec_string_contains("AlphaBeta", "haB") &&
         csec_string_starts_with("AlphaBeta", "Alpha") &&
         csec_string_ends_with("AlphaBeta", "Beta") &&
@@ -69,6 +70,10 @@ int main() {
             return 1;
         }
         csec_free(result);
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--check") == 0) {
+        std::puts("String runtime checks passed");
+        return 0;
     }
     constexpr int kFragments = 64;
     constexpr int kFragmentBytes = 256;

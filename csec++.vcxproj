@@ -20,330 +20,46 @@
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <VCProjectVersion>17.0</VCProjectVersion>
-    <Keyword>Win32Proj</Keyword>
+    <Keyword>MakeFileProj</Keyword>
     <ProjectGuid>{c6bf4bac-8454-48fb-beba-1b7f880b2ba4}</ProjectGuid>
     <RootNamespace>csec</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <CharacterSet>Unicode</CharacterSet>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
-    <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
-    <WholeProgramOptimization>true</WholeProgramOptimization>
-    <CharacterSet>Unicode</CharacterSet>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Makefile</ConfigurationType>
+    <PlatformToolset Condition="'$(PlatformToolset)'==''">$(DefaultPlatformToolset)</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <ImportGroup Label="ExtensionSettings">
-  </ImportGroup>
-  <ImportGroup Label="Shared">
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+  <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <PropertyGroup Label="UserMacros" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <PublicIncludeDirectories>
-    </PublicIncludeDirectories>
-    <IncludePath>$(IncludePath)</IncludePath>
-    <RunCodeAnalysis>false</RunCodeAnalysis>
-    <EnableClangTidyCodeAnalysis>true</EnableClangTidyCodeAnalysis>
+  <PropertyGroup>
+    <TesseraArch>$(Platform)</TesseraArch>
+    <TesseraArch Condition="'$(Platform)'=='Win32'">x86</TesseraArch>
+    <TesseraBuildDir Condition="'$(TesseraBuildDir)'==''">$(ProjectDir)build-vs-$(TesseraArch)-$(Configuration)</TesseraBuildDir>
+    <TesseraLLVMRoot Condition="'$(TesseraLLVMRoot)'=='' and '$(LLVM_BIN)'!=''">$(LLVM_BIN)\..</TesseraLLVMRoot>
+    <TesseraLLVMRoot Condition="'$(TesseraLLVMRoot)'=='' and '$(CONDA_PREFIX)'!=''">$(CONDA_PREFIX)\Library</TesseraLLVMRoot>
+    <TesseraLLVMArgs Condition="'$(TesseraLLVMRoot)'!=''">"-DCMAKE_PREFIX_PATH=$(TesseraLLVMRoot)"</TesseraLLVMArgs>
+    <TesseraLLVMArgs Condition="Exists('$(TesseraLLVMRoot)\..\conda-meta')">$(TesseraLLVMArgs) -DCSEC_RELEASE_DLL_CRT=ON</TesseraLLVMArgs>
+    <TesseraLLVMArgs Condition="'$(LLVM_DIR)'!=''">$(TesseraLLVMArgs) "-DLLVM_DIR=$(LLVM_DIR)"</TesseraLLVMArgs>
+    <TesseraConfigure>call "$(ProjectDir)scripts\msvc_env.bat" $(TesseraArch) &amp;&amp; cmake -S "$(ProjectDir)." -B "$(TesseraBuildDir)" -G Ninja -DCMAKE_BUILD_TYPE=$(Configuration) -DCMAKE_EXPORT_COMPILE_COMMANDS=ON $(TesseraLLVMArgs) $(TesseraCMakeArgs)</TesseraConfigure>
+    <TesseraBuild>cmake --build "$(TesseraBuildDir)" --target tess-selfhost-stage2 --parallel 4</TesseraBuild>
+    <NMakeBuildCommandLine>$(TesseraConfigure) &amp;&amp; $(TesseraBuild)</NMakeBuildCommandLine>
+    <NMakeReBuildCommandLine>$(NMakeBuildCommandLine) --clean-first</NMakeReBuildCommandLine>
+    <NMakeCleanCommandLine>if exist "$(TesseraBuildDir)\CMakeCache.txt" cmake --build "$(TesseraBuildDir)" --target clean</NMakeCleanCommandLine>
+    <NMakeOutput>$(ProjectDir)$(TesseraArch)\$(Configuration)\tess.exe</NMakeOutput>
+    <NMakeIncludeSearchPath>$(ProjectDir)src;$(TesseraLLVMRoot)\include;$(ProjectDir)deps\z3\include;$(NMakeIncludeSearchPath)</NMakeIncludeSearchPath>
+    <AdditionalOptions>/std:c++17 /utf-8 $(AdditionalOptions)</AdditionalOptions>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
   </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <SDLCheck>false</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\Users\USER\Projects\llvm-project\build\include;C:\Users\USER\Projects\llvm-project\llvm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <LanguageStandard>stdcpp17</LanguageStandard>
-      <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
-      <TreatAngleIncludeAsExternal>true</TreatAngleIncludeAsExternal>
-      <CompileAs>CompileAsCpp</CompileAs>
-      <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Users\USER\Projects\llvm-project\build\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ntdll.lib;z.lib;LLVM-C.lib;LLVMAggressiveInstCombine.lib;LLVMAnalysis.lib;LLVMAsmParser.lib;LLVMAsmPrinter.lib;LLVMBinaryFormat.lib;LLVMBitReader.lib;LLVMBitWriter.lib;LLVMBitstreamReader.lib;LLVMCFGuard.lib;LLVMCFIVerify.lib;LLVMCGData.lib;LLVMCodeGen.lib;LLVMCodeGenTypes.lib;LLVMCore.lib;LLVMCoroutines.lib;LLVMCoverage.lib;LLVMDWARFLinker.lib;LLVMDWARFLinkerClassic.lib;LLVMDWARFLinkerParallel.lib;LLVMDWP.lib;LLVMDebugInfoBTF.lib;LLVMDebugInfoCodeView.lib;LLVMDebugInfoDWARF.lib;LLVMDebugInfoDWARFLowLevel.lib;LLVMDebugInfoGSYM.lib;LLVMDebugInfoLogicalView.lib;LLVMDebugInfoMSF.lib;LLVMDebugInfoPDB.lib;LLVMDebuginfod.lib;LLVMDemangle.lib;LLVMDiff.lib;LLVMDlltoolDriver.lib;LLVMExecutionEngine.lib;LLVMExegesis.lib;LLVMExegesisX86.lib;LLVMExtensions.lib;LLVMFileCheck.lib;LLVMFrontendDriver.lib;LLVMFrontendDirective.lib;LLVMFrontendAtomic.lib;LLVMFrontendHLSL.lib;LLVMFrontendOffloading.lib;LLVMFrontendOpenACC.lib;LLVMFrontendOpenMP.lib;LLVMFuzzMutate.lib;LLVMFuzzerCLI.lib;LLVMGlobalISel.lib;LLVMHipStdPar.lib;LLVMIRPrinter.lib;LLVMIRReader.lib;LLVMInstCombine.lib;LLVMInstrumentation.lib;LLVMInterfaceStub.lib;LLVMInterpreter.lib;LLVMJITLink.lib;LLVMLTO.lib;LLVMLibDriver.lib;LLVMLineEditor.lib;LLVMLinker.lib;LLVMMC.lib;LLVMMCA.lib;LLVMMCDisassembler.lib;LLVMMCJIT.lib;LLVMMCParser.lib;LLVMMIRParser.lib;LLVMObjCARCOpts.lib;LLVMObjCopy.lib;LLVMObject.lib;LLVMObjectYAML.lib;LLVMOptDriver.lib;LLVMOption.lib;LLVMOrcDebugging.lib;LLVMOrcJIT.lib;LLVMOrcShared.lib;LLVMOrcTargetProcess.lib;LLVMPasses.lib;LLVMProfileData.lib;LLVMRemarks.lib;LLVMRuntimeDyld.lib;LLVMSandboxIR.lib;LLVMScalarOpts.lib;LLVMSelectionDAG.lib;LLVMSupport.lib;LLVMSymbolize.lib;LLVMTableGen.lib;LLVMTableGenBasic.lib;LLVMTarget.lib;LLVMTargetParser.lib;LLVMTextAPI.lib;LLVMTextAPIBinaryReader.lib;LLVMTransformUtils.lib;LLVMVectorize.lib;LLVMWindowsDriver.lib;LLVMWindowsManifest.lib;LLVMX86AsmParser.lib;LLVMX86CodeGen.lib;LLVMX86Desc.lib;LLVMX86Disassembler.lib;LLVMX86Info.lib;LLVMX86TargetMCA.lib;LLVMXRay.lib;LLVMipo.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <ClCompile>
-      <WarningLevel>Level3</WarningLevel>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <SDLCheck>false</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>C:\Users\USER\Projects\llvm-project\build\include;C:\Users\USER\Projects\llvm-project\llvm\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <LanguageStandard>stdcpp17</LanguageStandard>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <AdditionalOptions>/utf-8 /FS %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
-    <Link>
-      <SubSystem>Console</SubSystem>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>C:\Users\USER\Projects\llvm-project\build\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>ntdll.lib;LLVM-C.lib;LLVMAggressiveInstCombine.lib;LLVMAnalysis.lib;LLVMAsmParser.lib;LLVMAsmPrinter.lib;LLVMBinaryFormat.lib;LLVMBitReader.lib;LLVMBitWriter.lib;LLVMBitstreamReader.lib;LLVMCFGuard.lib;LLVMCFIVerify.lib;LLVMCGData.lib;LLVMCodeGen.lib;LLVMCodeGenTypes.lib;LLVMCore.lib;LLVMCoroutines.lib;LLVMCoverage.lib;LLVMDWARFLinker.lib;LLVMDWARFLinkerClassic.lib;LLVMDWARFLinkerParallel.lib;LLVMDWP.lib;LLVMDebugInfoBTF.lib;LLVMDebugInfoCodeView.lib;LLVMDebugInfoDWARF.lib;LLVMDebugInfoDWARFLowLevel.lib;LLVMDebugInfoGSYM.lib;LLVMDebugInfoLogicalView.lib;LLVMDebugInfoMSF.lib;LLVMDebugInfoPDB.lib;LLVMDebuginfod.lib;LLVMDemangle.lib;LLVMDiff.lib;LLVMDlltoolDriver.lib;LLVMExecutionEngine.lib;LLVMExegesis.lib;LLVMExegesisX86.lib;LLVMExtensions.lib;LLVMFileCheck.lib;LLVMFrontendDriver.lib;LLVMFrontendHLSL.lib;LLVMFrontendOffloading.lib;LLVMFrontendOpenACC.lib;LLVMFrontendOpenMP.lib;LLVMFuzzMutate.lib;LLVMFuzzerCLI.lib;LLVMGlobalISel.lib;LLVMHipStdPar.lib;LLVMIRPrinter.lib;LLVMIRReader.lib;LLVMInstCombine.lib;LLVMInstrumentation.lib;LLVMInterfaceStub.lib;LLVMInterpreter.lib;LLVMJITLink.lib;LLVMLTO.lib;LLVMLibDriver.lib;LLVMLineEditor.lib;LLVMLinker.lib;LLVMMC.lib;LLVMMCA.lib;LLVMMCDisassembler.lib;LLVMMCJIT.lib;LLVMMCParser.lib;LLVMMIRParser.lib;LLVMObjCARCOpts.lib;LLVMObjCopy.lib;LLVMObject.lib;LLVMObjectYAML.lib;LLVMOptDriver.lib;LLVMOption.lib;LLVMOrcDebugging.lib;LLVMOrcJIT.lib;LLVMOrcShared.lib;LLVMOrcTargetProcess.lib;LLVMPasses.lib;LLVMProfileData.lib;LLVMRemarks.lib;LLVMRuntimeDyld.lib;LLVMSandboxIR.lib;LLVMScalarOpts.lib;LLVMSelectionDAG.lib;LLVMSupport.lib;LLVMSymbolize.lib;LLVMTableGen.lib;LLVMTableGenBasic.lib;LLVMTarget.lib;LLVMTargetParser.lib;LLVMTextAPI.lib;LLVMTextAPIBinaryReader.lib;LLVMTransformUtils.lib;LLVMVectorize.lib;LLVMWindowsDriver.lib;LLVMWindowsManifest.lib;LLVMX86AsmParser.lib;LLVMX86CodeGen.lib;LLVMX86Desc.lib;LLVMX86Disassembler.lib;LLVMX86Info.lib;LLVMX86TargetMCA.lib;LLVMXRay.lib;LLVMipo.lib;%(AdditionalDependencies)</AdditionalDependencies>
-    </Link>
-  </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="src/AccessFieldNode.cpp" />
-    <ClCompile Include="src/absolute_memory.cpp" />
-    <ClCompile Include="src/ArrayAccessNode.cpp" />
-    <ClCompile Include="src/ArrayCreationExpressionNode.cpp" />
-    <ClCompile Include="src/ArrayCreationNode.cpp" />
-    <ClCompile Include="src/ArrayLiteralNode.cpp" />
-    <ClCompile Include="src/dict_support.cpp" />
-    <ClCompile Include="src/default_arguments.cpp" />
-    <ClCompile Include="src/enums.cpp" />
-    <ClCompile Include="src/enum_nodes.cpp" />
-    <ClCompile Include="src/interfaces.cpp" />
-    <ClCompile Include="src/tensor_builtins.cpp" />
-    <ClCompile Include="src/debug_info.cpp" />
-    <ClCompile Include="src/hot_reload.cpp" />
-    <ClCompile Include="src/hot_reload_ir.cpp" />
-    <ClCompile Include="src/LoopControlNode.cpp" />
-    <ClCompile Include="src/frame_analysis.cpp" />
-    <ClCompile Include="src/dispatch.cpp" />
-    <ClCompile Include="src/verifier.cpp" />
-    <ClCompile Include="src/sugar.cpp" />
-    <ClCompile Include="src/macro_expander.cpp" />
-    <ClCompile Include="src/macro_parser.cpp" />
-    <ClCompile Include="src/macro_hygiene.cpp" />
-    <ClCompile Include="src/macro_proc.cpp" />
-    <ClCompile Include="src/AssignmentExpressionNode.cpp" />
-    <ClCompile Include="src/AssignmentNode.cpp" />
-    <ClCompile Include="src/ast.cpp" />
-    <ClCompile Include="src/ASTPrinter.cpp" />
-    <ClCompile Include="src/AttributeNode.cpp" />
-    <ClCompile Include="src/BinaryExpressionNode.cpp" />
-    <ClCompile Include="src/BlockNode.cpp" />
-    <ClCompile Include="src/CallExpressionNode.cpp" />
-    <ClCompile Include="src/CastingExpressionNode.cpp" />
-    <ClCompile Include="src/ClassBodyNode.cpp" />
-    <ClCompile Include="src/ClassDeclarationNode.cpp" />
-    <ClCompile Include="src/ClassInstanceCreationNode.cpp" />
-    <ClCompile Include="src/codegen.cpp" />
-    <ClCompile Include="src/Declaration.cpp" />
-    <ClCompile Include="src/Expression.cpp" />
-    <ClCompile Include="src/ExpressionNode.cpp" />
-    <ClCompile Include="src/FilterStatementNode.cpp" />
-    <ClCompile Include="src/ForStatementNode.cpp" />
-    <ClCompile Include="src/FunctionCallNode.cpp" />
-    <ClCompile Include="src/call_builtins.cpp" />
-    <ClCompile Include="src/call_resolution.cpp" />
-    <ClCompile Include="src/call_platform.cpp" />
-    <ClCompile Include="src/FunctionDeclarationNode.cpp" />
-    <ClCompile Include="src/IdentifierNode.cpp" />
-    <ClCompile Include="src/IfStatementNode.cpp" />
-    <ClCompile Include="src/ImportNode.cpp" />
-    <ClCompile Include="src/LambdaExpressionNode.cpp" />
-    <ClCompile Include="src/LatexMathEqParser.cpp" />
-    <ClCompile Include="src/lexer.cpp" />
-    <ClCompile Include="src/main.cpp" />
-    <ClCompile Include="src/compiler_options.cpp" />
-    <ClCompile Include="src/compiler_output.cpp" />
-    <ClCompile Include="src/compiler_driver.cpp" />
-    <ClCompile Include="src/compiler_services.cpp" />
-    <ClCompile Include="src/cli.cpp" />
-    <ClCompile Include="src/repl.cpp" />
-    <ClCompile Include="src/repl_input.cpp" />
-    <ClCompile Include="src/mangling.cpp" />
-    <ClCompile Include="src/MapStatementNode.cpp" />
-    <ClCompile Include="src/MatchExpressionNode.cpp" />
-    <ClCompile Include="src/MethodCallNode.cpp" />
-    <ClCompile Include="src/module_loader.cpp" />
-    <ClCompile Include="src/NativeRuntime.cpp" />
-    <ClCompile Include="src/ObjectDeclarationNode.cpp" />
-    <ClCompile Include="src/ParameterNode.cpp" />
-    <ClCompile Include="src/parser.cpp" />
-    <ClCompile Include="src/PMapStatementNode.cpp" />
-    <ClCompile Include="src/PostfixExpressionNode.cpp" />
-    <ClCompile Include="src/PrefixExpressionNode.cpp" />
-    <ClCompile Include="src/ProgramNode.cpp" />
-    <ClCompile Include="src/RangeExpressionNode.cpp" />
-    <ClCompile Include="src/ReduceStatementNode.cpp" />
-    <ClCompile Include="src/ReturnStatementNode.cpp" />
-    <ClCompile Include="src/Statement.cpp" />
-    <ClCompile Include="src/symbol_table.cpp" />
-    <ClCompile Include="src/TemplateDeclarationNode.cpp" />
-    <ClCompile Include="src/Token.cpp" />
-    <ClCompile Include="src/type.cpp" />
-    <ClCompile Include="src/type_checker.cpp" />
-    <ClCompile Include="src/type_utils.cpp" />
-    <ClCompile Include="src/UnaryExpressionNode.cpp" />
-    <ClCompile Include="src/UnitNode.cpp" />
-    <ClCompile Include="src/utils.cpp" />
-    <ClCompile Include="src/ValueNode.cpp" />
-    <ClCompile Include="src/VariableDeclarationNode.cpp" />
-    <ClCompile Include="src/WhileStatementNode.cpp" />
-  </ItemGroup>
-  <ItemGroup>
-    <ClInclude Include="src/AccessFieldNode.h" />
-    <ClInclude Include="src/absolute_memory.h" />
-    <ClInclude Include="src/memory_policy.h" />
-    <ClInclude Include="src/all_ast.h" />
-    <ClInclude Include="src/ArrayAccessNode.h" />
-    <ClInclude Include="src/ArrayCreationExpressionNode.h" />
-    <ClInclude Include="src/ArrayCreationNode.h" />
-    <ClInclude Include="src/ArrayLiteralNode.h" />
-    <ClInclude Include="src/DictLiteralNode.h" />
-    <ClInclude Include="src/dict_support.h" />
-    <ClInclude Include="src/default_arguments.h" />
-    <ClInclude Include="src/ast_walk.h" />
-    <ClInclude Include="src/enums.h" />
-    <ClInclude Include="src/enum_nodes.h" />
-    <ClInclude Include="src/interfaces.h" />
-    <ClInclude Include="src/tensor_builtins.h" />
-    <ClInclude Include="src/debug_info.h" />
-    <ClInclude Include="src/hot_reload.h" />
-    <ClInclude Include="src/hot_reload_ir.h" />
-    <ClInclude Include="src/LoopControlNode.h" />
-    <ClInclude Include="src/source_map.h" />
-    <ClInclude Include="src/frame_analysis.h" />
-    <ClInclude Include="src/frame_fields.h" />
-    <ClInclude Include="src/frame_ir.h" />
-    <ClInclude Include="src/frame_exchange.h" />
-    <ClInclude Include="src/verifier.h" />
-    <ClInclude Include="src/verification_solver.h" />
-    <ClInclude Include="src/call_ir_internal.h" />
-    <ClInclude Include="src/AssignmentExpressionNode.h" />
-    <ClInclude Include="src/AssignmentNode.h" />
-    <ClInclude Include="src/ASTVisitor.h" />
-    <ClInclude Include="src/AttributeNode.h" />
-    <ClInclude Include="src/BinaryExpressionNode.h" />
-    <ClInclude Include="src/BlockNode.h" />
-    <ClInclude Include="src/CallExpressionNode.h" />
-    <ClInclude Include="src/CastingExpressionNode.h" />
-    <ClInclude Include="src/ClassBodyNode.h" />
-    <ClInclude Include="src/ClassDeclarationNode.h" />
-    <ClInclude Include="src/ClassInstanceCreationNode.h" />
-    <ClInclude Include="src/codegen.h" />
-    <ClInclude Include="src/ast.h" />
-    <ClInclude Include="src/context.h" />
-    <ClInclude Include="src/ExpressionNode.h" />
-    <ClInclude Include="src/FilterStatementNode.h" />
-    <ClInclude Include="src/ForStatementNode.h" />
-    <ClInclude Include="src/FunctionCallNode.h" />
-    <ClInclude Include="src/call_builtins.h" />
-    <ClInclude Include="src/call_resolution.h" />
-    <ClInclude Include="src/FunctionDeclarationNode.h" />
-    <ClInclude Include="src/IdentifierNode.h" />
-    <ClInclude Include="src/IfStatementNode.h" />
-    <ClInclude Include="src/ImportNode.h" />
-    <ClInclude Include="src/LambdaExpressionNode.h" />
-    <ClInclude Include="src/lexer.h" />
-    <ClInclude Include="src/number_literal.h" />
-    <ClInclude Include="src/identifier_utf8.h" />
-    <ClInclude Include="src/interpolation.h" />
-    <ClInclude Include="src/compiler_driver.h" />
-    <ClInclude Include="src/compiler_output.h" />
-    <ClInclude Include="src/compiler_session.h" />
-    <ClInclude Include="src/ownership_flow.h" />
-    <ClInclude Include="src/compiler_invocation.h" />
-    <ClInclude Include="src/compiler_services.h" />
-    <ClInclude Include="src/mangling.h" />
-    <ClInclude Include="src/MapStatementNode.h" />
-    <ClInclude Include="src/MatchExpressionNode.h" />
-    <ClInclude Include="src/MethodCallNode.h" />
-    <ClInclude Include="src/module_loader.h" />
-    <ClInclude Include="src/NativeRuntime.h" />
-    <ClInclude Include="src/ObjectDeclarationNode.h" />
-    <ClInclude Include="src/ParameterNode.h" />
-    <ClInclude Include="src/parser.h" />
-    <ClInclude Include="src/PMapStatementNode.h" />
-    <ClInclude Include="src/PostfixExpressionNode.h" />
-    <ClInclude Include="src/PrefixExpressionNode.h" />
-    <ClInclude Include="src/ProgramNode.h" />
-    <ClInclude Include="src/RangeExpressionNode.h" />
-    <ClInclude Include="src/ReduceStatementNode.h" />
-    <ClInclude Include="src/ReturnStatementNode.h" />
-    <ClInclude Include="src/symbol.h" />
-    <ClInclude Include="src/symbol_table.h" />
-    <ClInclude Include="src/TemplateDeclarationNode.h" />
-    <ClInclude Include="src/token.h" />
-    <ClInclude Include="src/type.h" />
-    <ClInclude Include="src/type_checker.h" />
-    <ClInclude Include="src/type_utils.h" />
-    <ClInclude Include="src/intrinsics.h" />
-    <ClInclude Include="src/builtin_structs.h" />
-    <ClInclude Include="src/llvm_compat.h" />
-    <ClInclude Include="src/UnaryExpressionNode.h" />
-    <ClInclude Include="src/UnitNode.h" />
-    <ClInclude Include="src/utils.h" />
-    <ClInclude Include="src/ValueNode.h" />
-    <ClInclude Include="src/VariableDeclarationNode.h" />
-    <ClInclude Include="src/WhileStatementNode.h" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="README.md" />
-    <None Include="sample1.csec" />
-    <None Include="sample2.csec" />
+    <ClCompile Include="src\**\*.cpp" />
+    <ClCompile Include="selfhost\compiler_bridge.cpp" />
+    <ClInclude Include="src\**\*.h" />
+    <ClInclude Include="src\native_runtime\*.inc" />
+    <None Include="selfhost\src\*.csec" />
+    <None Include="sample1.csec;sample2.csec;README.md;CMakeLists.txt" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <ImportGroup Label="ExtensionTargets">
-  </ImportGroup>
 </Project>

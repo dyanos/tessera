@@ -13,7 +13,13 @@ project(tessera C CXX)
 # Set target arch type if empty. Visual studio solution generator provides it.
 ################################################################################
 if(MSVC AND NOT CMAKE_VS_PLATFORM_NAME)
-    set(CMAKE_VS_PLATFORM_NAME "x64")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(CMAKE_VS_PLATFORM_NAME "x64")
+    else()
+        set(CMAKE_VS_PLATFORM_NAME "x86")
+    endif()
+elseif(MSVC AND CMAKE_VS_PLATFORM_NAME STREQUAL "Win32")
+    set(CMAKE_VS_PLATFORM_NAME "x86")
 endif()
 if(CMAKE_VS_PLATFORM_NAME)
     message("${CMAKE_VS_PLATFORM_NAME} architecture in use")
@@ -37,11 +43,11 @@ set(CMAKE_CONFIGURATION_TYPES
 # Global compiler options
 ################################################################################
 if(MSVC)
-    # remove default flags provided with CMake for MSVC
-    set(CMAKE_CXX_FLAGS "")
-    set(CMAKE_CXX_FLAGS_DEBUG "")
-    set(CMAKE_CXX_FLAGS_RELEASE "")
+    set(_csec_ipo_default OFF)
+else()
+    set(_csec_ipo_default ON)
 endif()
+option(CSEC_COMPILER_IPO "Enable interprocedural optimization in Release compiler targets" ${_csec_ipo_default})
 
 # Clang compiler options
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -93,34 +99,6 @@ include(CMake/GlobalSettingsInclude.cmake OPTIONAL)
 ################################################################################
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-################################################################################
-# Sub-projects
-################################################################################
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 set(PROJECT_NAME tess)
 
 ################################################################################
@@ -132,175 +110,14 @@ set(samples
 )
 source_group("samples" FILES ${samples})
 
-set(_
-    "README.md"
-)
-source_group("由ъ냼???뚯씪" FILES ${_})
-
-set(_
-    "ast.cpp"
-    "ASTPrinter.cpp"
-    "codegen.cpp"
-    "LatexMathEqParser.cpp"
-    "lexer.cpp"
-    "main.cpp"
-    "mangling.cpp"
-    "module_loader.cpp"
-    "symbol_table.cpp"
-    "type.cpp"
-    "type_checker.cpp"
-    "type_utils.cpp"
-    "utils.cpp"
-    "verifier.cpp"
-    "frame_analysis.cpp"
-    "default_arguments.cpp"
-    "enums.cpp"
-    "enum_nodes.cpp"
-    "interfaces.cpp"
-    "tensor_builtins.cpp"
-    "debug_info.cpp"
-    "hot_reload.cpp"
-    "hot_reload_ir.cpp"
-)
-source_group("?뚯뒪 ?뚯씪" FILES ${_})
-
-set(___AST
-    "AccessFieldNode.cpp"
-    "ArrayAccessNode.cpp"
-    "ArrayCreationExpressionNode.cpp"
-    "ArrayCreationNode.cpp"
-    "ArrayLiteralNode.cpp"
-    "dict_support.cpp"
-    "AssignmentExpressionNode.cpp"
-    "AssignmentNode.cpp"
-    "AttributeNode.cpp"
-    "BinaryExpressionNode.cpp"
-    "BlockNode.cpp"
-    "CallExpressionNode.cpp"
-    "CastingExpressionNode.cpp"
-    "ClassBodyNode.cpp"
-    "ClassDeclarationNode.cpp"
-    "ClassInstanceCreationNode.cpp"
-    "ExpressionNode.cpp"
-    "FilterStatementNode.cpp"
-    "ForStatementNode.cpp"
-    "FunctionCallNode.cpp"
-    "FunctionDeclarationNode.cpp"
-    "IdentifierNode.cpp"
-    "IfStatementNode.cpp"
-    "ImportNode.cpp"
-    "LambdaExpressionNode.cpp"
-    "MapStatementNode.cpp"
-    "MatchExpressionNode.cpp"
-    "MethodCallNode.cpp"
-    "ObjectDeclarationNode.cpp"
-    "ParameterNode.cpp"
-    "PMapStatementNode.cpp"
-    "PostfixExpressionNode.cpp"
-    "PrefixExpressionNode.cpp"
-    "ProgramNode.cpp"
-    "RangeExpressionNode.cpp"
-    "ReduceStatementNode.cpp"
-    "ReturnStatementNode.cpp"
-    "UnaryExpressionNode.cpp"
-    "UnitNode.cpp"
-    "ValueNode.cpp"
-    "VariableDeclarationNode.cpp"
-    "WhileStatementNode.cpp"
-    "LoopControlNode.cpp"
-)
-source_group("?뚯뒪 ?뚯씪\\AST" FILES ${___AST})
-
-set(___Parser
-    "Declaration.cpp"
-    "Expression.cpp"
-    "parser.cpp"
-    "Statement.cpp"
-    "Token.cpp"
-)
-source_group("?뚯뒪 ?뚯씪\\Parser" FILES ${___Parser})
-
-set(_
-    "frame_analysis.h"
-    "frame_fields.h"
-    "frame_ir.h"
-    "frame_exchange.h"
-    "all_ast.h"
-    "ast.h"
-    "codegen.h"
-    "context.h"
-    "LatexMathEqParser.h"
-    "lexer.h"
-    "mangling.h"
-    "module_loader.h"
-    "parser.h"
-    "symbol.h"
-    "symbol_table.h"
-    "token.h"
-    "type.h"
-    "type_checker.h"
-    "type_utils.h"
-    "utils.h"
-    "intrinsics.h"
-    "builtin_structs.h"
-    "llvm_compat.h"
-    "hot_reload.h"
-    "hot_reload_ir.h"
-)
-source_group("?ㅻ뜑 ?뚯씪" FILES ${_})
-
-set(___AST
-    "AccessFieldNode.h"
-    "ArrayAccessNode.h"
-    "ArrayCreationExpressionNode.h"
-    "ArrayCreationNode.h"
-    "ArrayLiteralNode.h"
-    "DictLiteralNode.h"
-    "dict_support.h"
-    "AssignmentExpressionNode.h"
-    "AssignmentNode.h"
-    "ASTVisitor.h"
-    "AttributeNode.h"
-    "BinaryExpressionNode.h"
-    "BlockNode.h"
-    "CallExpressionNode.h"
-    "CastingExpressionNode.h"
-    "ClassBodyNode.h"
-    "ClassDeclarationNode.h"
-    "ClassInstanceCreationNode.h"
-    "ExpressionNode.h"
-    "FilterStatementNode.h"
-    "ForStatementNode.h"
-    "FunctionCallNode.h"
-    "FunctionDeclarationNode.h"
-    "IdentifierNode.h"
-    "IfStatementNode.h"
-    "ImportNode.h"
-    "LambdaExpressionNode.h"
-    "MapStatementNode.h"
-    "MatchExpressionNode.h"
-    "MethodCallNode.h"
-    "ObjectDeclarationNode.h"
-    "ParameterNode.h"
-    "PMapStatementNode.h"
-    "PostfixExpressionNode.h"
-    "PrefixExpressionNode.h"
-    "ProgramNode.h"
-    "RangeExpressionNode.h"
-    "ReduceStatementNode.h"
-    "ReturnStatementNode.h"
-    "UnaryExpressionNode.h"
-    "UnitNode.h"
-    "ValueNode.h"
-    "VariableDeclarationNode.h"
-    "WhileStatementNode.h"
-)
-source_group("?ㅻ뜑 ?뚯씪\\AST" FILES ${___AST})
-
 file(GLOB PROJECT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
-list(REMOVE_ITEM PROJECT_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.cpp")
+list(REMOVE_ITEM PROJECT_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cli.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/compiler_driver.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/NativeRuntime.cpp"
+)
 list(FILTER PROJECT_SOURCES EXCLUDE REGEX "/script_(transport(_linux)?|engine|worker)\\.cpp$")
 file(GLOB PROJECT_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
@@ -309,18 +126,8 @@ file(GLOB NATIVE_RUNTIME_MODULES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/native_runtime/*.inc"
 )
 
-set(ALL_FILES
-    ${PROJECT_SOURCES}
-    ${PROJECT_HEADERS}
-    ${samples}
-    "README.md"
-)
-
-################################################################################
-# Target
-################################################################################
-list(REMOVE_ITEM ALL_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/compiler_driver.cpp")
-add_library(tess_passes STATIC ${ALL_FILES})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "Sources" FILES ${PROJECT_SOURCES} ${PROJECT_HEADERS})
+add_library(tess_passes STATIC ${PROJECT_SOURCES} ${PROJECT_HEADERS} ${samples} README.md)
 add_library(tess_compiler STATIC src/compiler_driver.cpp)
 add_executable(${PROJECT_NAME} src/cli.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE tess_compiler)
@@ -479,7 +286,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     VS_GLOBAL_KEYWORD "Win32Proj"
 )
 set_target_properties(${PROJECT_NAME} tess_passes PROPERTIES
-    INTERPROCEDURAL_OPTIMIZATION_RELEASE "TRUE"
+    INTERPROCEDURAL_OPTIMIZATION_RELEASE "${CSEC_COMPILER_IPO}"
 )
 ################################################################################
 # MSVC runtime library
@@ -675,6 +482,12 @@ if(WIN32)
             "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/vcpkg/blds/zlib/x64-windows-rel"
         NO_DEFAULT_PATH
     )
+    if(NOT CSEC_ZLIB_RELEASE_LIBRARY AND ZLIB_LIBRARY_RELEASE)
+        set(CSEC_ZLIB_RELEASE_LIBRARY "${ZLIB_LIBRARY_RELEASE}")
+    endif()
+    if(NOT CSEC_ZLIB_DEBUG_LIBRARY AND ZLIB_LIBRARY_DEBUG)
+        set(CSEC_ZLIB_DEBUG_LIBRARY "${ZLIB_LIBRARY_DEBUG}")
+    endif()
     target_link_libraries(tess_passes PRIVATE
         "$<$<CONFIG:Debug>:${CSEC_ZLIB_DEBUG_LIBRARY}>"
         "$<$<CONFIG:Release>:${CSEC_ZLIB_RELEASE_LIBRARY}>"
@@ -706,7 +519,7 @@ function(configure_compiler_component target)
     target_compile_options(${target} PRIVATE $<TARGET_PROPERTY:tess_passes,COMPILE_OPTIONS>)
     set_target_properties(${target} PROPERTIES
         MSVC_RUNTIME_LIBRARY "${MSVC_RUNTIME_LIBRARY_STR}"
-        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE "${CSEC_COMPILER_IPO}")
 endfunction()
 
 configure_compiler_component(tess_compiler)
@@ -728,6 +541,21 @@ if(MSVC)
     target_link_options(tess-frontend-tests PRIVATE /STACK:16777216)
 endif()
 set_target_properties(tess_passes PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(tess-runtime-tests EXCLUDE_FROM_ALL tests/bench_string_runtime.cpp)
+target_compile_features(tess-runtime-tests PRIVATE cxx_std_17)
+target_link_libraries(tess-runtime-tests PRIVATE csec_native_runtime)
+if(WIN32)
+    set_target_properties(tess-runtime-tests tess-frontend-tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>")
+endif()
+add_custom_target(check-components
+    COMMAND $<TARGET_FILE:tess-frontend-tests>
+    COMMAND $<TARGET_FILE:tess-runtime-tests> --check
+    DEPENDS tess-frontend-tests tess-runtime-tests
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    VERBATIM
+)
+
 add_library(tess_bootstrap_passes SHARED selfhost/compiler_bridge.cpp)
 configure_compiler_component(tess_bootstrap_passes)
 set_target_properties(tess_bootstrap_passes PROPERTIES
@@ -813,7 +641,7 @@ function(add_selfhost_compiler target bootstrap)
     set_target_properties(${target} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:tess>"
         MSVC_RUNTIME_LIBRARY "${MSVC_RUNTIME_LIBRARY_STR}"
-        INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE
+        INTERPROCEDURAL_OPTIMIZATION_RELEASE "${CSEC_COMPILER_IPO}"
     )
 endfunction()
 

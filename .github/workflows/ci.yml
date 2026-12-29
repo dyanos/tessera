@@ -11,6 +11,8 @@ on:
 
 jobs:
   unix:
+    env:
+      FULL_VALIDATION: ${{ github.event_name != 'push' || contains(github.event.head_commit.message, '[full validation]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +48,7 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug
           -DLLVM_DIR="$CONDA_PREFIX/lib/cmake/llvm" -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
           -DCSEC_WITH_Z3=ON
 
@@ -54,6 +56,14 @@ jobs:
         run: |
           echo "LLVM_BIN=$CONDA_PREFIX/bin" >> "$GITHUB_ENV"
           cmake --build build --parallel
+
+      - name: Check components and build inputs
+        run: |
+          cmake --build build --target check-components --parallel 2
+          python tests/check_build_sources.py --compile-commands build/compile_commands.json
+          ext=so
+          if [ "$RUNNER_OS" = macOS ]; then ext=dylib; fi
+          python tests/runtime_api.py --library "Debug/libSystem.Native.$ext"
 
       - name: Check ScriptEngine
         run: cmake --build build --target check-script-engine --parallel 2
@@ -70,7 +80,7 @@ jobs:
           cmake --build build --target tess-selfhost-stage2 --parallel
           python tests/review_self.py Debug/tess-selfhost-stage2
           Debug/tess-selfhost-stage2 --run tests/script_engine.t
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
+          if [ "$FULL_VALIDATION" != true ]; then
             python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick
           else
             python tests/build_bootstrap_stages.py Debug/tess --output .worklog/validation/stages
@@ -78,7 +88,7 @@ jobs:
               --bootstrap .worklog/validation/stages --strict --require-verifier --reports .worklog/reports
           fi
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name != 'push'
+        if: always() && env.FULL_VALIDATION == 'true'
         with:
           name: bootstrap-reports-${{ matrix.name }}
           path: .worklog/reports/
@@ -87,7 +97,7 @@ jobs:
   bootstrap:
     runs-on: windows-2025
     timeout-minutes: 180
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[full validation]')
     defaults:
       run:
         shell: pwsh
@@ -110,9 +120,16 @@ jobs:
           $z = Get-Item "$prefix/lib/z.lib", "$prefix/lib/zlib.lib" -ErrorAction SilentlyContinue | Select-Object -First 1
           if (!$z) { throw "Missing zlib import library" }
           "LLVM_BIN=$prefix/bin" | Out-File -Append $env:GITHUB_ENV
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON -DCSEC_WITH_Z3=ON "-DCMAKE_PREFIX_PATH=$prefix" "-DLLVM_DIR=$prefix/lib/cmake/llvm" "-DCSEC_ZLIB_RELEASE_LIBRARY=$($z.FullName)"
+          cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON -DCSEC_WITH_Z3=ON "-DCMAKE_PREFIX_PATH=$prefix" "-DLLVM_DIR=$prefix/lib/cmake/llvm" "-DCSEC_ZLIB_RELEASE_LIBRARY=$($z.FullName)"
       - name: Build drivers
         run: cmake --build build --target tess-selfhost-stage2 --parallel 3
+      - name: Check components and build inputs
+        run: |
+          cmake --build build --target check-components --parallel 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/check_build_sources.py --compile-commands build/compile_commands.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/runtime_api.py --library x64/Release/System.Native.dll
       - name: Check ScriptEngine
         run: |
           cmake --build build --target check-script-engine --parallel 2

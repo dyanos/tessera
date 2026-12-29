@@ -177,8 +177,24 @@ On Windows, a prebuilt LLVM that uses the DLL C runtime (`/MD`, e.g. conda-forge
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCSEC_RELEASE_DLL_CRT=ON ^
-      -DLLVM_DIR=%CONDA_PREFIX%\Library\lib\cmake\llvm
+      "-DCMAKE_PREFIX_PATH=%CONDA_PREFIX%\Library" "-DLLVM_DIR=%CONDA_PREFIX%\Library\lib\cmake\llvm" ^
+      -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake --build build --target tess-selfhost-stage2 --parallel 4
 ```
+
+The `csec++.sln` solution uses the same CMake targets through Ninja. Open it
+with the C++ build tools installed and CMake and Ninja on PATH, or run
+`msbuild csec++.sln /p:Configuration=Release /p:Platform=x64`. It uses
+`LLVM_BIN` or the active conda environment to locate LLVM. Set the MSBuild
+properties `TesseraLLVMRoot`, `TesseraCMakeArgs`, or `TesseraBuildDir` to
+override the prefix, pass additional CMake options, or select a build tree.
+Use `x64/Release/tess.exe` in place of the old solution's `csec++.exe`.
+Keep System.Native and System.Compiler from the same build beside the driver.
+The standalone `build_runtime.bat` builds only the x64 Debug runtime.
+
+MSVC Release builds use CMake's optimization flags. Pass
+`-DCSEC_COMPILER_IPO=ON` to opt into whole-program optimization, which
+increases the cost of relinking. Other toolchains retain their default of ON.
 
 Microthreads (`std.microthread`, `go`/`async`) work on Windows (fibers), Linux,
 and macOS. On x86-64 and arm64 (including Apple Silicon) they use a small
@@ -203,6 +219,24 @@ Packaged LLVMs on Linux and macOS (conda-forge, Homebrew, apt) are built to be u
 shared `libLLVM`; CMake detects that (`LLVM_LINK_LLVM_DYLIB`) and links it instead of the static
 component libraries (`-DCSEC_LLVM_SHARED=ON/OFF` overrides). It also compiles tess with `NDEBUG`
 when LLVM was built without assertions, because some LLVM classes change layout with `NDEBUG`.
+
+### Build and regression checks
+
+Configure Ninja with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` and run the
+following commands from the repository root.
+
+```sh
+cmake --build build --target check-components check-script-engine --parallel 2
+python tests/check_build_sources.py --compile-commands build/compile_commands.json
+python tests/runtime_api.py --library Debug/libSystem.Native.so
+```
+
+Use `Debug/libSystem.Native.dylib` on macOS or `x64/Release/System.Native.dll`
+for a Windows Release build. The [runtime API inventory](docs/runtime-api.md)
+and [benchmark guide](docs/compiler-benchmarks.md) describe the checks and
+measurement procedure. Pushes normally run the Unix suite and quick
+comparison. Include `[full validation]` in the head commit message to request
+the same four-stage validation on Windows, Linux and macOS as a pull request.
 
 ### Z3 (`tess --verify`, `std.logic`)
 
