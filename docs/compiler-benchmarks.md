@@ -1,0 +1,49 @@
+# 컴파일러 성능 측정
+
+## Tessera 소스 컴파일
+
+같은 입력과 LLVM 버전으로 비교한다. 각 Release 실행 파일 옆에 해당 버전의 System.Compiler와 System.Native를 둔다. 저장소 루트에서 CPython 3.9 이상으로 실행한다.
+
+```sh
+python tests/bench_compiler.py x64/Release/tess.exe --repeats 7 --rss --profile --link-profile --batch --macro-cache --output results.json
+```
+
+Linux와 macOS에서는 첫 인자에 실제 실행 파일 경로를 넣는다. 비교판은 `--compare 경로`로 지정한다. 같은 버전끼리 먼저 두 차례 측정해 중앙값의 변동 폭을 기록한다. 이후 기준판과 변경판의 순서를 바꿔 재측정한다. 커밋, LLVM 버전, 빌드 옵션과 전원 설정을 결과에 함께 남긴다.
+
+| 항목 | 측정 구간과 해석 |
+|---|---|
+| 기본값 | 작은 함수 예제와 셀프호스트 원본을 각각 한 번 예열한다. 이후 새 프로세스에서 `--emit-ir` 시작부터 종료까지 걸린 시간을 기록한다. 두 판의 순서는 매 회차 뒤집는다. 출력 파일 삭제와 IR 해시 검사는 측정에서 제외한다. IR이 다르면 비교를 중단한다. |
+| `--rss` | CLI 호출별 최고 메모리를 바이트로 기록한다. Windows는 주 프로세스의 PeakWorkingSetSize, Linux와 macOS는 `wait4`의 ru_maxrss다. 하위 프로세스 처리 방식은 OS마다 다르다. 프로세스 트리 메모리 합계로 해석하지 않는다. |
+| `--profile` | 별도 Python 프로세스에서 System.Compiler 패스별 시간을 한 번 기록한다. DLL 로드와 요청 초기화·종료는 제외된다. 병목 후보를 고르는 데 쓴다. |
+| `--link-profile` | 작은 예제를 `--emit-exe`로 한 번 컴파일한다. 링크 패스에는 오브젝트 출력과 외부 링커 실행이 포함된다. 실행 파일의 종료 코드가 22인지 확인한다. |
+| `--batch` | 버전과 입력별로 라이브러리를 한 번 로드하고 요청 한 번을 예열한다. 이후 같은 프로세스에서 요청 시작부터 종료까지 반복 측정한다. Python과 C API 사이의 호출 비용을 포함한다. 매번 IR이 같고 CLI 결과와도 같은지 확인한다. |
+| `--macro-cache` | CLI에서 매크로 모듈이 두 파일을 순차적으로 import하는 예제를 컴파일한다. cold는 매번 새 `CSEC_CACHE`를 쓰고 warm은 예열 때 생성된 IR의 경로와 수정 시간이 유지되는지 검사한다. OS 파일 캐시는 유지한다. 두 경우의 출력 IR도 대조한다. |
+
+매크로 캐시 측정은 기준판도 지원하는 CLI로 한정한다. 시간은 `perf_counter_ns`로 측정하고 밀리초로 저장한다. 컴파일러의 표준 출력은 버리고 표준 오류는 유지한다. 디버그 옵션, 상세 진단, 동시 빌드를 끄고 측정한다. CLI 시간에서 배치 시간을 빼도 순수 시작 비용이 되지는 않는다.
+
+## 생성 프로그램 실행
+
+`examples/parallel_wc.csec`를 각 컴파일러로 한 번씩 `-O3` 빌드한다. 실행 파일 옆에 해당 판의 System.Native를 놓고 원본과 해시를 대조한다. Windows에서는 컴파일러 옆에 System.Native.lib도 필요하다.
+
+```sh
+python tests/bench_word_count.py x64/ref-baseline/tess.exe --compare x64/Release/tess.exe --threads 4 --size-mib 128 --repeats 7 --output mapped.json
+python tests/bench_word_count.py x64/ref-baseline/tess.exe --compare x64/Release/tess.exe --threads 4 --size-mib 128 --chunk-bytes 4194304 --repeats 7 --output chunked.json
+```
+
+두 명령은 각각 메모리 매핑과 4 MiB 단위 읽기를 사용한다. 데이터 생성과 컴파일을 마친 뒤 한 번 예열하고 실행 순서를 번갈아 바꾼다. 프로세스 시작부터 종료까지 걸린 초, GiB/s, 최대 메모리와 줄 수를 기록한다. 줄 수가 Python으로 센 개행 문자 수와 다르면 중단한다.
+
+## 컴파일러 자체의 전체·증분 빌드
+
+각 판의 별도 소스 복사본에서 실행한다. CMake 설정에 따라 산출물이 소스 트리에 생길 수 있다. 기존 LLVM·Z3 설정과 같은 옵션으로 Ninja Release를 구성하고 병렬 작업 수를 고정한다. 아래는 작업 수 4의 예다.
+
+```sh
+cmake -S . -B build-measure -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-measure --target clean
+cmake -E time cmake --build build-measure --target tess --parallel 4
+cmake -E touch_nocreate src/type_checker.cpp
+cmake -E time cmake --build build-measure --target tess --parallel 4
+cmake -E touch_nocreate src/native_runtime/symbolic_runtime.inc
+cmake -E time cmake --build build-measure --target tess --parallel 4
+```
+
+구성은 한 번만 실행한다. clean부터 마지막 빌드까지 최소 세 번 반복하고 각 단계의 경과 시간과 Ninja가 실제 컴파일한 오브젝트 수를 기록한다. 파일 시간만 바꿔 동일한 코드로 빌드를 유도하므로 컴파일러 캐시는 끈다. 증분 빌드에서 해당 소스가 다시 컴파일되지 않으면 시간을 제외하고 의존성 및 파일 시간 해상도를 확인한다. 짧은 증분 작업은 `cmake -E time`의 표시 정밀도가 부족할 수 있으므로 Python의 `perf_counter_ns`로 빌드 명령 실행 전후를 잰다.

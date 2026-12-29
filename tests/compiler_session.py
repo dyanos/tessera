@@ -4,8 +4,8 @@ import json
 import os
 from pathlib import Path
 from statistics import median
-import sys
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
@@ -19,14 +19,15 @@ def load_driver(compiler):
     passes = "imports partials macros lex parse hygiene sugar defaults enums interfaces captures target types codegen entry check_ir optimize write_ir"
     pipeline = [(stage, getattr(api, "tess_pass_" + stage)) for stage in passes.split()]
 
-    def invoke(*args, emit=False, timings=None):
+    def invoke(*args, emit=False, timings=None, link=False):
         argv = (ctypes.c_char_p * len(args))(*map(os.fsencode, args))
         result = begin(os.fsencode(compiler), len(args), argv, False)
         if result != -1:
             return result
         try:
             if emit:
-                for stage, run in pipeline:
+                selected = pipeline[:-1] + [("link", api.tess_pass_link)] if link else pipeline
+                for stage, run in selected:
                     if timings is not None:
                         start = perf_counter_ns()
                     if run():
@@ -140,6 +141,12 @@ if __name__ == "__main__":
     compiler = Path(sys.argv[1]).resolve(strict=True)
     if len(sys.argv) == 2:
         check(compiler)
+    elif len(sys.argv) == 6 and sys.argv[5] == "--link":
+        source, output, report = map(Path, sys.argv[2:5])
+        timings = {}
+        if load_driver(compiler)("--emit-exe", source, "-o", output, emit=True, timings=timings, link=True):
+            raise RuntimeError("compiler rejected link profiling request")
+        report.write_text(json.dumps(timings), encoding="utf-8")
     elif len(sys.argv) == 6:
         source, output, report = map(Path, sys.argv[2:5])
         result = batch(compiler, source, output, int(sys.argv[5]))
