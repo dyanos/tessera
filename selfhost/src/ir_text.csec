@@ -1,0 +1,716 @@
+external def csec_generate_llvm_module_into(tokens: String, builder: Long): Int;
+external def csec_string_builder_new(): Long;
+external def csec_string_builder_append(builder: Long, text: String): Int;
+external def csec_string_builder_finish(builder: Long): String;
+external def csec_string_builder_write_to_file(builder: Long, path: String): Int;
+external def csec_llvm_string_literal_bytes(text: String): String;
+external def csec_llvm_string_literal_byte_length(text: String): Int;
+external def csec_enclosing_function_decl_start(tokens: String, limit: Int): Int;
+external def csec_enclosing_function_body_start(tokens: String, limit: Int): Int;
+external def csec_enclosing_function_body_end(tokens: String, limit: Int): Int;
+external def csec_llvm_lexer_helper_definition(name: String): String;
+external def csec_llvm_selfhost_scope(definition: String, managedReturn: Int): String;
+
+def parseReturnIntegerInRange(tokens: String, start: Int, end: Int): Int {
+    var cursor: Int = start;
+    while (cursor < end and tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenIs(tokens, cursor, kindKeyword(), "return") and
+            tokenKindAt(tokens, cursor + 1) == kindInteger()) {
+            return toInt(tokenTextAt(tokens, cursor + 1));
+        }
+        cursor = cursor + 1;
+    }
+    return 0;
+}
+
+def appendCExpression(tokens: String, start: Int, rawEnd: Int): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    var cursor: Int = start;
+    var output: String = "";
+    while (cursor < end and tokenKindAt(tokens, cursor) != kindEof()) {
+        val text: String = tokenTextAt(tokens, cursor);
+        val cText: String = if (tokenKindAt(tokens, cursor) == kindKeyword() or tokenKindAt(tokens, cursor) == kindBool()) {
+            text match {
+                case "true" => "1"
+                case "false" => "0"
+                case "and" => "&&"
+                case "or" => "||"
+                case "xor" => "^"
+                case _ => text
+            }
+        } else { text };
+        output = output + cText;
+        if (tokenKindAt(tokens, cursor) == kindInteger() and text.length >= 19) {
+            output = output + "wb";
+        }
+        if (cursor + 1 < end) {
+            output = output + " ";
+        }
+        cursor = cursor + 1;
+    }
+    return output;
+}
+
+def fixedIntegerIR(name: String): String {
+    if (!name.startsWith("i") and !name.startsWith("ui")) { return ""; }
+    return name match {
+        case "i8" => "i8"
+        case "ui8" => "i8"
+        case "i16" => "i16"
+        case "ui16" => "i16"
+        case "i32" => "i32"
+        case "ui32" => "i32"
+        case "i64" => "i64"
+        case "ui64" => "i64"
+        case "i128" => "i128"
+        case "ui128" => "i128"
+        case "i256" => "i256"
+        case "ui256" => "i256"
+        case "i512" => "i512"
+        case "ui512" => "i512"
+        case "i1024" => "i1024"
+        case "ui1024" => "i1024"
+        case _ => ""
+    };
+}
+
+def booleanType(name: String): Boolean {
+    return strEq(name, "Boolean") or strEq(name, "Bool") or strEq(name, "bool");
+}
+
+def cTypeName(typeName: String): String {
+    val integer = fixedIntegerIR(typeName);
+    if (integer.length > 0) {
+        val bits = integer.substring(1, integer.length - 1);
+        if (typeName.startsWith("u")) { return "unsigned _BitInt(" + bits + ")"; }
+        return "_BitInt(" + bits + ")";
+    }
+    if (booleanType(typeName)) { return "_Bool"; }
+    return typeName match {
+        case "Char" => "char"
+        case "Int" => "int"
+        case "Long" => "long long"
+        case "Float" => "float"
+        case "Double" => "double"
+        case "String" => "const char*"
+        case "Regex" => "const char*"
+        case "Unit" => "void"
+        case _ => "void*"
+    };
+}
+
+def generateCBody(tokens: String, bodyStart: Int, bodyEnd: Int, indent: String): String {
+    var output: String = "";
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    while (cursor >= 0 and cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "return")) {
+            output = output + indent + "return " + appendCExpression(tokens, cursor + 1, next) + ";\n";
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            val initializer: Int = findTopLevelOperator(tokens, cursor, next, 1);
+            var typeName: String = declaredLocalType(tokens, cursor, next);
+            if (initializer >= cursor) {
+                if (typeName.length == 0) {
+                    typeName = inferExpressionType(tokens, initializer + 1, next);
+                }
+                output = output + indent + cTypeName(typeName) + " " + tokenTextAt(tokens, cursor + 1) + " = " +
+                    appendCExpression(tokens, initializer + 1, next) + ";\n";
+            }
+            else {
+                if (typeName.length == 0) {
+                    typeName = "Int";
+                }
+                output = output + indent + cTypeName(typeName) + " " + tokenTextAt(tokens, cursor + 1) + " = 0;\n";
+            }
+        }
+        else if (strEq(kind, "if") or strEq(kind, "while")) {
+            val openParen: Int = findTokenTextInRange(tokens, cursor, next, "(");
+            val closeParen: Int = findClosingToken(tokens, openParen, next, "(", ")");
+            val openBrace: Int = findTokenTextInRange(tokens, closeParen + 1, next, "{");
+            val closeBrace: Int = findClosingToken(tokens, openBrace, next, "{", "}");
+            if (openParen >= cursor and closeParen > openParen and openBrace > closeParen and closeBrace > openBrace) {
+                output = output + indent + kind + " (" + appendCExpression(tokens, openParen + 1, closeParen) + ") {\n" +
+                    generateCBody(tokens, openBrace + 1, closeBrace, indent + "    ") +
+                    indent + "}\n";
+                if (strEq(kind, "if")) {
+                    val possibleElse: Int = skipTrivia(tokens, closeBrace + 1);
+                    if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+                        val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+                        if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+                            output = output + indent + "else\n" + generateCBody(tokens, elseStart, next, indent);
+                        }
+                        else if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                            val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
+                            if (elseEnd > elseStart) {
+                                output = output + indent + "else {\n" +
+                                    generateCBody(tokens, elseStart + 1, elseEnd, indent + "    ") +
+                                    indent + "}\n";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        else if (strEq(kind, "for")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val blockStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val blockEnd: Int = findStatementBlockEnd(tokens, cursor, next);
+            val sourceArrow: Int = findTokenTextInRange(tokens, openParen + 1, closeParen, "<-");
+            val rangeOp: Int = findTopLevelOperator(tokens, sourceArrow + 1, closeParen, 5);
+            if (openParen >= cursor and closeParen > openParen and blockStart > closeParen and
+                blockEnd > blockStart and tokenKindAt(tokens, openParen + 1) == kindIdentifier() and
+                sourceArrow > openParen and rangeOp > sourceArrow) {
+                val compareOp: String = tokenTextAt(tokens, rangeOp) match {
+                    case "to" => " <= "
+                    case ".." => " <= "
+                    case _ => " < "
+                };
+                val iteratorName: String = tokenTextAt(tokens, openParen + 1);
+                var prefix: String = "tess_range_" + cursor + "_";
+                while (tokens.contains(prefix)) { prefix = prefix + "_"; }
+                output = output + indent + "{\n" +
+                    indent + "    const int " + prefix + "start = " + appendCExpression(tokens, sourceArrow + 1, rangeOp) + ";\n" +
+                    indent + "    const int " + prefix + "end = " + appendCExpression(tokens, rangeOp + 1, closeParen) + ";\n" +
+                    indent + "    for (long long " + prefix + "index = " + prefix + "start; " +
+                    prefix + "index" + compareOp + prefix + "end; " + prefix + "index++) {\n" +
+                    indent + "        const int " + iteratorName + " = (int)" + prefix + "index;\n" +
+                    generateCBody(tokens, blockStart + 1, blockEnd, indent + "        ") +
+                    indent + "    }\n" +
+                    indent + "}\n";
+            }
+            else {
+                output = output + indent + "/* for (" + statementHeaderExpression(tokens, cursor, next) + ") */\n";
+                if (blockStart >= 0 and blockEnd > blockStart) {
+                    output = output + generateCBody(tokens, blockStart + 1, blockEnd, indent);
+                }
+            }
+        }
+        else if (strEq(kind, "map") or strEq(kind, "pmap") or
+            strEq(kind, "reduce") or strEq(kind, "preduce") or strEq(kind, "filter")) {
+            val blockStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val blockEnd: Int = findStatementBlockEnd(tokens, cursor, next);
+            output = output + indent + "/* " + kind + " (" + statementHeaderExpression(tokens, cursor, next) + ") */\n";
+            if (blockStart >= 0 and blockEnd > blockStart) {
+                output = output + generateCBody(tokens, blockStart + 1, blockEnd, indent);
+            }
+        }
+        else {
+            output = output + indent + appendCExpression(tokens, cursor, next) + ";\n";
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    return output;
+}
+
+def generateCStatement(tokens: String, start: Int, end: Int, indent: String): String {
+    val kind: String = statementKind(tokens, start);
+    if (strEq(kind, "return")) {
+        return indent + "return " + appendCExpression(tokens, start + 1, end) + ";\n";
+    }
+    if (strEq(kind, "value") or strEq(kind, "variable")) {
+        val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+        var typeName: String = declaredLocalType(tokens, start, end);
+        if (initializer >= start) {
+            if (typeName.length == 0) {
+                typeName = inferExpressionType(tokens, initializer + 1, end);
+            }
+            return indent + cTypeName(typeName) + " " + tokenTextAt(tokens, start + 1) + " = " +
+                appendCExpression(tokens, initializer + 1, end) + ";\n";
+        }
+        if (typeName.length == 0) {
+            typeName = "Int";
+        }
+        return indent + cTypeName(typeName) + " " + tokenTextAt(tokens, start + 1) + " = 0;\n";
+    }
+    if (strEq(kind, "if") or strEq(kind, "while") or strEq(kind, "for") or
+        strEq(kind, "map") or strEq(kind, "pmap") or strEq(kind, "reduce") or
+        strEq(kind, "preduce") or strEq(kind, "filter")) {
+        return indent + "/* unsupported nested block */\n";
+    }
+    return indent + appendCExpression(tokens, start, end) + ";\n";
+}
+
+def parseMainReturnInt(tokens: String): Int {
+    var cursor: Int = 0;
+    while (tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenIs(tokens, cursor, kindKeyword(), "def") and
+            tokenIs(tokens, cursor + 1, kindIdentifier(), "main") and
+            tokenIs(tokens, cursor + 2, kindOperator(), "(") and
+            tokenIs(tokens, cursor + 3, kindOperator(), ")") and
+            tokenIs(tokens, cursor + 4, kindOperator(), ":") and
+            strEq(tokenTextAt(tokens, cursor + 5), "Int") and
+            tokenIs(tokens, cursor + 6, kindOperator(), "{") and
+            tokenKindAt(tokens, cursor + 7) != kindEof()) {
+            val bodyStart: Int = findDeclBodyStart(tokens, cursor);
+            val bodyEnd: Int = findDeclBodyEnd(tokens, bodyStart);
+            if (bodyStart >= 0 and bodyEnd >= bodyStart) {
+                return parseReturnIntegerInRange(tokens, bodyStart, bodyEnd);
+            }
+        }
+        cursor = cursor + 1;
+    }
+    return 0;
+}
+
+def generateMainExecutionC(tokens: String): String {
+    var cursor: Int = 0;
+    while (tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenIs(tokens, cursor, kindKeyword(), "def") and
+            tokenIs(tokens, cursor + 1, kindIdentifier(), "main") and
+            tokenIs(tokens, cursor + 2, kindOperator(), "(") and
+            tokenIs(tokens, cursor + 3, kindOperator(), ")") and
+            tokenIs(tokens, cursor + 4, kindOperator(), ":") and
+            strEq(tokenTextAt(tokens, cursor + 5), "Int")) {
+            val bodyStart: Int = findDeclBodyStart(tokens, cursor);
+            val bodyEnd: Int = findDeclBodyEnd(tokens, bodyStart);
+            if (bodyStart >= 0 and bodyEnd >= bodyStart) {
+                return "int main(int argc, char** argv) {\n" +
+                    "    (void)argc;\n" +
+                    "    (void)argv;\n" +
+                    generateCBody(tokens, bodyStart, bodyEnd, "    ") +
+                    "    return 0;\n" +
+                    "}\n";
+            }
+        }
+        cursor = cursor + 1;
+    }
+    return "";
+}
+
+def irTypeName(typeName: String): String {
+    val integer = fixedIntegerIR(typeName);
+    if (integer.length > 0) { return integer; }
+    if (booleanType(typeName)) { return "i1"; }
+    return typeName match {
+        case "Char" => "i8"
+        case "Int" => "i32"
+        case "Long" => "i64"
+        case "Float" => "float"
+        case "Double" => "double"
+        case "Unit" => "void"
+        case "String" => "ptr"
+        case "Regex" => "ptr"
+        case "Range" => "ptr"
+        case r"^Array.*$" => "ptr"
+        case _ => "ptr"
+    };
+}
+
+def irOperatorName(text: String): String {
+    return text match {
+        case "+" => "add"
+        case "-" => "sub"
+        case "*" => "mul"
+        case "/" => "sdiv"
+        case "%" => "srem"
+        case "<<" => "shl"
+        case ">>" => "ashr"
+        case "&" => "and"
+        case "|" => "or"
+        case "^" => "xor"
+        case "xor" => "xor"
+        case "and" => "and"
+        case "&&" => "and"
+        case "or" => "or"
+        case "||" => "or"
+        case "==" => "icmp_eq"
+        case "!=" => "icmp_ne"
+        case "<" => "icmp_slt"
+        case "<=" => "icmp_sle"
+        case ">" => "icmp_sgt"
+        case ">=" => "icmp_sge"
+        case ".." => "range"
+        case "to" => "range_to"
+        case "until" => "range_until"
+        case "@" => "matmul"
+        case "inner" => "inner"
+        case "outer" => "outer"
+        case "tensor" => "tensor"
+        case _ => text
+    };
+}
+
+def expressionTopLevelOperator(tokens: String, start: Int, end: Int): Int {
+    var op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 2);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 3);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 8);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 9);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 4);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 10);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 5);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 6);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 7);
+    if (op >= start) { return op; }
+    op = findTopLevelOperator(tokens, start, end, 11);
+    if (op >= start) { return op; }
+    return -1;
+}
+
+def fixedOperator(op: String, name: String): String {
+    if (name.startsWith("ui")) {
+        return op match {
+            case "/" => "udiv"
+            case "%" => "urem"
+            case ">>" => "lshr"
+            case "<" => "icmp_ult"
+            case "<=" => "icmp_ule"
+            case ">" => "icmp_ugt"
+            case ">=" => "icmp_uge"
+            case _ => irOperatorName(op)
+        };
+    }
+    return irOperatorName(op);
+}
+
+def fixedOperand(tokens: String, start: Int, end: Int): String {
+    var i = start;
+    while (i < end) {
+        if (tokenKindAt(tokens, i) == kindIdentifier()) {
+            val name = tokenTextAt(tokens, i);
+            var ty = "";
+            if (tokenIs(tokens, i + 1, kindOperator(), "(")) {
+                if (fixedIntegerIR(name).length > 0) { return name; }
+                ty = lookupFunctionReturnType(tokens, name);
+            } else { ty = lookupVisibleValueType(tokens, i, name); }
+            if (fixedIntegerIR(ty).length > 0) { return ty.substring(0, ty.length); }
+            return "";
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+def generateIRExpression(tokens: String, rawStart: Int, rawEnd: Int): String {
+    return typedIRExpression(tokens, rawStart, rawEnd, "");
+}
+
+def typedIRExpression(tokens: String, rawStart: Int, rawEnd: Int, expected: String): String {
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "void";
+    }
+    var typeName = fixedOperand(tokens, start, end);
+    if (typeName.length == 0 and tokenKindAt(tokens, start) == kindIdentifier() and start + 1 == end) {
+        typeName = lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start));
+    }
+    if (typeName.length == 0 or strEq(typeName, "unknown")) {
+        if (fixedIntegerIR(expected).length > 0) { typeName = expected; }
+        else { typeName = inferExpressionType(tokens, start, end); }
+    }
+    val irType: String = irTypeName(typeName);
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start) {
+        return fixedOperator(tokenTextAt(tokens, op), typeName) + " " + irType + " (" +
+            appendExpressionUntil(tokens, start, op) + "), (" +
+            appendExpressionUntil(tokens, op + 1, end) + ")";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and
+        start + 1 < end and tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return "call " + irType + " @" + tokenTextAt(tokens, start) + "(" +
+            appendExpressionUntil(tokens, start + 2, end - 1) + ")";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "load " + irType + ", ptr %" + tokenTextAt(tokens, start);
+    }
+    return irType + " " + appendExpressionUntil(tokens, start, end);
+}
+
+def generateIRAssignment(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val opText: String = tokenTextAt(tokens, op);
+    val target = lookupVisibleValueType(tokens, start, name);
+    val rhs: String = typedIRExpression(tokens, op + 1, end, target);
+    if (strEq(opText, "=") or strEq(opText, "<-")) {
+        return "    store " + rhs + ", ptr %" + name + "\n";
+    }
+    val typeName = if (fixedIntegerIR(target).length > 0) { target } else { inferExpressionType(tokens, op + 1, end) };
+    val irType: String = irTypeName(typeName);
+    val binaryOp: String = opText match {
+        case "%=" => "%"
+        case _ => opText.substring(0, 1)
+    };
+    return "    %old." + name + " = load " + irType + ", ptr %" + name + "\n" +
+        "    %new." + name + " = " + fixedOperator(binaryOp, typeName) + " " + irType +
+        " %old." + name + ", (" + appendExpressionUntil(tokens, op + 1, trimExpressionEnd(tokens, op + 1, end)) + ")\n" +
+        "    store " + irType + " %new." + name + ", ptr %" + name + "\n";
+}
+
+def generateIRParamList(tokens: String, declStart: Int): String {
+    val paramStart: Int = findFunctionParamStart(tokens, declStart);
+    if (paramStart < 0) {
+        return "";
+    }
+    val paramEnd: Int = csec_function_param_end(tokens, declStart);
+    var cursor: Int = paramStart + 1;
+    var output: String = "";
+    var first: Boolean = true;
+    while (cursor < paramEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenKindAt(tokens, cursor) == kindIdentifier()) {
+            var typeName: String = "unknown";
+            if (tokenIs(tokens, cursor + 1, kindOperator(), ":")) {
+                typeName = collectTypeName(tokens, cursor + 2, paramEnd);
+            }
+            if (!first) {
+                output = output + ", ";
+            }
+            output = output + irTypeName(typeName) + " %" + tokenTextAt(tokens, cursor);
+            first = false;
+        }
+        while (cursor < paramEnd and !tokenIs(tokens, cursor, kindOperator(), ",")) {
+            cursor = cursor + 1;
+        }
+        if (tokenIs(tokens, cursor, kindOperator(), ",")) {
+            cursor = cursor + 1;
+        }
+    }
+    return output;
+}
+
+def generateIRFlatBody(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var output: String = "";
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    while (cursor >= 0 and cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "return")) {
+            output = output + "    ret " + generateIRExpression(tokens, cursor + 1, next) + "\n";
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            val initializer: Int = findTopLevelOperator(tokens, cursor, next, 1);
+            if (initializer >= cursor) {
+                val localType: String = localDeclarationType(tokens, cursor, next);
+                output = output + "    %" + tokenTextAt(tokens, cursor + 1) + " = alloca " +
+                    irTypeName(localType) + "\n" +
+                    "    store " + typedIRExpression(tokens, initializer + 1, next, localType) +
+                    ", ptr %" + tokenTextAt(tokens, cursor + 1) + "\n";
+            }
+            else {
+                output = output + "    %" + tokenTextAt(tokens, cursor + 1) + " = alloca ptr\n";
+            }
+        }
+        else if (strEq(kind, "if") or strEq(kind, "while") or strEq(kind, "for") or
+            strEq(kind, "map") or strEq(kind, "pmap") or strEq(kind, "reduce") or
+            strEq(kind, "preduce") or strEq(kind, "filter")) {
+            output = output + "    ; nested block " + kind + " (" +
+                statementHeaderExpression(tokens, cursor, next) + ")\n";
+        }
+        else {
+            val assignmentIR: String = generateIRAssignment(tokens, cursor, next);
+            if (assignmentIR.length > 0) {
+                output = output + assignmentIR;
+            }
+            else {
+                output = output + "    " + generateIRExpression(tokens, cursor, next) + "\n";
+            }
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    return output;
+}
+
+def generateIRElseFlatBody(tokens: String, possibleElse: Int, end: Int, hasElse: Boolean): String {
+    if (!hasElse) {
+        return "    ; no else body\n";
+    }
+    val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+    if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+        val elseEnd: Int = findClosingToken(tokens, elseStart, end, "{", "}");
+        if (elseEnd > elseStart) {
+            return generateIRFlatBody(tokens, elseStart + 1, elseEnd);
+        }
+    }
+    if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+        return "    ; else-if body\n";
+    }
+    return "    ; malformed else body\n";
+}
+
+def generateIRIf(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val thenStart: Int = findStatementBlockStart(tokens, start, end);
+    val thenEnd: Int = findClosingToken(tokens, thenStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or thenStart < 0 or thenEnd <= thenStart) {
+        return "    ; malformed if\n";
+    }
+    val labelSeed: String = "" + start;
+    val possibleElse: Int = skipTrivia(tokens, thenEnd + 1);
+    var hasElse: Boolean = false;
+    if (possibleElse < end and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+        hasElse = true;
+    }
+    return "    %cond." + labelSeed + " = " +
+        generateIRExpression(tokens, openParen + 1, closeParen) + "\n" +
+        "    br i1 %cond." + labelSeed + ", label %if.then." + labelSeed +
+        ", label %if.else." + labelSeed + "\n" +
+        "if.then." + labelSeed + ":\n" +
+        generateIRFlatBody(tokens, thenStart + 1, thenEnd) +
+        "    br label %if.end." + labelSeed + "\n" +
+        "if.else." + labelSeed + ":\n" +
+        generateIRElseFlatBody(tokens, possibleElse, end, hasElse) +
+        "    br label %if.end." + labelSeed + "\n" +
+        "if.end." + labelSeed + ":\n";
+}
+
+def generateIRWhile(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val bodyStart: Int = findStatementBlockStart(tokens, start, end);
+    val bodyEnd: Int = findClosingToken(tokens, bodyStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+        return "    ; malformed while\n";
+    }
+    val labelSeed: String = "" + start;
+    return "    br label %while.cond." + labelSeed + "\n" +
+        "while.cond." + labelSeed + ":\n" +
+        "    %whilecond." + labelSeed + " = " +
+        generateIRExpression(tokens, openParen + 1, closeParen) + "\n" +
+        "    br i1 %whilecond." + labelSeed + ", label %while.body." + labelSeed +
+        ", label %while.end." + labelSeed + "\n" +
+        "while.body." + labelSeed + ":\n" +
+        generateIRFlatBody(tokens, bodyStart + 1, bodyEnd) +
+        "    br label %while.cond." + labelSeed + "\n" +
+        "while.end." + labelSeed + ":\n";
+}
+
+def generateIRFor(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val bodyStart: Int = findStatementBlockStart(tokens, start, end);
+    val bodyEnd: Int = findClosingToken(tokens, bodyStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+        return "    ; malformed for\n";
+    }
+    val iteratorName: String = tokenTextAt(tokens, openParen + 1);
+    val arrow: Int = findTokenTextInRange(tokens, openParen + 1, closeParen, "<-");
+    if (arrow < 0) {
+        return "    ; malformed for source\n";
+    }
+    val labelSeed: String = "" + start;
+    return "    ; for source " + generateIRExpression(tokens, arrow + 1, closeParen) + "\n" +
+        "    %" + iteratorName + " = alloca ptr\n" +
+        "    br label %for.cond." + labelSeed + "\n" +
+        "for.cond." + labelSeed + ":\n" +
+        "    ; iterator next " + iteratorName + "\n" +
+        "    br i1 %for.hasnext." + labelSeed + ", label %for.body." + labelSeed +
+        ", label %for.end." + labelSeed + "\n" +
+        "for.body." + labelSeed + ":\n" +
+        generateIRFlatBody(tokens, bodyStart + 1, bodyEnd) +
+        "    br label %for.cond." + labelSeed + "\n" +
+        "for.end." + labelSeed + ":\n";
+}
+
+def generateIRBody(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var output: String = "";
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    while (cursor >= 0 and cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "return")) {
+            output = output + "    ret " + generateIRExpression(tokens, cursor + 1, next) + "\n";
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            val initializer: Int = findTopLevelOperator(tokens, cursor, next, 1);
+            if (initializer >= cursor) {
+                val localType: String = localDeclarationType(tokens, cursor, next);
+                output = output + "    %" + tokenTextAt(tokens, cursor + 1) + " = alloca " +
+                    irTypeName(localType) + "\n" +
+                    "    store " + typedIRExpression(tokens, initializer + 1, next, localType) +
+                    ", ptr %" + tokenTextAt(tokens, cursor + 1) + "\n";
+            }
+            else {
+                output = output + "    %" + tokenTextAt(tokens, cursor + 1) + " = alloca ptr\n";
+            }
+        }
+        else if (strEq(kind, "if")) {
+            output = output + generateIRIf(tokens, cursor, next);
+        }
+        else if (strEq(kind, "while")) {
+            output = output + generateIRWhile(tokens, cursor, next);
+        }
+        else if (strEq(kind, "for")) {
+            output = output + generateIRFor(tokens, cursor, next);
+        }
+        else if (strEq(kind, "map") or strEq(kind, "pmap") or strEq(kind, "reduce") or
+            strEq(kind, "preduce") or strEq(kind, "filter")) {
+            output = output + "    ; block " + kind + " (" + statementHeaderExpression(tokens, cursor, next) + ")\n";
+        }
+        else {
+            val assignmentIR: String = generateIRAssignment(tokens, cursor, next);
+            if (assignmentIR.length > 0) {
+                output = output + assignmentIR;
+            }
+            else {
+                output = output + "    " + generateIRExpression(tokens, cursor, next) + "\n";
+            }
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    return output;
+}
+
+def generateIRDeclarations(tokens: String): String {
+    var output: String = "";
+    var cursor: Int = skipTrivia(tokens, 0);
+    while (tokenKindAt(tokens, cursor) != kindEof()) {
+        val kind: String = topLevelDeclKind(tokens, cursor);
+        val name: String = topLevelDeclName(tokens, cursor);
+        if (strEq(kind, "function") or strEq(kind, "external-function")) {
+            output = output + "define " + irTypeName(functionReturnType(tokens, cursor)) +
+                " @" + name + "(" + generateIRParamList(tokens, cursor) + ")\n";
+            val bodyStart: Int = findDeclBodyStart(tokens, cursor);
+            val bodyEnd: Int = findDeclBodyEnd(tokens, bodyStart);
+            if (bodyStart >= 0 and bodyEnd >= bodyStart) {
+                output = output + generateIRBody(tokens, bodyStart, bodyEnd);
+            }
+            output = output + "end define\n";
+        }
+        else if (strEq(kind, "class") or strEq(kind, "object") or strEq(kind, "external-class") or
+            strEq(kind, "external-object")) {
+            output = output + "%type." + name + " = type opaque ; " + kind + "\n";
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            output = output + "@" + name + " = global ptr null ; " + kind + "\n";
+        }
+        cursor = skipTrivia(tokens, advanceTopLevelDecl(tokens, cursor));
+    }
+    return output;
+}
+
+def generateIR(tokens: String): String {
+    if (!parseProgram(tokens)) {
+        return "error: parse failed\n";
+    }
+    val returnValue: Int = parseMainReturnInt(tokens);
+    return "module csec.selfhost\n" +
+        generateSymbolTable(tokens) +
+        "entry main\n" +
+        "lowering llvm-text\n" +
+        generateIRDeclarations(tokens) +
+        "main.return " + returnValue + "\n";
+}
+
+def generateLLVMMainBody(tokens: String): String {
+    val returnValue: Int = parseMainReturnInt(tokens);
+    return "entry:\n" +
+        "  ret i32 " + returnValue + "\n";
+}

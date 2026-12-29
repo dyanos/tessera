@@ -1,0 +1,1144 @@
+def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end == start + 1 and strEq(tokenTextAt(tokens, start), "_")) {
+        return "  " + resultName + " = add i32 0, " + mapInput(tokens, start) + "\n";
+    }
+    val dot = chainDot(tokens, start, end);
+    if (dot > start and strEq(tokenTextAt(tokens, dot + 1), "toInt")) {
+        var source = resultName + ".text";
+        var code = "";
+        if (dot == start + 1 and strEq(tokenTextAt(tokens, start), "_")) {
+            source = mapInput(tokens, start);
+        } else {
+            code = generateLLVMExpressionPtr(tokens, start, dot, source);
+        }
+        return code + "  " + resultName + ".long = call i64 @csec_io_parse_long(ptr " + source + ", i64 0)\n" +
+            "  " + resultName + " = trunc i64 " + resultName + ".long to i32\n";
+    }
+    if (start + 3 < end and tokenIs(tokens, start + 1, kindOperator(), "[") and
+        findClosingToken(tokens, start + 1, end, "[", "]") == end - 1 and
+        selfhostIntArray(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)))) {
+        val storage: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+        return generateLLVMExpressionI32(tokens, start + 2, end - 1, resultName + ".idx") +
+            "  " + resultName + ".array = load ptr, ptr %" + storage + "\n" +
+            "  " + resultName + ".elem = getelementptr i32, ptr " + resultName + ".array, i32 " + resultName + ".idx\n" +
+            "  " + resultName + " = load i32, ptr " + resultName + ".elem\n";
+    }
+    if (start + 6 < end and tokenIs(tokens, start + 1, kindOperator(), "[") and
+        strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "Array[String]")) {
+        val close: Int = findClosingToken(tokens, start + 1, end, "[", "]");
+        if (close > start and tokenIs(tokens, close + 1, kindOperator(), "[") and
+            findClosingToken(tokens, close + 1, end, "[", "]") == end - 1) {
+            val storage: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+            return generateLLVMExpressionI32(tokens, start + 2, close, resultName + ".row") +
+                generateLLVMExpressionI32(tokens, close + 2, end - 1, resultName + ".col") +
+                "  " + resultName + ".array = load ptr, ptr %" + storage + "\n" +
+                "  " + resultName + ".lenptr = getelementptr i64, ptr " + resultName + ".array, i64 -1\n" +
+                "  " + resultName + ".size = load i64, ptr " + resultName + ".lenptr\n" +
+                "  " + resultName + ".idx = sext i32 " + resultName + ".row to i64\n" +
+                "  " + resultName + ".valid = icmp ult i64 " + resultName + ".idx, " + resultName + ".size\n" +
+                "  " + resultName + ".elem = getelementptr ptr, ptr " + resultName + ".array, i64 " + resultName + ".idx\n" +
+                "  " + resultName + ".slot = select i1 " + resultName + ".valid, ptr " + resultName + ".elem, ptr @.empty.array\n" +
+                "  " + resultName + ".text = load ptr, ptr " + resultName + ".slot\n" +
+                "  " + resultName + ".byte = call i8 @csec_string_char_at(ptr " + resultName + ".text, i32 " + resultName + ".col)\n" +
+                "  " + resultName + " = zext i8 " + resultName + ".byte to i32\n";
+        }
+    }
+    if (end <= start) {
+        return "  " + resultName + " = add i32 0, 0\n";
+    }
+    if (tokenKindAt(tokens, start) == kindInteger() and end == start + 1) {
+        return "  " + resultName + " = add i32 0, " + tokenTextAt(tokens, start) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindChar() and end == start + 1) {
+        return "  " + resultName + " = add i32 0, " + llvmCharI8Value(tokenTextAt(tokens, start)) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        val name: String = tokenTextAt(tokens, start);
+        val valueType: String = lookupVisibleValueType(tokens, start, name);
+        val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        if (strEq(valueType, "Char")) {
+            return "  " + resultName + ".c = load i8, ptr %" + storageName + "\n" +
+                "  " + resultName + " = zext i8 " + resultName + ".c to i32\n";
+        }
+        return "  " + resultName + " = load i32, ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 2 < end and
+        tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenIs(tokens, start + 2, kindIdentifier(), "length")) {
+        val name: String = tokenTextAt(tokens, start);
+        val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        if (selfhostArrayType(lookupVisibleValueType(tokens, start, name))) {
+            return generateArrayLength(tokens, start, resultName + ".i64") +
+                "  " + resultName + " = trunc i64 " + resultName + ".i64 to i32\n";
+        }
+        return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
+            "  " + resultName + ".i64 = call i64 @csec_string_length(ptr " + resultName + ".obj)\n" +
+            "  " + resultName + " = trunc i64 " + resultName + ".i64 to i32\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 4 < end and
+        tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenIs(tokens, start + 2, kindIdentifier(), "charAt") and
+        tokenIs(tokens, start + 3, kindOperator(), "(") and
+        findClosingToken(tokens, start + 3, end, "(", ")") == end - 1) {
+        val name: String = tokenTextAt(tokens, start);
+        val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
+            generateLLVMExpressionI32(tokens, start + 4, end - 1, resultName + ".index") +
+            "  " + resultName + ".i8 = call i8 @csec_string_char_at(ptr " + resultName + ".obj, i32 " + resultName + ".index)\n" +
+            "  " + resultName + " = zext i8 " + resultName + ".i8 to i32\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        val callee: String = tokenTextAt(tokens, start);
+        if (strEq(callee, "Int")) {
+            val source = fixedOperand(tokens, start + 2, end - 1);
+            if (source.length > 0) { return fixedCast(tokens, start + 2, end - 1, source, "i32", resultName); }
+            return generateLLVMExpressionI32(tokens, skipTrivia(tokens, start + 2), end - 1, resultName);
+        }
+        if (strEq(callee, "Char")) {
+            return generateLLVMCharCast(tokens, start, end, resultName + ".i8") +
+                "  " + resultName + " = zext i8 " + resultName + ".i8 to i32\n";
+        }
+        if (llvmCallReturnsChar(tokens, callee)) {
+            return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+                "  " + resultName + ".i8 = call i8 @" + llvmRuntimeCallName(callee) + "(" +
+                generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n" +
+                "  " + resultName + " = zext i8 " + resultName + ".i8 to i32\n";
+        }
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+            "  " + resultName + " = call i32 @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n";
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val mnemonic: String = irOperatorName(tokenTextAt(tokens, op));
+        if (strEq(mnemonic, "add") or strEq(mnemonic, "sub") or strEq(mnemonic, "mul") or
+            strEq(mnemonic, "sdiv") or strEq(mnemonic, "srem") or strEq(mnemonic, "shl") or
+            strEq(mnemonic, "ashr") or strEq(mnemonic, "and") or strEq(mnemonic, "or") or
+            strEq(mnemonic, "xor")) {
+            return generateLLVMExpressionI32(tokens, start, op, resultName + ".left") +
+                generateLLVMExpressionI32(tokens, op + 1, end, resultName + ".right") +
+                "  " + resultName + " = " + mnemonic + " i32 " +
+                resultName + ".left, " + resultName + ".right\n";
+        }
+    }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMExpressionI32(tokens, start + 1, end - 1, resultName);
+    }
+    if (tokenIs(tokens, start, kindOperator(), "-") and start + 1 < end) {
+        return generateLLVMExpressionI32(tokens, start + 1, end, resultName + ".operand") +
+            "  " + resultName + " = sub i32 0, " + resultName + ".operand\n";
+    }
+    return "  " + resultName + " = add i32 0, 0\n";
+}
+
+def generateLLVMLocalI32(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".init." + start;
+    if (initializer >= start) {
+        return "  %" + storageName + " = alloca i32\n" +
+            generateLLVMExpressionI32(tokens, initializer + 1, end, initName) +
+            "  store i32 " + initName + ", ptr %" + storageName + "\n";
+    }
+    return "  %" + storageName + " = alloca i32\n" +
+        "  store i32 0, ptr %" + storageName + "\n";
+}
+
+def llvmI64Value(tokens: String, start: Int, rawEnd: Int): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "0";
+    }
+    if (tokenKindAt(tokens, start) == kindInteger() and end == start + 1) {
+        return tokenTextAt(tokens, start);
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "%" + tokenTextAt(tokens, start) + ".lval." + start;
+    }
+    return "%ltmp";
+}
+
+def generateLLVMLoadI64IfIdentifier(tokens: String, start: Int, rawEnd: Int): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        val name: String = tokenTextAt(tokens, start);
+        val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        return "  %" + name + ".lval." + start + " = load i64, ptr %" + storageName + "\n";
+    }
+    return "";
+}
+
+def selfhostIntArray(name: String): Boolean {
+    return strEq(name, "Array[Int]") or strEq(name, "Array<Int>");
+}
+
+def selfhostArrayType(name: String): Boolean {
+    return name.startsWith("Array[") or name.startsWith("Array<");
+}
+
+def generateArrayLength(tokens: String, start: Int, resultName: String): String {
+    val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+    return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
+        "  " + resultName + ".slot = getelementptr i64, ptr " + resultName + ".obj, i64 -1\n" +
+        "  " + resultName + " = load i64, ptr " + resultName + ".slot\n";
+}
+
+def generateLLVMExpressionI64(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (isByteCast(tokens, start, end, "Long")) {
+        val source = fixedOperand(tokens, start + 2, end - 1);
+        if (source.length > 0) { return fixedCast(tokens, start + 2, end - 1, source, "i64", resultName); }
+    }
+    if (end == start + 3 and tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenIs(tokens, start + 2, kindIdentifier(), "length") and
+        selfhostArrayType(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)))) {
+        return generateArrayLength(tokens, start, resultName);
+    }
+    if (end <= start) {
+        return "  " + resultName + " = add i64 0, 0\n";
+    }
+    if (tokenKindAt(tokens, start) == kindInteger() and end == start + 1) {
+        return "  " + resultName + " = add i64 0, " + tokenTextAt(tokens, start) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + resultName + " = load i64, ptr %" + lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+            "  " + resultName + " = call i64 @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n";
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val mnemonic: String = irOperatorName(tokenTextAt(tokens, op));
+        if (strEq(mnemonic, "add") or strEq(mnemonic, "sub") or strEq(mnemonic, "mul") or
+            strEq(mnemonic, "sdiv") or strEq(mnemonic, "srem") or strEq(mnemonic, "shl") or
+            strEq(mnemonic, "ashr") or strEq(mnemonic, "and") or strEq(mnemonic, "or") or
+            strEq(mnemonic, "xor")) {
+            return generateLLVMLoadI64IfIdentifier(tokens, start, op) +
+                generateLLVMLoadI64IfIdentifier(tokens, op + 1, end) +
+                "  " + resultName + " = " + mnemonic + " i64 " +
+                llvmI64Value(tokens, start, op) + ", " + llvmI64Value(tokens, op + 1, end) + "\n";
+        }
+    }
+    return "  " + resultName + " = add i64 0, 0\n";
+}
+
+def fixedOperation(ty: String, op: String, result: String): String {
+    val ir = fixedIntegerIR(ty);
+    val bits = ir.substring(1, ir.length - 1);
+    if ((strEq(op, "/") or strEq(op, "%")) and toInt(bits) > 64) {
+        val unsignedFlag = if (ty.startsWith("u")) { "1" } else { "0" };
+        val remFlag = if (strEq(op, "%")) { "1" } else { "0" };
+        return "  " + result + ".out = alloca " + ir + "\n" +
+            "  " + result + ".a = alloca " + ir + "\n" +
+            "  " + result + ".b = alloca " + ir + "\n" +
+            "  store " + ir + " " + result + ".left, ptr " + result + ".a\n" +
+            "  store " + ir + " " + result + ".right, ptr " + result + ".b\n" +
+            "  call void @csec_divrem_fixed(ptr " + result + ".out, ptr " + result + ".a, ptr " +
+            result + ".b, i32 " + bits + ", i32 " + unsignedFlag + ", i32 " + remFlag + ")\n" +
+            "  " + result + " = load " + ir + ", ptr " + result + ".out\n";
+    }
+    var instruction = fixedOperator(op, ty);
+    if (instruction.startsWith("icmp_")) {
+        instruction = "icmp " + instruction.substring(5, instruction.length - 5);
+    }
+    return "  " + result + " = " + instruction + " " + ir + " " + result + ".left, " + result + ".right\n";
+}
+
+def fixedCast(tokens: String, start: Int, end: Int, source: String, target: String, result: String): String {
+    val from: String = fixedIntegerIR(source);
+    val dest: String = fixedIntegerIR(target);
+    if (strEq(from, dest)) { return fixedExpression(tokens, start, end, source, result); }
+    var op = "trunc";
+    val fromWidth: String = from.substring(1, from.length - 1);
+    val destWidth: String = dest.substring(1, dest.length - 1);
+    if (toInt(fromWidth) < toInt(destWidth)) {
+        if (source.startsWith("u")) { op = "zext"; } else { op = "sext"; }
+    }
+    return fixedExpression(tokens, start, end, source, result + ".source") +
+        "  " + result + " = " + op + " " + from + " " + result + ".source to " + dest + "\n";
+}
+
+def fixedExpression(tokens: String, start: Int, rawEnd: Int, ty: String, result: String): String {
+    val end = trimExpressionEnd(tokens, start, rawEnd);
+    val ir = fixedIntegerIR(ty);
+    val first = tokenTextAt(tokens, start);
+    if (strEq(first, "(") and findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return fixedExpression(tokens, start + 1, end - 1, ty, result);
+    }
+    val op = expressionTopLevelOperator(tokens, start, end);
+    if (op > start) {
+        return fixedExpression(tokens, start, op, ty, result + ".left") +
+            fixedExpression(tokens, op + 1, end, ty, result + ".right") +
+            fixedOperation(ty, tokenTextAt(tokens, op), result);
+    }
+    if (strEq(first, "-")) {
+        return fixedExpression(tokens, start + 1, end, ty, result + ".neg") +
+            "  " + result + " = sub " + ir + " 0, " + result + ".neg\n";
+    }
+    if (tokenKindAt(tokens, start) == kindInteger()) {
+        return "  " + result + " = add " + ir + " 0, " + first + "\n";
+    }
+    if (tokenIs(tokens, start + 1, kindOperator(), "(")) {
+        if (fixedIntegerIR(first).length > 0) {
+            var source = fixedOperand(tokens, start + 2, end - 1);
+            if (source.length == 0 and tokenKindAt(tokens, start + 2) == kindIdentifier()) {
+                val t = lookupVisibleValueType(tokens, start + 2, tokenTextAt(tokens, start + 2));
+                if (strEq(t, "Int")) { source = "i32"; }
+                if (strEq(t, "Long")) { source = "i64"; }
+            }
+            if (source.length == 0) { source = first; }
+            return fixedCast(tokens, start + 2, end - 1, source, first, result);
+        }
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, result) +
+            "  " + result + " = call " + ir + " @" + first + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, result) + ")\n";
+    }
+    return "  " + result + " = load " + ir + ", ptr %" + lookupVisibleStorageName(tokens, start, first) + "\n";
+}
+
+def fixedStore(tokens: String, start: Int, end: Int, ty: String, local: Boolean): String {
+    val ir = fixedIntegerIR(ty);
+    val op = findTopLevelOperator(tokens, start, end, 1);
+    val result = "%fixed." + start;
+    var code = "";
+    var storage = "";
+    if (local) {
+        storage = "%" + tokenTextAt(tokens, start + 1) + ".addr." + start;
+        code = "  " + storage + " = alloca " + ir + "\n";
+    } else {
+        storage = "%" + lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+    }
+    if (op < start) { return code + "  store " + ir + " 0, ptr " + storage + "\n"; }
+    val operatorText = tokenTextAt(tokens, op);
+    if (strEq(operatorText, "=") or strEq(operatorText, "<-")) {
+        code = code + fixedExpression(tokens, op + 1, end, ty, result);
+    } else {
+        code = code + "  " + result + ".left = load " + ir + ", ptr " + storage + "\n" +
+            fixedExpression(tokens, op + 1, end, ty, result + ".right") +
+            fixedOperation(ty, operatorText.substring(0, operatorText.length - 1), result);
+    }
+    return code + "  store " + ir + " " + result + ", ptr " + storage + "\n";
+}
+
+def generateLLVMLocalI64(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".linit." + start;
+    if (initializer >= start) {
+        return "  %" + storageName + " = alloca i64\n" +
+            generateLLVMExpressionI64(tokens, initializer + 1, end, initName) +
+            "  store i64 " + initName + ", ptr %" + storageName + "\n";
+    }
+    return "  %" + storageName + " = alloca i64\n" +
+        "  store i64 0, ptr %" + storageName + "\n";
+}
+
+// --- Nat: an arbitrary-precision natural number, represented as an opaque ptr handle backed by the
+//     csec_bigint_* runtime. Mirrors the I64 family but emits runtime calls instead of native ops. ---
+def expressionIsNat(tokens: String, rawStart: Int, rawEnd: Int): Boolean {
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) { return false; }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "Nat");
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return strEq(lookupFunctionReturnType(tokens, tokenTextAt(tokens, start)), "Nat");
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val mnemonic: String = irOperatorName(tokenTextAt(tokens, op));
+        if (strEq(mnemonic, "add") or strEq(mnemonic, "sub") or strEq(mnemonic, "mul")) {
+            return expressionIsNat(tokens, start, op) or expressionIsNat(tokens, op + 1, end);
+        }
+    }
+    return false;
+}
+
+// Emit code producing a Nat handle named `tempName`: an integer literal is promoted via from_i64, an
+// identifier is loaded, anything else recurses through the full Nat expression generator.
+def natOperandCode(tokens: String, rawStart: Int, rawEnd: Int, tempName: String): String {
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (tokenKindAt(tokens, start) == kindInteger() and end == start + 1) {
+        return "  " + tempName + " = call ptr @csec_bigint_from_i64(i64 " + tokenTextAt(tokens, start) + ")\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + tempName + " = load ptr, ptr %" +
+            lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    return generateLLVMExpressionNat(tokens, start, end, tempName);
+}
+
+def generateLLVMExpressionNat(tokens: String, rawStart: Int, rawEnd: Int, resultName: String): String {
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "  " + resultName + " = call ptr @csec_bigint_from_i64(i64 0)\n";
+    }
+    if (tokenKindAt(tokens, start) == kindInteger() and end == start + 1) {
+        return "  " + resultName + " = call ptr @csec_bigint_from_i64(i64 " + tokenTextAt(tokens, start) + ")\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + resultName + " = load ptr, ptr %" +
+            lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+            "  " + resultName + " = call ptr @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n";
+    }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMExpressionNat(tokens, start + 1, end - 1, resultName);
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val mnemonic: String = irOperatorName(tokenTextAt(tokens, op));
+        val fn: String = mnemonic match {
+            case "add" => "csec_bigint_add"
+            case "sub" => "csec_bigint_sub"
+            case "mul" => "csec_bigint_mul"
+            case _ => ""
+        };
+        if (fn.length > 0) {
+            val lname: String = "%nat.l." + start;
+            val rname: String = "%nat.r." + op;
+            return natOperandCode(tokens, start, op, lname) +
+                natOperandCode(tokens, op + 1, end, rname) +
+                "  " + resultName + " = call ptr @" + fn + "(ptr " + lname + ", ptr " + rname + ")\n";
+        }
+    }
+    return "  " + resultName + " = call ptr @csec_bigint_from_i64(i64 0)\n";
+}
+
+def generateLLVMLocalNat(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".ninit." + start;
+    if (initializer >= start) {
+        return "  %" + storageName + " = alloca ptr\n" +
+            generateLLVMExpressionNat(tokens, initializer + 1, end, initName) +
+            "  store ptr " + initName + ", ptr %" + storageName + "\n";
+    }
+    return "  %" + storageName + " = alloca ptr\n" +
+        "  %" + name + ".nzero." + start + " = call ptr @csec_bigint_from_i64(i64 0)\n" +
+        "  store ptr %" + name + ".nzero." + start + ", ptr %" + storageName + "\n";
+}
+
+def llvmF64Value(tokens: String, start: Int, rawEnd: Int): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "0.000000e+00";
+    }
+    if ((tokenKindAt(tokens, start) == kindFloat() or tokenKindAt(tokens, start) == kindInteger()) and end == start + 1) {
+        return tokenTextAt(tokens, start);
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "%" + tokenTextAt(tokens, start) + ".fval." + start;
+    }
+    return "%ftmp";
+}
+
+def generateLLVMLoadF64IfIdentifier(tokens: String, start: Int, rawEnd: Int): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        val name: String = tokenTextAt(tokens, start);
+        val storageName: String = lookupVisibleStorageName(tokens, start, name);
+        return "  %" + name + ".fval." + start + " = load double, ptr %" + storageName + "\n";
+    }
+    return "";
+}
+
+// A vector's named component: x/y/z/w -> element index 0..3, or -1 for any other field.
+def tensorComponentIndex(name: String): Int {
+    return name match {
+        case "x" => 0
+        case "y" => 1
+        case "z" => 2
+        case "w" => 3
+        case _ => 0 - 1
+    };
+}
+
+// Last top-level (depth-0) token whose text equals `word` -- used to find a tensor operator like `inner`
+// that is not one of the single-character arithmetic operators.
+def findTopLevelKeywordOperator(tokens: String, start: Int, rawEnd: Int, word: String): Int {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    var depth: Int = 0;
+    var cursor: Int = start;
+    var found: Int = 0 - 1;
+    while (cursor < end) {
+        if (tokenIs(tokens, cursor, kindOperator(), "(") or tokenIs(tokens, cursor, kindOperator(), "[")) {
+            depth = depth + 1;
+        }
+        else if (tokenIs(tokens, cursor, kindOperator(), ")") or tokenIs(tokens, cursor, kindOperator(), "]")) {
+            depth = depth - 1;
+        }
+        else if (depth == 0 and strEq(tokenTextAt(tokens, cursor), word)) {
+            found = cursor;
+        }
+        cursor = cursor + 1;
+    }
+    return found;
+}
+
+def generateLLVMExpressionF64(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "  " + resultName + " = fadd double 0.000000e+00, 0.000000e+00\n";
+    }
+    if ((tokenKindAt(tokens, start) == kindFloat() or tokenKindAt(tokens, start) == kindInteger()) and end == start + 1) {
+        return "  " + resultName + " = fadd double 0.000000e+00, " + tokenTextAt(tokens, start) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + resultName + " = load double, ptr %" + lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+            "  " + resultName + " = call double @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n";
+    }
+    // Named vector component read  v.x / v.y / v.z / v.w  -> csec_tensor_get(load v, 0..3).
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 3 and
+        tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenKindAt(tokens, start + 2) == kindIdentifier() and
+        tensorComponentIndex(tokenTextAt(tokens, start + 2)) >= 0) {
+        val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+        return "  " + resultName + ".tobj = load ptr, ptr %" + storageName + "\n" +
+            "  " + resultName + " = call double @csec_tensor_get(ptr " + resultName + ".tobj, i64 " +
+            tensorComponentIndex(tokenTextAt(tokens, start + 2)) + ")\n";
+    }
+    // Vector/matrix element read  t[i]  or  t[i, j]  -> csec_tensor_get / csec_tensor_get2.
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "[") and
+        findClosingToken(tokens, start + 1, end, "[", "]") == end - 1) {
+        val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+        val idxStart: Int = start + 2;
+        val idxEnd: Int = end - 1;
+        val comma: Int = findTopLevelOperator(tokens, idxStart, idxEnd, 12);
+        val objLoad: String = "  " + resultName + ".tobj = load ptr, ptr %" + storageName + "\n";
+        if (comma > idxStart) {
+            return objLoad +
+                generateLLVMExpressionI32(tokens, idxStart, comma, resultName + ".ti") +
+                "  " + resultName + ".ti64 = sext i32 " + resultName + ".ti to i64\n" +
+                generateLLVMExpressionI32(tokens, skipTrivia(tokens, comma + 1), idxEnd, resultName + ".tj") +
+                "  " + resultName + ".tj64 = sext i32 " + resultName + ".tj to i64\n" +
+                "  " + resultName + " = call double @csec_tensor_get2(ptr " + resultName + ".tobj, i64 " +
+                resultName + ".ti64, i64 " + resultName + ".tj64)\n";
+        }
+        return objLoad +
+            generateLLVMExpressionI32(tokens, idxStart, idxEnd, resultName + ".tidx") +
+            "  " + resultName + ".tidx64 = sext i32 " + resultName + ".tidx to i64\n" +
+            "  " + resultName + " = call double @csec_tensor_get(ptr " + resultName + ".tobj, i64 " +
+            resultName + ".tidx64)\n";
+    }
+    // Dot product  a inner b  -> csec_tensor_inner (scalar double).
+    val innerPos: Int = findTopLevelKeywordOperator(tokens, start, end, "inner");
+    if (innerPos > start) {
+        return generateLLVMExpressionPtr(tokens, start, innerPos, resultName + ".il") +
+            generateLLVMExpressionPtr(tokens, innerPos + 1, end, resultName + ".ir") +
+            "  " + resultName + " = call double @csec_tensor_inner(ptr " + resultName + ".il, ptr " +
+            resultName + ".ir)\n";
+    }
+    // A fully parenthesized expression -- e.g. `(2.0 * r)` in `m / (2.0 * r)` -- unwraps.
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMExpressionF64(tokens, start + 1, end - 1, resultName);
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val opText: String = tokenTextAt(tokens, op);
+        val mnemonic: String = opText match {
+            case "+" => "fadd"
+            case "-" => "fsub"
+            case "*" => "fmul"
+            case "/" => "fdiv"
+            case _ => ""
+        };
+        if (mnemonic.length > 0) {
+            // Recurse on each operand so nested sub-expressions (parens, chained arithmetic) work,
+            // instead of only leaf literals/identifiers.
+            return generateLLVMExpressionF64(tokens, start, op, resultName + ".fl") +
+                generateLLVMExpressionF64(tokens, op + 1, end, resultName + ".fr") +
+                "  " + resultName + " = " + mnemonic + " double " +
+                resultName + ".fl, " + resultName + ".fr\n";
+        }
+    }
+    return "  " + resultName + " = fadd double 0.000000e+00, 0.000000e+00\n";
+}
+
+// Is this expression a String (a string literal, a String variable/return, or a `+` concatenation)?
+def expressionIsString(tokens: String, rawStart: Int, rawEnd: Int): Boolean {
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) { return false; }
+    if (tokenKindAt(tokens, start) == kindString() and end == start + 1) { return true; }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return expressionIsString(tokens, start + 1, end - 1);
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "String");
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return strEq(lookupFunctionReturnType(tokens, tokenTextAt(tokens, start)), "String");
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator() and strEq(tokenTextAt(tokens, op), "+")) {
+        return expressionIsString(tokens, start, op) or expressionIsString(tokens, op + 1, end);
+    }
+    return false;
+}
+
+// Is this expression a Double (so a comparison / operand should use fcmp / a double temp)?
+def expressionIsDouble(tokens: String, rawStart: Int, rawEnd: Int): Boolean {
+    // A `+` with any String operand is string concatenation, not a Double.
+    if (expressionIsString(tokens, rawStart, rawEnd)) { return false; }
+    val start: Int = skipTrivia(tokens, rawStart);
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) { return false; }
+    if (tokenKindAt(tokens, start) == kindFloat() and end == start + 1) { return true; }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return expressionIsDouble(tokens, start + 1, end - 1);
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "Double");
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 3 and
+        tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tensorComponentIndex(tokenTextAt(tokens, start + 2)) >= 0 and
+        selfhostTensorType(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)))) {
+        return true;
+    }
+    // Vector element read t[i] and dot product `a inner b` are scalar doubles.
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "[") and
+        findClosingToken(tokens, start + 1, end, "[", "]") == end - 1) {
+        return !selfhostIntArray(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)));
+    }
+    if (findTopLevelKeywordOperator(tokens, start, end, "inner") > start) { return true; }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return strEq(lookupFunctionReturnType(tokens, tokenTextAt(tokens, start)), "Double");
+    }
+    val op: Int = expressionTopLevelOperator(tokens, start, end);
+    if (op > start and tokenKindAt(tokens, op) == kindOperator()) {
+        val t: String = tokenTextAt(tokens, op);
+        if (strEq(t, "+") or strEq(t, "-") or strEq(t, "*") or strEq(t, "/")) {
+            return expressionIsDouble(tokens, start, op) or expressionIsDouble(tokens, op + 1, end);
+        }
+    }
+    return false;
+}
+
+// Produce a double-typed operand named `name`, converting an integer sub-expression with sitofp so
+// mixed comparisons like `colPlus >= c` (Double vs Int) work.
+def f64Operand(tokens: String, start: Int, end: Int, name: String): String {
+    if (expressionIsDouble(tokens, start, end)) {
+        return generateLLVMExpressionF64(tokens, start, end, name);
+    }
+    return generateLLVMExpressionI32(tokens, start, end, name + ".i32") +
+        "  " + name + " = sitofp i32 " + name + ".i32 to double\n";
+}
+
+// Map an integer compare op (slt/sle/sgt/sge/eq/ne) to the ordered floating predicate.
+def fcmpPredicate(compareOp: String): String {
+    return compareOp match {
+        case "slt" => "olt"
+        case "sle" => "ole"
+        case "sgt" => "ogt"
+        case "sge" => "oge"
+        case "eq" => "oeq"
+        case "ne" => "one"
+        case _ => "oeq"
+    };
+}
+
+def generateLLVMLocalF64(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".finit." + start;
+    if (initializer >= start) {
+        return "  %" + storageName + " = alloca double\n" +
+            generateLLVMExpressionF64(tokens, initializer + 1, end, initName) +
+            "  store double " + initName + ", ptr %" + storageName + "\n";
+    }
+    return "  %" + storageName + " = alloca double\n" +
+        "  store double 0.000000e+00, ptr %" + storageName + "\n";
+}
+
+def generateLLVMLocalI8(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".cinit." + start;
+    if (initializer >= start) {
+        val exprStart: Int = skipTrivia(tokens, initializer + 1);
+        val exprEnd: Int = trimExpressionEnd(tokens, exprStart, end);
+        if (isByteCast(tokens, exprStart, exprEnd, "Char")) {
+            return "  %" + storageName + " = alloca i8\n" +
+                generateLLVMCharCast(tokens, exprStart, exprEnd, initName) +
+                "  store i8 " + initName + ", ptr %" + storageName + "\n";
+        }
+        if (tokenKindAt(tokens, exprStart) == kindChar() and exprEnd == exprStart + 1) {
+            return "  %" + storageName + " = alloca i8\n" +
+                "  store i8 " + llvmCharI8Value(tokenTextAt(tokens, exprStart)) + ", ptr %" + storageName + "\n";
+        }
+        if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprEnd == exprStart + 1) {
+            val exprStorageName: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+            return "  %" + storageName + " = alloca i8\n" +
+                "  " + initName + " = load i8, ptr %" + exprStorageName + "\n" +
+                "  store i8 " + initName + ", ptr %" + storageName + "\n";
+        }
+        if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprStart + 4 < exprEnd and
+            tokenIs(tokens, exprStart + 1, kindOperator(), ".") and
+            tokenIs(tokens, exprStart + 2, kindIdentifier(), "charAt") and
+            tokenIs(tokens, exprStart + 3, kindOperator(), "(") and
+            findClosingToken(tokens, exprStart + 3, exprEnd, "(", ")") == exprEnd - 1) {
+            val exprStorageName: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+            return "  %" + storageName + " = alloca i8\n" +
+                "  " + initName + ".obj = load ptr, ptr %" + exprStorageName + "\n" +
+                generateLLVMExpressionI32(tokens, exprStart + 4, exprEnd - 1, initName + ".index") +
+                "  " + initName + " = call i8 @csec_string_char_at(ptr " + initName + ".obj, i32 " + initName + ".index)\n" +
+                "  store i8 " + initName + ", ptr %" + storageName + "\n";
+        }
+        if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprStart + 1 < exprEnd and
+            tokenIs(tokens, exprStart + 1, kindOperator(), "(") and
+            findClosingToken(tokens, exprStart + 1, exprEnd, "(", ")") == exprEnd - 1) {
+            return "  %" + storageName + " = alloca i8\n" +
+                generateLLVMCallArgumentLoadsI32(tokens, exprStart + 2, exprEnd - 1, initName) +
+                "  " + initName + " = call i8 @" + llvmRuntimeCallName(tokenTextAt(tokens, exprStart)) + "(" +
+                generateLLVMCallArgumentListI32(tokens, exprStart + 2, exprEnd - 1, initName) + ")\n" +
+                "  store i8 " + initName + ", ptr %" + storageName + "\n";
+        }
+    }
+    return "  %" + storageName + " = alloca i8\n" +
+        "  store i8 0, ptr %" + storageName + "\n";
+}
+
+def generateLLVMAssignmentF64(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val opText: String = tokenTextAt(tokens, op);
+    if (strEq(opText, "=") or strEq(opText, "<-")) {
+        val resultName: String = "%" + name + ".fassign." + start;
+        return generateLLVMExpressionF64(tokens, op + 1, end, resultName) +
+            "  store double " + resultName + ", ptr %" + storageName + "\n";
+    }
+    return "";
+}
+
+def generateLLVMAssignmentPtr(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val exprStart: Int = skipTrivia(tokens, op + 1);
+    val exprEnd: Int = trimExpressionEnd(tokens, exprStart, end);
+    if (selfhostManagedType(lookupVisibleValueType(tokens, start, name))) {
+        val resultName: String = "%" + name + ".passign." + start;
+        return generateLLVMExpressionPtr(tokens, exprStart, exprEnd, resultName) +
+            selfhostScopeStore(storageName, resultName);
+    }
+    if (tokenKindAt(tokens, exprStart) == kindString() and exprEnd == exprStart + 1) {
+        val text: String = tokenTextAt(tokens, exprStart);
+        val byteLength: Int = text.length + 1;
+        return "  %" + name + ".passign." + start + " = getelementptr inbounds [" + byteLength +
+            " x i8], ptr @.str." + exprStart + ", i32 0, i32 0\n" +
+            "  store ptr %" + name + ".passign." + start + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprEnd == exprStart + 1) {
+        val exprStorageName: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+        return "  %" + name + ".passign." + start + " = load ptr, ptr %" + exprStorageName + "\n" +
+            "  store ptr %" + name + ".passign." + start + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprStart + 1 < exprEnd and
+        tokenIs(tokens, exprStart + 1, kindOperator(), "(") and
+        findClosingToken(tokens, exprStart + 1, exprEnd, "(", ")") == exprEnd - 1) {
+        val resultName: String = "%" + name + ".passign." + start;
+        return generateLLVMCallArgumentLoadsI32(tokens, exprStart + 2, exprEnd - 1, resultName) +
+            "  " + resultName + " = call ptr @" + llvmRuntimeCallName(tokenTextAt(tokens, exprStart)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, exprStart + 2, exprEnd - 1, resultName) + ")\n" +
+            "  store ptr " + resultName + ", ptr %" + storageName + "\n";
+    }
+    val concat: Int = expressionTopLevelOperator(tokens, exprStart, exprEnd);
+    if (concat > exprStart and tokenIs(tokens, concat, kindOperator(), "+") and
+        tokenKindAt(tokens, exprStart) == kindIdentifier()) {
+        val resultName: String = "%" + name + ".passign." + start;
+        val rightStart: Int = skipTrivia(tokens, concat + 1);
+        val leftStorage: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+        var rightCode: String = "";
+        if (tokenKindAt(tokens, rightStart) == kindString() and rightStart + 1 == exprEnd) {
+            val rightText: String = tokenTextAt(tokens, rightStart);
+            rightCode = "  " + resultName + ".right = getelementptr inbounds [" + (rightText.length + 1) +
+                " x i8], ptr @.str." + rightStart + ", i32 0, i32 0\n";
+        }
+        else if (tokenKindAt(tokens, rightStart) == kindIdentifier() and rightStart + 1 == exprEnd) {
+            rightCode = "  " + resultName + ".right = load ptr, ptr %" +
+                lookupVisibleStorageName(tokens, rightStart, tokenTextAt(tokens, rightStart)) + "\n";
+        }
+        else if (tokenKindAt(tokens, rightStart) == kindIdentifier() and rightStart + 1 < exprEnd and
+            tokenIs(tokens, rightStart + 1, kindOperator(), "(") and
+            findClosingToken(tokens, rightStart + 1, exprEnd, "(", ")") == exprEnd - 1) {
+            rightCode = generateLLVMCallArgumentLoadsI32(tokens, rightStart + 2, exprEnd - 1, resultName) +
+                "  " + resultName + ".right = call ptr @" + llvmRuntimeCallName(tokenTextAt(tokens, rightStart)) + "(" +
+                generateLLVMCallArgumentListI32(tokens, rightStart + 2, exprEnd - 1, resultName) + ")\n";
+        }
+        if (rightCode.length > 0) {
+            return "  " + resultName + ".left = load ptr, ptr %" + leftStorage + "\n" +
+                rightCode +
+                "  " + resultName + " = call ptr @csec_string_concat(ptr " + resultName + ".left, ptr " + resultName + ".right)\n" +
+                "  store ptr " + resultName + ", ptr %" + storageName + "\n";
+        }
+    }
+    return "";
+}
+
+def generateLLVMAssignmentI8(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val exprStart: Int = skipTrivia(tokens, op + 1);
+    val exprEnd: Int = trimExpressionEnd(tokens, exprStart, end);
+    if (isByteCast(tokens, exprStart, exprEnd, "Char")) {
+        val converted: String = "%" + name + ".cassign." + start;
+        return generateLLVMCharCast(tokens, exprStart, exprEnd, converted) +
+            "  store i8 " + converted + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindChar() and exprEnd == exprStart + 1) {
+        return "  store i8 " + llvmCharI8Value(tokenTextAt(tokens, exprStart)) + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprEnd == exprStart + 1) {
+        val exprStorageName: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+        return "  %" + name + ".cassign." + start + " = load i8, ptr %" + exprStorageName + "\n" +
+            "  store i8 %" + name + ".cassign." + start + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprStart + 4 < exprEnd and
+        tokenIs(tokens, exprStart + 1, kindOperator(), ".") and
+        tokenIs(tokens, exprStart + 2, kindIdentifier(), "charAt") and
+        tokenIs(tokens, exprStart + 3, kindOperator(), "(") and
+        findClosingToken(tokens, exprStart + 3, exprEnd, "(", ")") == exprEnd - 1) {
+        val exprStorageName: String = lookupVisibleStorageName(tokens, exprStart, tokenTextAt(tokens, exprStart));
+        val resultName: String = "%" + name + ".cassign." + start;
+        return "  " + resultName + ".obj = load ptr, ptr %" + exprStorageName + "\n" +
+            generateLLVMExpressionI32(tokens, exprStart + 4, exprEnd - 1, resultName + ".index") +
+            "  " + resultName + " = call i8 @csec_string_char_at(ptr " + resultName + ".obj, i32 " + resultName + ".index)\n" +
+            "  store i8 " + resultName + ", ptr %" + storageName + "\n";
+    }
+    if (tokenKindAt(tokens, exprStart) == kindIdentifier() and exprStart + 1 < exprEnd and
+        tokenIs(tokens, exprStart + 1, kindOperator(), "(") and
+        findClosingToken(tokens, exprStart + 1, exprEnd, "(", ")") == exprEnd - 1) {
+        val resultName: String = "%" + name + ".cassign." + start;
+        return generateLLVMCallArgumentLoadsI32(tokens, exprStart + 2, exprEnd - 1, resultName) +
+            "  " + resultName + " = call i8 @" + llvmRuntimeCallName(tokenTextAt(tokens, exprStart)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, exprStart + 2, exprEnd - 1, resultName) + ")\n" +
+            "  store i8 " + resultName + ", ptr %" + storageName + "\n";
+    }
+    return "";
+}
+
+def generateLLVMAssignmentI32(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val opText: String = tokenTextAt(tokens, op);
+    if (strEq(opText, "=") or strEq(opText, "<-")) {
+        val resultName: String = "%" + name + ".assign." + start;
+        return generateLLVMExpressionI32(tokens, op + 1, end, resultName) +
+            "  store i32 " + resultName + ", ptr %" + storageName + "\n";
+    }
+    val binaryOp: String = opText match {
+        case "%=" => "%"
+        case _ => opText.substring(0, 1)
+    };
+    return "  %" + name + ".old." + start + " = load i32, ptr %" + storageName + "\n" +
+        generateLLVMExpressionI32(tokens, op + 1, end, "%" + name + ".rhs." + start) +
+        "  %" + name + ".next." + start + " = " + irOperatorName(binaryOp) + " i32 %" + name + ".old." + start + ", %" + name + ".rhs." + start + "\n" +
+        "  store i32 %" + name + ".next." + start + ", ptr %" + storageName + "\n";
+}
+
+def generateLLVMAssignmentI64(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val opText: String = tokenTextAt(tokens, op);
+    if (strEq(opText, "=") or strEq(opText, "<-")) {
+        val resultName: String = "%" + name + ".lassign." + start;
+        return generateLLVMExpressionI64(tokens, op + 1, end, resultName) +
+            "  store i64 " + resultName + ", ptr %" + storageName + "\n";
+    }
+    var binaryOp: String = opText.substring(0, 1);
+    if (strEq(opText, "%=")) {
+        binaryOp = "%";
+    }
+    return "  %" + name + ".lold." + start + " = load i64, ptr %" + storageName + "\n" +
+        generateLLVMExpressionI64(tokens, op + 1, end, "%" + name + ".lrhs." + start) +
+        "  %" + name + ".lnext." + start + " = " + irOperatorName(binaryOp) + " i64 %" + name + ".lold." + start + ", %" + name + ".lrhs." + start + "\n" +
+        "  store i64 %" + name + ".lnext." + start + ", ptr %" + storageName + "\n";
+}
+
+def generateLLVMConditionI1(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMConditionI1(tokens, start + 1, end - 1, resultName);
+    }
+    if (tokenIs(tokens, start, kindOperator(), "!")) {
+        val notName: String = resultName + ".not";
+        return generateLLVMConditionI1(tokens, start + 1, end, notName) +
+            "  " + resultName + " = xor i1 " + resultName + ".not, true\n";
+    }
+    val op: Int = findTopLevelOperator(tokens, start, end, 4);
+    if (op > start) {
+        val mnemonic: String = irOperatorName(tokenTextAt(tokens, op));
+        if (mnemonic.startsWith("icmp_")) {
+            val ty = fixedOperand(tokens, start, end);
+            if (ty.length > 0) { return fixedExpression(tokens, start, end, ty, resultName); }
+            val compareOp: String = mnemonic.substring(5, mnemonic.length - 5);
+            if ((strEq(compareOp, "eq") or strEq(compareOp, "ne")) and
+                tokenKindAt(tokens, op + 1) == kindString() and end == op + 2 and
+                llvmExpressionLooksPtr(tokens, start, op)) {
+                var predicate: String = "ne";
+                if (strEq(compareOp, "ne")) { predicate = "eq"; }
+                return generateLLVMExpressionPtr(tokens, start, op, resultName + ".subject") +
+                    generateLLVMExpressionPtr(tokens, op + 1, end, resultName + ".literal") +
+                    "  " + resultName + ".equal = call i32 @csec_string_equals(ptr " + resultName +
+                    ".subject, ptr " + resultName + ".literal)\n" +
+                    "  " + resultName + " = icmp " + predicate + " i32 " + resultName + ".equal, 0\n";
+            }
+            if (tokenKindAt(tokens, start) == kindIdentifier() and
+                tokenKindAt(tokens, op + 1) == kindChar() and end == op + 2) {
+                val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+                return "  " + resultName + ".left.i8 = load i8, ptr %" + storageName + "\n" +
+                    "  " + resultName + " = icmp " + compareOp + " i8 " + resultName +
+                    ".left.i8, " + llvmCharI8Value(tokenTextAt(tokens, op + 1)) + "\n";
+            }
+            if (tokenKindAt(tokens, start) == kindChar() and start + 1 == op and
+                tokenKindAt(tokens, op + 1) == kindIdentifier() and
+                end == op + 2) {
+                val storageName: String = lookupVisibleStorageName(tokens, op + 1, tokenTextAt(tokens, op + 1));
+                return "  " + resultName + ".right.i8 = load i8, ptr %" + storageName + "\n" +
+                    "  " + resultName + " = icmp " + compareOp + " i8 " +
+                    llvmCharI8Value(tokenTextAt(tokens, start)) + ", " + resultName + ".right.i8\n";
+            }
+            if (expressionIsNat(tokens, start, op) or expressionIsNat(tokens, op + 1, end)) {
+                val natL: String = resultName + ".natl";
+                val natR: String = resultName + ".natr";
+                val natCmp: String = resultName + ".natcmp";
+                return natOperandCode(tokens, start, op, natL) +
+                    natOperandCode(tokens, op + 1, end, natR) +
+                    "  " + natCmp + " = call i32 @csec_bigint_cmp(ptr " + natL + ", ptr " + natR + ")\n" +
+                    "  " + resultName + " = icmp " + compareOp + " i32 " + natCmp + ", 0\n";
+            }
+            if (expressionIsDouble(tokens, start, op) or expressionIsDouble(tokens, op + 1, end)) {
+                return f64Operand(tokens, start, op, resultName + ".fl") +
+                    f64Operand(tokens, op + 1, end, resultName + ".fr") +
+                    "  " + resultName + " = fcmp " + fcmpPredicate(compareOp) + " double " +
+                    resultName + ".fl, " + resultName + ".fr\n";
+            }
+            val leftName: String = resultName + ".left.i32";
+            val rightName: String = resultName + ".right.i32";
+            return generateLLVMExpressionI32(tokens, start, op, leftName) +
+                generateLLVMExpressionI32(tokens, op + 1, end, rightName) +
+                "  " + resultName + " = icmp " + compareOp +
+                " i32 " + resultName + ".left.i32, " + resultName + ".right.i32\n";
+        }
+    }
+    if (tokenKindAt(tokens, start) == kindBool() and end == start + 1) {
+        if (strEq(tokenTextAt(tokens, start), "true")) {
+            return "  " + resultName + " = icmp eq i1 true, true\n";
+        }
+        return "  " + resultName + " = icmp eq i1 false, true\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + resultName + " = load i1, ptr %" + lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 4 < end and
+        tokenIs(tokens, start + 1, kindOperator(), ".") and
+        tokenIs(tokens, start + 2, kindIdentifier(), "startsWith") and
+        tokenIs(tokens, start + 3, kindOperator(), "(") and
+        findClosingToken(tokens, start + 3, end, "(", ")") == end - 1) {
+        val storageName: String = lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start));
+        val needleName: String = resultName + ".needle";
+        return "  " + resultName + ".obj = load ptr, ptr %" + storageName + "\n" +
+            generateLLVMCallArgumentLoadI32(tokens, start + 4, end - 1, needleName) +
+            "  " + resultName + ".i32 = call i32 @csec_string_starts_with(ptr " + resultName + ".obj, ptr " + resultName + ".needle)\n" +
+            "  " + resultName + " = icmp ne i32 " + resultName + ".i32, 0\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and start + 1 < end and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == end - 1) {
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, end - 1, resultName) +
+            "  " + resultName + " = call i1 @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, end - 1, resultName) + ")\n";
+    }
+    return "  " + resultName + " = icmp eq i32 0, 0\n";
+}
+
+def generateLLVMExpressionI1(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
+    val end: Int = trimExpressionEnd(tokens, start, rawEnd);
+    if (end <= start) {
+        return "  " + resultName + " = icmp eq i1 false, true\n";
+    }
+    if (tokenIs(tokens, start, kindOperator(), "(") and
+        findClosingToken(tokens, start, end, "(", ")") == end - 1) {
+        return generateLLVMExpressionI1(tokens, start + 1, end - 1, resultName);
+    }
+    if (tokenIs(tokens, start, kindOperator(), "!")) {
+        val notName: String = resultName + ".not";
+        return generateLLVMExpressionI1(tokens, start + 1, end, notName) +
+            "  " + resultName + " = xor i1 " + resultName + ".not, true\n";
+    }
+    if (tokenKindAt(tokens, start) == kindBool() and end == start + 1) {
+        if (strEq(tokenTextAt(tokens, start), "true")) {
+            return "  " + resultName + " = icmp eq i1 true, true\n";
+        }
+        return "  " + resultName + " = icmp eq i1 false, true\n";
+    }
+    if (tokenKindAt(tokens, start) == kindIdentifier() and end == start + 1) {
+        return "  " + resultName + " = load i1, ptr %" + lookupVisibleStorageName(tokens, start, tokenTextAt(tokens, start)) + "\n";
+    }
+    val comparison: Int = findTopLevelOperator(tokens, start, end, 4);
+    if (comparison > start and tokenKindAt(tokens, start) == kindIdentifier() and
+        strEq(tokenTextAt(tokens, start), "csec_token_is") and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == comparison - 1 and
+        tokenKindAt(tokens, comparison + 1) == kindInteger() and end == comparison + 2) {
+        val comma0: Int = findTokenTextInRange(tokens, start + 2, comparison - 1, ",");
+        val comma1: Int = findTokenTextInRange(tokens, comma0 + 1, comparison - 1, ",");
+        val comma2: Int = findTokenTextInRange(tokens, comma1 + 1, comparison - 1, ",");
+        if (comma0 > start + 2 and comma1 > comma0 and comma2 > comma1) {
+            val tokensStorage: String = lookupVisibleStorageName(tokens, start + 2, tokenTextAt(tokens, start + 2));
+            val kindStorage: String = lookupVisibleStorageName(tokens, comma1 + 1, tokenTextAt(tokens, comma1 + 1));
+            val textStorage: String = lookupVisibleStorageName(tokens, comma2 + 1, tokenTextAt(tokens, comma2 + 1));
+            val comparisonName: String = irOperatorName(tokenTextAt(tokens, comparison));
+            val predicate: String = comparisonName.substring(5, comparisonName.length - 5);
+            return "  " + resultName + ".call.arg0 = load ptr, ptr %" + tokensStorage + "\n" +
+                generateLLVMExpressionI32(tokens, comma0 + 1, comma1, resultName + ".call.arg1") +
+                "  " + resultName + ".call.arg2 = load i8, ptr %" + kindStorage + "\n" +
+                "  " + resultName + ".call.arg3 = load ptr, ptr %" + textStorage + "\n" +
+                "  " + resultName + ".call = call i32 @csec_token_is(ptr " + resultName +
+                ".call.arg0, i32 " + resultName + ".call.arg1, i8 " + resultName +
+                ".call.arg2, ptr " + resultName + ".call.arg3)\n" +
+                "  " + resultName + " = icmp " + predicate + " i32 " + resultName + ".call, " +
+                tokenTextAt(tokens, comparison + 1) + "\n";
+        }
+    }
+    if (comparison > start and tokenKindAt(tokens, start) == kindIdentifier() and
+        tokenIs(tokens, start + 1, kindOperator(), "(") and
+        findClosingToken(tokens, start + 1, end, "(", ")") == comparison - 1 and
+        tokenKindAt(tokens, comparison + 1) == kindInteger() and end == comparison + 2) {
+        val comparisonName: String = irOperatorName(tokenTextAt(tokens, comparison));
+        val predicate: String = comparisonName.substring(5, comparisonName.length - 5);
+        return generateLLVMCallArgumentLoadsI32(tokens, start + 2, comparison, resultName + ".call") +
+            "  " + resultName + ".call = call i32 @" + llvmRuntimeCallName(tokenTextAt(tokens, start)) + "(" +
+            generateLLVMCallArgumentListI32(tokens, start + 2, comparison, resultName + ".call") + ")\n" +
+            "  " + resultName + " = icmp " + predicate + " i32 " + resultName + ".call, " +
+            tokenTextAt(tokens, comparison + 1) + "\n";
+    }
+    var op: Int = findTopLevelOperator(tokens, start, end, 2);
+    if (op > start) {
+        val leftName: String = resultName + ".left";
+        val rightName: String = resultName + ".right";
+        return generateLLVMExpressionI1(tokens, start, op, leftName) +
+            generateLLVMExpressionI1(tokens, op + 1, end, rightName) +
+            "  " + resultName + " = or i1 " + resultName + ".left, " + resultName + ".right\n" +
+            "  ; bool operands " + llvmI1Value(tokens, start, op) + ", " +
+            llvmI1Value(tokens, op + 1, end) + "\n";
+    }
+    op = findTopLevelOperator(tokens, start, end, 3);
+    if (op > start) {
+        val leftName: String = resultName + ".left";
+        val rightName: String = resultName + ".right";
+        return generateLLVMExpressionI1(tokens, start, op, leftName) +
+            generateLLVMExpressionI1(tokens, op + 1, end, rightName) +
+            "  " + resultName + " = and i1 " + resultName + ".left, " + resultName + ".right\n" +
+            "  ; bool operands " + llvmI1Value(tokens, start, op) + ", " +
+            llvmI1Value(tokens, op + 1, end) + "\n";
+    }
+    return generateLLVMConditionI1(tokens, start, end, resultName);
+}
+
+def generateLLVMLocalI1(tokens: String, start: Int, end: Int): String {
+    val initializer: Int = findTopLevelOperator(tokens, start, end, 1);
+    val name: String = tokenTextAt(tokens, start + 1);
+    val storageName: String = name + ".addr." + start;
+    val initName: String = "%" + name + ".binit." + start;
+    if (initializer >= start) {
+        return "  %" + storageName + " = alloca i1\n" +
+            generateLLVMExpressionI1(tokens, initializer + 1, end, initName) +
+            "  store i1 " + initName + ", ptr %" + storageName + "\n";
+    }
+    return "  %" + storageName + " = alloca i1\n" +
+        "  store i1 false, ptr %" + storageName + "\n";
+}
+
+def generateLLVMAssignmentI1(tokens: String, start: Int, end: Int): String {
+    val op: Int = findTopLevelOperator(tokens, start, end, 1);
+    if (op <= start or tokenKindAt(tokens, start) != kindIdentifier()) {
+        return "";
+    }
+    val name: String = tokenTextAt(tokens, start);
+    val storageName: String = lookupVisibleStorageName(tokens, start, name);
+    val opText: String = tokenTextAt(tokens, op);
+    if (strEq(opText, "=") or strEq(opText, "<-")) {
+        val resultName: String = "%" + name + ".bassign." + start;
+        return generateLLVMExpressionI1(tokens, op + 1, end, resultName) +
+            "  store i1 " + resultName + ", ptr %" + storageName + "\n";
+    }
+    return "";
+}
+
+def llvmBlockEndsWithTopLevelReturn(tokens: String, bodyStart: Int, bodyEnd: Int): Boolean {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    var result: Boolean = false;
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        if (strEq(statementKind(tokens, cursor), "return")) {
+            result = true;
+        }
+        else {
+            result = false;
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    return result;
+}

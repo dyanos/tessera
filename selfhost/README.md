@@ -56,8 +56,12 @@ The editable implementation is split under `selfhost/src`:
 - `src/lexer.csec`: token kinds, lexical scanning and token access helpers.
 - `src/parser.csec`: parse validation, declaration/statement walking, AST,
   symbol, and type summaries.
-- `src/ir_generator.csec`: textual IR, C execution source, and LLVM text
-  generation.
+- `src/ir_text.csec` handles textual IR and the C execution source.
+- `src/llvm_values.csec` resolves values, storage and call arguments.
+- `src/llvm_expressions.csec` lowers scalar expressions and assignments.
+- `src/llvm_references.csec` lowers tensors, arrays and managed references.
+- `src/llvm_control.csec` handles branches, loops and typed function bodies.
+- `src/ir_generator.csec` emits functions, globals and complete modules.
 - `src/driver.csec`: inspection mode dispatch and file output.
 - `src/bootstrap.csec`: CLI entry point and pass control.
 - `src/compiler.csec`: import-based entry point that pulls the split compiler
@@ -70,6 +74,16 @@ Regenerate the aggregate with:
 ```sh
 powershell -NoProfile -ExecutionPolicy Bypass -File selfhost/assemble_selfhost.ps1
 ```
+
+The assembler takes its source order from the imports in `src/compiler.csec`.
+Keep one local import per line. The generated file uses UTF-8 and LF on every
+platform. To restore split sources from a generated file, use `-SplitExisting`.
+This replaces the imported sources and the entry file.
+
+Run `python tests/check_selfhost_sources.py` to check the aggregate and compare
+native pass order with the self-hosted driver through the System.Compiler bridge.
+Pass the native and stage2 executable paths as two arguments to compare diagnostics,
+exit codes and IR output as well.
 
 The positional `ast` and `symbols` modes run the shared syntax passes from
 Tessera before producing source summaries. They preserve declarations before

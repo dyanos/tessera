@@ -1,0 +1,1108 @@
+def statementMatchPosition(tokens: String, start: Int, end: Int): Int {
+    if (!strEq(statementKind(tokens, start), "expression")) { return -1; }
+    val pos: Int = findTopLevelMatch(tokens, start, end);
+    if (pos <= start or findTopLevelOperator(tokens, start, pos, 1) >= start) { return -1; }
+    return pos;
+}
+
+def generateLLVMMatchStatement(tokens: String, start: Int, matchAt: Int, end: Int, loop: Int): String {
+    val open: Int = findTokenTextInRange(tokens, matchAt + 1, end, "{");
+    val close: Int = findClosingToken(tokens, open, end, "{", "}");
+    val label: String = "match." + matchAt;
+    val subject: String = "%" + label + ".subject";
+    var output: String = generateLLVMExpressionI32(tokens, start, matchAt, subject);
+    var arm: Int = skipTrivia(tokens, open + 1);
+    while (arm < close and tokenIs(tokens, arm, kindKeyword(), "case")) {
+        val pattern: Int = skipTrivia(tokens, arm + 1);
+        val arrow: Int = findTokenTextInRange(tokens, pattern, close, "=>");
+        if (arrow < pattern) { return output; }
+        val first: Int = skipTrivia(tokens, arrow + 1);
+        var next: Int = first;
+        while (next < close and !tokenIs(tokens, next, kindKeyword(), "case")) {
+            if (tokenIs(tokens, next, kindOperator(), "{")) {
+                next = findClosingToken(tokens, next, close, "{", "}");
+                if (next < first) { return output; }
+            }
+            next = next + 1;
+        }
+        val branch: String = label + "." + arm;
+        val fallback: Boolean = strEq(tokenTextAt(tokens, pattern), "_");
+        if (!fallback) {
+            val valueName: String = "%" + branch + ".value";
+            output = output + generateLLVMExpressionI32(tokens, pattern, arrow, valueName) +
+                "  %" + branch + ".test = icmp eq i32 " + subject + ", " + valueName + "\n" +
+                "  br i1 %" + branch + ".test, label %" + branch + ".body, label %" + branch + ".next\n" +
+                branch + ".body:\n";
+        }
+        var bodyStart: Int = first;
+        var bodyEnd: Int = next;
+        if (tokenIs(tokens, first, kindOperator(), "{")) {
+            bodyStart = first + 1;
+            bodyEnd = findClosingToken(tokens, first, next, "{", "}");
+        }
+        output = output + generateLLVMScopedBodyI32(tokens, bodyStart, bodyEnd, loop);
+        if (!llvmBlockEndsWithTopLevelReturn(tokens, bodyStart, bodyEnd)) {
+            output = output + "  br label %" + label + ".end\n";
+        }
+        if (fallback) { return output + label + ".end:\n"; }
+        output = output + branch + ".next:\n";
+        arm = next;
+    }
+    return output + "  br label %" + label + ".end\n" + label + ".end:\n";
+}
+
+def printArgument(tokens: String, start: Int, end: Int, name: String): String {
+    if (findTopLevelOperator(tokens, start, end, 4) > start) {
+        return generateLLVMExpressionI1(tokens, start, end, name + ".bool") +
+            "  " + name + ".wide = zext i1 " + name + ".bool to i64\n" +
+            "  " + name + " = call ptr @csec_to_string_i64(i64 " + name + ".wide)\n";
+    }
+    if (expressionIsDouble(tokens, start, end)) {
+        return generateLLVMExpressionF64(tokens, start, end, name + ".f64") +
+            "  " + name + " = call ptr @csec_to_string_double(double " + name + ".f64)\n";
+    }
+    if (!expressionIsString(tokens, start, end) and
+        (strEq(inferExpressionType(tokens, start, end), "Int") or
+        (start + 1 == end and strEq(lookupVisibleValueType(tokens, start, tokenTextAt(tokens, start)), "Int")))) {
+        return generateLLVMExpressionI32(tokens, start, end, name + ".int") +
+            "  " + name + ".wide = sext i32 " + name + ".int to i64\n" +
+            "  " + name + " = call ptr @csec_to_string_i64(i64 " + name + ".wide)\n";
+    }
+    return generateLLVMExpressionPtr(tokens, start, end, name);
+}
+
+def generateLLVMFlatBodyI32(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    return generateLLVMScopedBodyI32(tokens, bodyStart, bodyEnd, -1);
+}
+
+def generateLLVMScopedBodyI32(tokens: String, bodyStart: Int, bodyEnd: Int, loop: Int): String {
+    val builder: Long = csec_string_builder_new();
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        val matchAt: Int = statementMatchPosition(tokens, cursor, next);
+        if (matchAt > cursor) {
+            csec_string_builder_append(builder, generateLLVMMatchStatement(tokens, cursor, matchAt, next, loop));
+        }
+        else if (loop >= 0 and (tokenIs(tokens, cursor, kindKeyword(), "break") or tokenIs(tokens, cursor, kindKeyword(), "continue"))) {
+            var target: String = "while.end.";
+            if (tokenIs(tokens, loop, kindKeyword(), "for")) {
+                target = "for.end.";
+                if (tokenIs(tokens, cursor, kindKeyword(), "continue")) { target = "for.step."; }
+            }
+            else if (tokenIs(tokens, cursor, kindKeyword(), "continue")) { target = "while.cond."; }
+            csec_string_builder_append(builder, "  br label %" + target + loop + "\nafter.control." + cursor + ":\n");
+            return csec_string_builder_finish(builder);
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            if (strEq(localDeclarationType(tokens, cursor, next), "Int") or
+                strEq(localDeclarationType(tokens, cursor, next), "unknown")) {
+                csec_string_builder_append(builder, generateLLVMLocalI32(tokens, cursor, next));
+            }
+            else if (fixedIntegerIR(localDeclarationType(tokens, cursor, next)).length > 0) {
+                csec_string_builder_append(builder, fixedStore(tokens, cursor, next, localDeclarationType(tokens, cursor, next), true));
+            }
+            else if (booleanType(localDeclarationType(tokens, cursor, next))) {
+                csec_string_builder_append(builder, generateLLVMLocalI1(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Double")) {
+                csec_string_builder_append(builder, generateLLVMLocalF64(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Long")) {
+                csec_string_builder_append(builder, generateLLVMLocalI64(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Char")) {
+                csec_string_builder_append(builder, generateLLVMLocalI8(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Nat")) {
+                csec_string_builder_append(builder, generateLLVMLocalNat(tokens, cursor, next));
+            }
+            else if (strEq(irTypeName(localDeclarationType(tokens, cursor, next)), "ptr")) {
+                csec_string_builder_append(builder, generateLLVMLocalPtr(tokens, cursor, next));
+            }
+        }
+        else if (strEq(kind, "return")) {
+            if (tokenKindAt(tokens, cursor + 1) == kindBool() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  ret i1 " + tokenTextAt(tokens, cursor + 1) + "\n");
+            }
+            else if (tokenKindAt(tokens, cursor + 1) == kindString() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                val text: String = tokenTextAt(tokens, cursor + 1);
+                val byteLength: Int = text.length + 1;
+                val resultName: String = "%ret." + cursor;
+                csec_string_builder_append(builder, "  " + resultName + " = getelementptr inbounds [" + byteLength +
+                    " x i8], ptr @.str." + (cursor + 1) + ", i32 0, i32 0\n" +
+                    "  ret ptr " + resultName + "\n");
+            }
+            else if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                val returnName: String = tokenTextAt(tokens, cursor + 1);
+                val returnType: String = lookupVisibleValueType(tokens, cursor, returnName);
+                val llvmType: String = irTypeName(returnType);
+                val resultName: String = "%ret." + cursor;
+                if (strEq(llvmType, "ptr") or strEq(llvmType, "i8") or strEq(llvmType, "i1") or
+                    strEq(llvmType, "i64") or strEq(llvmType, "double")) {
+                    csec_string_builder_append(builder, "  " + resultName + " = load " + llvmType + ", ptr %" +
+                        lookupVisibleStorageName(tokens, cursor + 1, returnName) + "\n" +
+                        "  ret " + llvmType + " " + resultName + "\n");
+                }
+                else {
+                    csec_string_builder_append(builder, generateLLVMExpressionI32(tokens, cursor + 1, next, resultName) +
+                        "  ret i32 " + resultName + "\n");
+                }
+            }
+            else if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and cursor + 2 < next and
+                tokenIs(tokens, cursor + 2, kindOperator(), "(")) {
+                val callEnd: Int = findClosingToken(tokens, cursor + 2, next, "(", ")");
+                val returnType: String = lookupFunctionReturnType(tokens, tokenTextAt(tokens, cursor + 1));
+                val llvmType: String = irTypeName(returnType);
+                val resultName: String = "%ret." + cursor;
+                if (callEnd > cursor + 2 and (strEq(llvmType, "ptr") or strEq(llvmType, "i8") or
+                    strEq(llvmType, "i1") or strEq(llvmType, "i64") or strEq(llvmType, "double"))) {
+                    csec_string_builder_append(builder, generateLLVMCallArgumentLoadsI32(tokens, cursor + 3, callEnd, resultName) +
+                        "  " + resultName + " = call " + llvmType + " @" +
+                        llvmRuntimeCallName(tokenTextAt(tokens, cursor + 1)) + "(" +
+                        generateLLVMCallArgumentListI32(tokens, cursor + 3, callEnd, resultName) + ")\n" +
+                        "  ret " + llvmType + " " + resultName + "\n");
+                }
+                else {
+                    csec_string_builder_append(builder, generateLLVMExpressionI32(tokens, cursor + 1, next, resultName) +
+                        "  ret i32 " + resultName + "\n");
+                }
+            }
+            else if (expressionIsDouble(tokens, cursor + 1, next)) {
+                val resultName: String = "%ret." + cursor;
+                csec_string_builder_append(builder, generateLLVMExpressionF64(tokens, cursor + 1, next, resultName + ".d") +
+                    "  " + resultName + " = fptosi double " + resultName + ".d to i32\n" +
+                    "  ret i32 " + resultName + "\n");
+            }
+            else if (llvmExpressionLooksPtr(tokens, cursor + 1, next)) {
+                val resultName: String = "%ret." + cursor;
+                csec_string_builder_append(builder, generateLLVMExpressionPtr(tokens, cursor + 1, next, resultName) +
+                    "  ret ptr " + resultName + "\n");
+            }
+            else {
+                val resultName: String = "%ret." + cursor;
+                csec_string_builder_append(builder, generateLLVMExpressionI32(tokens, cursor + 1, next, resultName) +
+                    "  ret i32 " + resultName + "\n");
+            }
+        }
+        else if (strEq(kind, "if")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val thenStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val thenEnd: Int = findClosingToken(tokens, thenStart, next, "{", "}");
+            if (openParen < 0 or closeParen <= openParen or thenStart < 0 or thenEnd <= thenStart) {
+                csec_string_builder_append(builder, "  ; malformed if\n");
+            }
+            else {
+                val labelSeed: String = "" + cursor;
+                val possibleElse: Int = skipTrivia(tokens, thenEnd + 1);
+                val thenBody: String = generateLLVMScopedBodyI32(tokens, thenStart + 1, thenEnd, loop);
+                var thenBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (llvmBlockEndsWithTopLevelReturn(tokens, thenStart + 1, thenEnd)) {
+                    thenBranch = "";
+                }
+                var elseBody: String = "";
+                var elseBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+                    val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+                    if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                        val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
+                        if (elseEnd > elseStart) {
+                            elseBody = generateLLVMScopedBodyI32(tokens, elseStart + 1, elseEnd, loop);
+                            if (llvmBlockEndsWithTopLevelReturn(tokens, elseStart + 1, elseEnd)) {
+                                elseBranch = "";
+                            }
+                        }
+                    }
+                }
+                csec_string_builder_append(builder, generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%cond." + labelSeed) +
+                    "  br i1 %cond." + labelSeed + ", label %if.then." + labelSeed +
+                    ", label %if.else." + labelSeed + "\n" +
+                    "if.then." + labelSeed + ":\n" +
+                    thenBody +
+                    thenBranch +
+                    "if.else." + labelSeed + ":\n" +
+                    elseBody +
+                    elseBranch +
+                    "if.end." + labelSeed + ":\n");
+            }
+        }
+        else if (strEq(kind, "while")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val bodyStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val bodyEnd: Int = findClosingToken(tokens, bodyStart, next, "{", "}");
+            if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+                csec_string_builder_append(builder, "  ; malformed while\n");
+            }
+            else {
+                val labelSeed: String = "" + cursor;
+                val body: String = generateLLVMScopedBodyI32(tokens, bodyStart + 1, bodyEnd, cursor);
+                var continueBranch: String = "  br label %while.cond." + labelSeed + "\n";
+                if (llvmBlockEndsWithTopLevelReturn(tokens, bodyStart + 1, bodyEnd)) {
+                    continueBranch = "";
+                }
+                csec_string_builder_append(builder, "  br label %while.cond." + labelSeed + "\n" +
+                    "while.cond." + labelSeed + ":\n" +
+                    generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%whilecond." + labelSeed) +
+                    "  br i1 %whilecond." + labelSeed + ", label %while.body." + labelSeed +
+                    ", label %while.end." + labelSeed + "\n" +
+                    "while.body." + labelSeed + ":\n" +
+                    body +
+                    continueBranch +
+                    "while.end." + labelSeed + ":\n");
+            }
+        }
+        else if (strEq(kind, "for")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val bodyStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val bodyEnd: Int = findClosingToken(tokens, bodyStart, next, "{", "}");
+            if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+                csec_string_builder_append(builder, "  ; malformed for\n");
+            }
+            else if (tokenKindAt(tokens, openParen + 1) != kindIdentifier()) {
+                csec_string_builder_append(builder, "  ; malformed for iterator\n");
+            }
+            else {
+                val iteratorName: String = tokenTextAt(tokens, openParen + 1);
+                val sourceArrow: Int = findTokenTextInRange(tokens, openParen + 1, closeParen, "<-");
+                if (sourceArrow < 0) {
+                    csec_string_builder_append(builder, "  ; malformed for source\n");
+                }
+                else {
+                    val rangeOp: Int = findTopLevelOperator(tokens, sourceArrow + 1, closeParen, 5);
+                    if (rangeOp <= sourceArrow) {
+                        csec_string_builder_append(builder, "  ; unsupported for source\n");
+                    }
+                    else {
+                        val labelSeed: String = "" + cursor;
+                        var compareOp: String = "slt";
+                        if (strEq(tokenTextAt(tokens, rangeOp), "to") or strEq(tokenTextAt(tokens, rangeOp), "..")) {
+                            compareOp = "sle";
+                        }
+                        val body: String = generateLLVMScopedBodyI32(tokens, bodyStart + 1, bodyEnd, cursor);
+                        var stepBranch: String = "  br label %for.step." + labelSeed + "\nfor.step." + labelSeed + ":\n  %" + iteratorName + ".step." + labelSeed + " = load i32, ptr %" + iteratorName + "\n" +
+                            "  %" + iteratorName + ".next." + labelSeed + " = add i32 %" + iteratorName + ".step." + labelSeed + ", 1\n" +
+                            "  store i32 %" + iteratorName + ".next." + labelSeed + ", ptr %" + iteratorName + "\n" +
+                            "  br label %for.cond." + labelSeed + "\n";
+                        if (llvmBlockEndsWithTopLevelReturn(tokens, bodyStart + 1, bodyEnd)) {
+                            stepBranch = "";
+                        }
+                        csec_string_builder_append(builder, "  %" + iteratorName + " = alloca i32\n" +
+                            generateLLVMExpressionI32(tokens, sourceArrow + 1, rangeOp, "%" + iteratorName + ".start") +
+                            "  store i32 %" + iteratorName + ".start, ptr %" + iteratorName + "\n" +
+                            "  br label %for.cond." + labelSeed + "\n" +
+                            "for.cond." + labelSeed + ":\n" +
+                            "  %" + iteratorName + ".val = load i32, ptr %" + iteratorName + "\n" +
+                            generateLLVMExpressionI32(tokens, rangeOp + 1, closeParen, "%" + iteratorName + ".end") +
+                            "  %forcond." + labelSeed + " = icmp " + compareOp + " i32 %" + iteratorName + ".val, %" + iteratorName + ".end\n" +
+                            "  br i1 %forcond." + labelSeed + ", label %for.body." + labelSeed +
+                            ", label %for.end." + labelSeed + "\n" +
+                            "for.body." + labelSeed + ":\n" +
+                            body +
+                            stepBranch +
+                            "for.end." + labelSeed + ":\n");
+                    }
+                }
+            }
+        }
+        else {
+            if (tokenKindAt(tokens, cursor) == kindIdentifier() and cursor + 1 < next and
+                tokenIs(tokens, cursor + 1, kindOperator(), "(") and
+                (strEq(tokenTextAt(tokens, cursor), "println") or strEq(tokenTextAt(tokens, cursor), "print"))) {
+                // println(expr) / print(expr): render the argument to a string and print it.
+                val callEnd: Int = findClosingToken(tokens, cursor + 1, next, "(", ")");
+                val argStart: Int = skipTrivia(tokens, cursor + 2);
+                val argEnd: Int = trimExpressionEnd(tokens, argStart, callEnd);
+                val strName: String = "%print." + cursor;
+                val argCode: String = printArgument(tokens, argStart, argEnd, strName);
+                var newline: String = "";
+                if (strEq(tokenTextAt(tokens, cursor), "println")) {
+                    newline = "  call void @csec_print_newline()\n";
+                }
+                csec_string_builder_append(builder,
+                    argCode + "  call void @csec_print_string(ptr " + strName + ")\n" + newline);
+            }
+            else if (tokenKindAt(tokens, cursor) == kindIdentifier() and cursor + 1 < next and
+                tokenIs(tokens, cursor + 1, kindOperator(), "(") and
+                strEq(tokenTextAt(tokens, cursor), "csec_string_builder_append")) {
+                val callEnd: Int = findClosingToken(tokens, cursor + 1, next, "(", ")");
+                if (callEnd > cursor + 1) {
+                    val resultName: String = "%append." + cursor;
+                    csec_string_builder_append(builder,
+                        generateLLVMCallArgumentLoadsI32(tokens, cursor + 2, callEnd, resultName) +
+                        "  " + resultName + " = call i32 @csec_string_builder_append(" +
+                        generateLLVMCallArgumentListI32(tokens, cursor + 2, callEnd, resultName) + ")\n");
+                }
+            }
+            else
+            if (tokenKindAt(tokens, cursor) == kindIdentifier() and
+                (tokenIs(tokens, cursor + 1, kindOperator(), "[") or
+                 (tokenIs(tokens, cursor + 1, kindOperator(), ".") and
+                  tensorComponentIndex(tokenTextAt(tokens, cursor + 2)) >= 0))) {
+                csec_string_builder_append(builder, generateTensorElementSet(tokens, cursor, next));
+            }
+            else if (tokenKindAt(tokens, cursor) == kindIdentifier()) {
+                val targetType: String = lookupVisibleValueType(tokens, cursor, tokenTextAt(tokens, cursor));
+                if (fixedIntegerIR(targetType).length > 0) {
+                    csec_string_builder_append(builder, fixedStore(tokens, cursor, next, targetType, false));
+                }
+                else if (booleanType(targetType)) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI1(tokens, cursor, next));
+                }
+                else if (strEq(targetType, "Double")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentF64(tokens, cursor, next));
+                }
+                else if (strEq(targetType, "Long")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI64(tokens, cursor, next));
+                }
+                else if (strEq(targetType, "Char")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI8(tokens, cursor, next));
+                }
+                else if (strEq(irTypeName(targetType), "ptr")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentPtr(tokens, cursor, next));
+                }
+                else {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI32(tokens, cursor, next));
+                }
+            }
+            else {
+                csec_string_builder_append(builder, generateLLVMAssignmentI32(tokens, cursor, next));
+            }
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    return csec_string_builder_finish(builder);
+}
+
+def generateLLVMIfI32(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val thenStart: Int = findStatementBlockStart(tokens, start, end);
+    val thenEnd: Int = findClosingToken(tokens, thenStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or thenStart < 0 or thenEnd <= thenStart) {
+        return "  ; malformed if\n";
+    }
+    val labelSeed: String = "" + start;
+    val possibleElse: Int = skipTrivia(tokens, thenEnd + 1);
+    val thenBody: String = generateLLVMFlatBodyI32(tokens, thenStart + 1, thenEnd);
+    var thenBranch: String = "  br label %if.end." + labelSeed + "\n";
+    if (llvmBlockEndsWithTopLevelReturn(tokens, thenStart + 1, thenEnd)) {
+        thenBranch = "";
+    }
+    var elseBody: String = "";
+    var elseBranch: String = "  br label %if.end." + labelSeed + "\n";
+    if (possibleElse < end and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+        val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+        if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+            elseBody = generateLLVMIfI32(tokens, elseStart, end);
+        }
+        else if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+            val elseEnd: Int = findClosingToken(tokens, elseStart, end, "{", "}");
+            if (elseEnd > elseStart) {
+                elseBody = generateLLVMFlatBodyI32(tokens, elseStart + 1, elseEnd);
+                if (llvmBlockEndsWithTopLevelReturn(tokens, elseStart + 1, elseEnd)) {
+                    elseBranch = "";
+                }
+            }
+        }
+    }
+    return generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%cond." + labelSeed) +
+        "  br i1 %cond." + labelSeed + ", label %if.then." + labelSeed +
+        ", label %if.else." + labelSeed + "\n" +
+        "if.then." + labelSeed + ":\n" +
+        thenBody +
+        thenBranch +
+        "if.else." + labelSeed + ":\n" +
+        elseBody +
+        elseBranch +
+        "if.end." + labelSeed + ":\n";
+}
+
+def generateLLVMWhileI32(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val bodyStart: Int = findStatementBlockStart(tokens, start, end);
+    val bodyEnd: Int = findClosingToken(tokens, bodyStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+        return "  ; malformed while\n";
+    }
+    val labelSeed: String = "" + start;
+    val body: String = generateLLVMScopedBodyI32(tokens, bodyStart + 1, bodyEnd, start);
+    var continueBranch: String = "  br label %while.cond." + labelSeed + "\n";
+    if (llvmBlockEndsWithTopLevelReturn(tokens, bodyStart + 1, bodyEnd)) {
+        continueBranch = "";
+    }
+    return "  br label %while.cond." + labelSeed + "\n" +
+        "while.cond." + labelSeed + ":\n" +
+        generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%whilecond." + labelSeed) +
+        "  br i1 %whilecond." + labelSeed + ", label %while.body." + labelSeed +
+        ", label %while.end." + labelSeed + "\n" +
+        "while.body." + labelSeed + ":\n" +
+        body +
+        continueBranch +
+        "while.end." + labelSeed + ":\n";
+}
+
+def generateLLVMForI32(tokens: String, start: Int, end: Int): String {
+    val openParen: Int = findStatementParenStart(tokens, start, end);
+    val closeParen: Int = findStatementParenEnd(tokens, start, end);
+    val bodyStart: Int = findStatementBlockStart(tokens, start, end);
+    val bodyEnd: Int = findClosingToken(tokens, bodyStart, end, "{", "}");
+    if (openParen < 0 or closeParen <= openParen or bodyStart < 0 or bodyEnd <= bodyStart) {
+        return "  ; malformed for\n";
+    }
+    if (tokenKindAt(tokens, openParen + 1) != kindIdentifier()) {
+        return "  ; malformed for iterator\n";
+    }
+    val iteratorName: String = tokenTextAt(tokens, openParen + 1);
+    val sourceArrow: Int = findTokenTextInRange(tokens, openParen + 1, closeParen, "<-");
+    if (sourceArrow < 0) {
+        return "  ; malformed for source\n";
+    }
+    val rangeOp: Int = findTopLevelOperator(tokens, sourceArrow + 1, closeParen, 5);
+    if (rangeOp <= sourceArrow) {
+        return "  ; unsupported for source\n";
+    }
+    val labelSeed: String = "" + start;
+    var compareOp: String = "slt";
+    if (strEq(tokenTextAt(tokens, rangeOp), "to") or strEq(tokenTextAt(tokens, rangeOp), "..")) {
+        compareOp = "sle";
+    }
+    val body: String = generateLLVMScopedBodyI32(tokens, bodyStart + 1, bodyEnd, start);
+    var stepBranch: String = "  br label %for.step." + labelSeed + "\nfor.step." + labelSeed + ":\n  %" + iteratorName + ".step." + labelSeed + " = load i32, ptr %" + iteratorName + "\n" +
+        "  %" + iteratorName + ".next." + labelSeed + " = add i32 %" + iteratorName + ".step." + labelSeed + ", 1\n" +
+        "  store i32 %" + iteratorName + ".next." + labelSeed + ", ptr %" + iteratorName + "\n" +
+        "  br label %for.cond." + labelSeed + "\n";
+    if (llvmBlockEndsWithTopLevelReturn(tokens, bodyStart + 1, bodyEnd)) {
+        stepBranch = "";
+    }
+    return "  %" + iteratorName + " = alloca i32\n" +
+        generateLLVMExpressionI32(tokens, sourceArrow + 1, rangeOp, "%" + iteratorName + ".start") +
+        "  store i32 %" + iteratorName + ".start, ptr %" + iteratorName + "\n" +
+        "  br label %for.cond." + labelSeed + "\n" +
+        "for.cond." + labelSeed + ":\n" +
+        "  %" + iteratorName + ".val = load i32, ptr %" + iteratorName + "\n" +
+        generateLLVMExpressionI32(tokens, rangeOp + 1, closeParen, "%" + iteratorName + ".end") +
+        "  %forcond." + labelSeed + " = icmp " + compareOp + " i32 %" + iteratorName + ".val, %" + iteratorName + ".end\n" +
+        "  br i1 %forcond." + labelSeed + ", label %for.body." + labelSeed +
+        ", label %for.end." + labelSeed + "\n" +
+        "for.body." + labelSeed + ":\n" +
+        body +
+        stepBranch +
+        "for.end." + labelSeed + ":\n";
+}
+
+def generateLLVMReturnI32(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = bodyStart;
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenIs(tokens, cursor, kindKeyword(), "return")) {
+            if (tokenKindAt(tokens, cursor + 1) == kindInteger() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                return "  ret i32 " + tokenTextAt(tokens, cursor + 1) + "\n";
+            }
+            return generateLLVMExpressionI32(tokens, cursor + 1, advanceStatement(tokens, cursor, bodyEnd), "%ret") +
+                "  ret i32 %ret\n";
+        }
+        cursor = cursor + 1;
+    }
+    return "  ret i32 0\n";
+}
+
+def generateLLVMDottedStatementCall(tokens: String, cursor: Int, next: Int): String {
+    if (tokenIs(tokens, cursor, kindIdentifier(), "System") and
+        tokenIs(tokens, cursor + 1, kindOperator(), ".") and
+        tokenIs(tokens, cursor + 2, kindIdentifier(), "IO") and
+        tokenIs(tokens, cursor + 3, kindOperator(), ".") and
+        tokenIs(tokens, cursor + 4, kindIdentifier(), "File") and
+        tokenIs(tokens, cursor + 5, kindOperator(), ".") and
+        tokenIs(tokens, cursor + 6, kindIdentifier(), "WriteAllText") and
+        tokenIs(tokens, cursor + 7, kindOperator(), "(")) {
+        val callEnd: Int = findClosingToken(tokens, cursor + 7, next, "(", ")");
+        if (callEnd > cursor + 7) {
+            val resultName: String = "%file.write." + cursor;
+            return generateLLVMCallArgumentLoadsI32(tokens, cursor + 8, callEnd, resultName) +
+                "  " + resultName + " = call i32 @csec_file_write_all_text(" +
+                generateLLVMCallArgumentListI32(tokens, cursor + 8, callEnd, resultName) + ")\n";
+        }
+    }
+    if (tokenIs(tokens, cursor, kindIdentifier(), "System") and
+        tokenIs(tokens, cursor + 1, kindOperator(), ".") and
+        tokenIs(tokens, cursor + 2, kindIdentifier(), "Console") and
+        tokenIs(tokens, cursor + 3, kindOperator(), ".") and
+        tokenIs(tokens, cursor + 4, kindIdentifier(), "WriteLine") and
+        tokenIs(tokens, cursor + 5, kindOperator(), "(")) {
+        val callEnd: Int = findClosingToken(tokens, cursor + 5, next, "(", ")");
+        if (callEnd > cursor + 5) {
+            val resultName: String = "%console.write." + cursor;
+            return generateLLVMCallArgumentLoadsI32(tokens, cursor + 6, callEnd, resultName) +
+                "  call void @csec_print_string(" +
+                generateLLVMCallArgumentListI32(tokens, cursor + 6, callEnd, resultName) + ")\n" +
+                "  call void @csec_print_newline()\n";
+        }
+    }
+    return "";
+}
+
+def generateLLVMMainBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    val builder: Long = csec_string_builder_new();
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "value") or strEq(kind, "variable")) {
+            if (strEq(localDeclarationType(tokens, cursor, next), "Int") or
+                strEq(localDeclarationType(tokens, cursor, next), "unknown")) {
+                csec_string_builder_append(builder, generateLLVMLocalI32(tokens, cursor, next));
+            }
+            else if (fixedIntegerIR(localDeclarationType(tokens, cursor, next)).length > 0) {
+                csec_string_builder_append(builder, fixedStore(tokens, cursor, next, localDeclarationType(tokens, cursor, next), true));
+            }
+            else if (booleanType(localDeclarationType(tokens, cursor, next))) {
+                csec_string_builder_append(builder, generateLLVMLocalI1(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Double")) {
+                csec_string_builder_append(builder, generateLLVMLocalF64(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Long")) {
+                csec_string_builder_append(builder, generateLLVMLocalI64(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Char")) {
+                csec_string_builder_append(builder, generateLLVMLocalI8(tokens, cursor, next));
+            }
+            else if (strEq(localDeclarationType(tokens, cursor, next), "Nat")) {
+                csec_string_builder_append(builder, generateLLVMLocalNat(tokens, cursor, next));
+            }
+            else if (strEq(irTypeName(localDeclarationType(tokens, cursor, next)), "ptr")) {
+                csec_string_builder_append(builder, generateLLVMLocalPtr(tokens, cursor, next));
+            }
+        }
+        if (strEq(kind, "return")) {
+            if (tokenKindAt(tokens, cursor + 1) == kindInteger() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  ret i32 " + tokenTextAt(tokens, cursor + 1) + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                val returnName: String = tokenTextAt(tokens, cursor + 1);
+                val returnType: String = lookupVisibleValueType(tokens, cursor, returnName);
+                if (booleanType(returnType)) {
+                    csec_string_builder_append(builder, llvmLoadForValueType(tokens, cursor, returnName, returnType, "%" + returnName + ".ret") +
+                        "  %ret.bool = zext i1 %" + returnName + ".ret to i32\n" + "  ret i32 %ret.bool\n");
+                    return csec_string_builder_finish(builder);
+                }
+                if (strEq(returnType, "Double")) {
+                    csec_string_builder_append(builder, llvmLoadForValueType(tokens, cursor, returnName, returnType, "%" + returnName + ".ret") +
+                        "  %ret.double = fptosi double %" + returnName + ".ret to i32\n" + "  ret i32 %ret.double\n");
+                    return csec_string_builder_finish(builder);
+                }
+                csec_string_builder_append(builder, llvmLoadForValueType(tokens, cursor, returnName, returnType, "%" + returnName + ".ret") +
+                    "  ret i32 %" + returnName + ".ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (expressionIsDouble(tokens, cursor + 1, next)) {
+                csec_string_builder_append(builder, generateLLVMExpressionF64(tokens, cursor + 1, next, "%ret.d") +
+                    "  %ret = fptosi double %ret.d to i32\n  ret i32 %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            csec_string_builder_append(builder, generateLLVMExpressionI32(tokens, cursor + 1, next, "%ret") + "  ret i32 %ret\n");
+            return csec_string_builder_finish(builder);
+        }
+        if (strEq(kind, "if")) {
+            csec_string_builder_append(builder, generateLLVMIfI32(tokens, cursor, next));
+        }
+        if (strEq(kind, "while")) {
+            csec_string_builder_append(builder, generateLLVMWhileI32(tokens, cursor, next));
+        }
+        if (strEq(kind, "for")) {
+            csec_string_builder_append(builder, generateLLVMForI32(tokens, cursor, next));
+        }
+        val matchAt: Int = statementMatchPosition(tokens, cursor, next);
+        if (matchAt > cursor) {
+            csec_string_builder_append(builder, generateLLVMMatchStatement(tokens, cursor, matchAt, next, -1));
+        }
+        else if (!strEq(kind, "value") and !strEq(kind, "variable") and
+            !strEq(kind, "return") and !strEq(kind, "if") and
+            !strEq(kind, "while") and !strEq(kind, "for")) {
+            val statementCall: String = generateLLVMDottedStatementCall(tokens, cursor, next);
+            if (statementCall.length > 0) {
+                csec_string_builder_append(builder, statementCall);
+            }
+            if (statementCall.length == 0 and tokenKindAt(tokens, cursor) == kindIdentifier() and
+                cursor + 1 < next and tokenIs(tokens, cursor + 1, kindOperator(), "(") and
+                (strEq(tokenTextAt(tokens, cursor), "println") or strEq(tokenTextAt(tokens, cursor), "print"))) {
+                // println(expr) / print(expr): render the argument to a string and print it.
+                val callEndP: Int = findClosingToken(tokens, cursor + 1, next, "(", ")");
+                val argStartP: Int = skipTrivia(tokens, cursor + 2);
+                val argEndP: Int = trimExpressionEnd(tokens, argStartP, callEndP);
+                val strNameP: String = "%print." + cursor;
+                val argCodeP: String = printArgument(tokens, argStartP, argEndP, strNameP);
+                var newlineP: String = "";
+                if (strEq(tokenTextAt(tokens, cursor), "println")) {
+                    newlineP = "  call void @csec_print_newline()\n";
+                }
+                csec_string_builder_append(builder,
+                    argCodeP + "  call void @csec_print_string(ptr " + strNameP + ")\n" + newlineP);
+            }
+            else if (statementCall.length == 0 and tokenKindAt(tokens, cursor) == kindIdentifier() and
+                (tokenIs(tokens, cursor + 1, kindOperator(), "[") or
+                 (tokenIs(tokens, cursor + 1, kindOperator(), ".") and
+                  tensorComponentIndex(tokenTextAt(tokens, cursor + 2)) >= 0))) {
+                csec_string_builder_append(builder, generateTensorElementSet(tokens, cursor, next));
+            }
+            else if (statementCall.length == 0 and tokenKindAt(tokens, cursor) == kindIdentifier()) {
+                val targetType: String = lookupVisibleValueType(tokens, cursor, tokenTextAt(tokens, cursor));
+                if (fixedIntegerIR(targetType).length > 0) {
+                    csec_string_builder_append(builder, fixedStore(tokens, cursor, next, targetType, false));
+                }
+                else if (booleanType(targetType)) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI1(tokens, cursor, next));
+                }
+                if (strEq(targetType, "Double")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentF64(tokens, cursor, next));
+                }
+                if (strEq(targetType, "Long")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI64(tokens, cursor, next));
+                }
+                if (strEq(targetType, "Char")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI8(tokens, cursor, next));
+                }
+                if (strEq(irTypeName(targetType), "ptr")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentPtr(tokens, cursor, next));
+                }
+                if (fixedIntegerIR(targetType).length == 0 and !booleanType(targetType) and !strEq(targetType, "Double") and
+                    !strEq(targetType, "Long") and !strEq(targetType, "Char") and
+                    !strEq(irTypeName(targetType), "ptr")) {
+                    csec_string_builder_append(builder, generateLLVMAssignmentI32(tokens, cursor, next));
+                }
+            }
+            if (statementCall.length == 0 and tokenKindAt(tokens, cursor) != kindIdentifier()) {
+                csec_string_builder_append(builder, generateLLVMAssignmentI32(tokens, cursor, next));
+            }
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret i32 0\n");
+    return csec_string_builder_finish(builder);
+}
+
+def fixedParameters(tokens: String, declStart: Int): Boolean {
+    var i = findFunctionParamStart(tokens, declStart);
+    if (i < 0) { return false; }
+    val end = csec_function_param_end(tokens, declStart);
+    while (i < end) {
+        if (tokenIs(tokens, i, kindOperator(), ":")) {
+            val name = tokenTextAt(tokens, i + 1);
+            if (fixedIntegerIR(name).length > 0 or strEq(name, "bool") or strEq(name, "Bool")) { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+def generateLLVMParamList(tokens: String, declStart: Int): String {
+    if (fixedParameters(tokens, declStart)) { return generateLLVMParamListSlow(tokens, declStart); }
+    return csec_function_llvm_param_list(tokens, declStart);
+}
+
+def generateLLVMParamListSlow(tokens: String, declStart: Int): String {
+    val paramStart: Int = findFunctionParamStart(tokens, declStart);
+    if (paramStart < 0) {
+        return "";
+    }
+    val paramEnd: Int = csec_function_param_end(tokens, declStart);
+    if (paramEnd <= paramStart) {
+        return "";
+    }
+    var cursor: Int = paramStart + 1;
+    var output: String = "";
+    var first: Boolean = true;
+    while (cursor < paramEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenKindAt(tokens, cursor) == kindIdentifier()) {
+            var typeName: String = "unknown";
+            if (tokenIs(tokens, cursor + 1, kindOperator(), ":")) {
+                typeName = typeSummary(tokens, cursor + 2, paramEnd);
+            }
+            if (!first) {
+                output = output + ", ";
+            }
+            output = output + irTypeName(typeName) + " %arg." + tokenTextAt(tokens, cursor);
+            first = false;
+        }
+        while (cursor < paramEnd and !tokenIs(tokens, cursor, kindOperator(), ",")) {
+            cursor = cursor + 1;
+        }
+        cursor = cursor + 1;
+    }
+    return output;
+}
+
+def generateLLVMParamAllocas(tokens: String, declStart: Int): String {
+    if (fixedParameters(tokens, declStart)) { return generateLLVMParamAllocasSlow(tokens, declStart); }
+    return csec_function_llvm_param_allocas(tokens, declStart);
+}
+
+def generateLLVMParamAllocasSlow(tokens: String, declStart: Int): String {
+    val paramStart: Int = findFunctionParamStart(tokens, declStart);
+    if (paramStart < 0) {
+        return "";
+    }
+    val paramEnd: Int = findClosingToken(tokens, paramStart, advanceTopLevelDecl(tokens, declStart), "(", ")");
+    if (paramEnd <= paramStart) {
+        return "";
+    }
+    var cursor: Int = paramStart + 1;
+    var output: String = "";
+    while (cursor < paramEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        if (tokenKindAt(tokens, cursor) == kindIdentifier()) {
+            val name: String = tokenTextAt(tokens, cursor);
+            var typeName: String = "unknown";
+            if (tokenIs(tokens, cursor + 1, kindOperator(), ":")) {
+                typeName = typeSummary(tokens, cursor + 2, paramEnd);
+            }
+            val llvmType: String = irTypeName(typeName);
+            output = output +
+                "  %" + name + " = alloca " + llvmType + "\n" +
+                "  store " + llvmType + " %arg." + name + ", ptr %" + name + "\n";
+        }
+        while (cursor < paramEnd and !tokenIs(tokens, cursor, kindOperator(), ",")) {
+            cursor = cursor + 1;
+        }
+        cursor = cursor + 1;
+    }
+    return output;
+}
+
+def generateLLVMBooleanBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "return")) {
+            val resultName: String = csec_llvm_name_with_number("%ret.", cursor);
+            val comparison: Int = findTopLevelOperator(tokens, cursor + 1, next, 4);
+            if (comparison > cursor + 1 and fixedOperand(tokens, cursor + 1, comparison).length == 0 and
+                tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenKindAt(tokens, comparison + 1) == kindInteger()) {
+                val comparisonName: String = irOperatorName(tokenTextAt(tokens, comparison));
+                val predicate: String = comparisonName.substring(5, comparisonName.length - 5);
+                val leftName: String = tokenTextAt(tokens, cursor + 1);
+                val leftStorage: String = lookupVisibleStorageName(tokens, cursor + 1, leftName);
+                csec_string_builder_append(builder, "  " + resultName + ".left.i32 = load i32, ptr %" + leftStorage + "\n" +
+                    "  " + resultName + ".right.i32 = add i32 0, " + tokenTextAt(tokens, comparison + 1) + "\n" +
+                    "  " + resultName + " = icmp " + predicate + " i32 " + resultName + ".left.i32, " +
+                    resultName + ".right.i32\n" + "  ret i1 " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindBool() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, generateLLVMExpressionI1(tokens, cursor + 1, next, resultName) +
+                    "  ret i1 " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  " + resultName + " = load i1, ptr %" +
+                    lookupVisibleStorageName(tokens, cursor + 1, tokenTextAt(tokens, cursor + 1)) + "\n" +
+                    "  ret i1 " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            csec_string_builder_append(builder, generateLLVMExpressionI1(tokens, cursor + 1, next, resultName) +
+                "  ret i1 " + resultName + "\n");
+            return csec_string_builder_finish(builder);
+        }
+        else if (strEq(kind, "if")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val thenStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val thenEnd: Int = findClosingToken(tokens, thenStart, next, "{", "}");
+            if (openParen < 0 or closeParen <= openParen or thenStart < 0 or thenEnd <= thenStart) {
+                csec_string_builder_append(builder, "  ; malformed if\n");
+            }
+            else {
+                val labelSeed: String = "" + cursor;
+                val possibleElse: Int = skipTrivia(tokens, thenEnd + 1);
+                var thenBody: String = "";
+                var thenBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (llvmBlockEndsWithTopLevelReturn(tokens, thenStart + 1, thenEnd)) {
+                    thenBody = generateLLVMBooleanBodyFromRange(tokens, thenStart + 1, thenEnd);
+                    thenBranch = "";
+                }
+                else {
+                    thenBody = generateLLVMFlatBodyI32(tokens, thenStart + 1, thenEnd);
+                }
+                var elseBody: String = "";
+                var elseBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+                    val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+                    if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+                        elseBody = generateLLVMFlatBodyI32(tokens, elseStart, next);
+                    }
+                    else if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                        val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
+                        if (elseEnd > elseStart) {
+                            if (llvmBlockEndsWithTopLevelReturn(tokens, elseStart + 1, elseEnd)) {
+                                elseBody = generateLLVMBooleanBodyFromRange(tokens, elseStart + 1, elseEnd);
+                                elseBranch = "";
+                            }
+                            else {
+                                elseBody = generateLLVMFlatBodyI32(tokens, elseStart + 1, elseEnd);
+                            }
+                        }
+                    }
+                }
+                csec_string_builder_append(builder, generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%cond." + labelSeed) +
+                    "  br i1 %cond." + labelSeed + ", label %if.then." + labelSeed +
+                    ", label %if.else." + labelSeed + "\n" +
+                    "if.then." + labelSeed + ":\n" +
+                    thenBody +
+                    thenBranch +
+                    "if.else." + labelSeed + ":\n" +
+                    elseBody +
+                    elseBranch +
+                    "if.end." + labelSeed + ":\n");
+            }
+        }
+        else {
+            csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret i1 false\n");
+    return csec_string_builder_finish(builder);
+}
+
+def generateLLVMCharBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        if (strEq(statementKind(tokens, cursor), "return")) {
+            if (tokenKindAt(tokens, cursor + 1) == kindChar() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                    csec_string_builder_append(builder, "  ret i8 " + llvmCharI8Value(tokenTextAt(tokens, cursor + 1)) + "\n");
+                    return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  %ret = load i8, ptr %" +
+                    lookupVisibleStorageName(tokens, cursor + 1, tokenTextAt(tokens, cursor + 1)) + "\n" +
+                    "  ret i8 %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and cursor + 2 < next and
+                tokenIs(tokens, cursor + 2, kindOperator(), "(")) {
+                val callEnd: Int = findClosingToken(tokens, cursor + 2, next, "(", ")");
+                if (callEnd > cursor + 2) {
+                    val resultName: String = "%ret." + cursor;
+                    if (isByteCast(tokens, cursor + 1, callEnd + 1, "Char")) {
+                        csec_string_builder_append(builder, generateLLVMCharCast(tokens, cursor + 1, callEnd + 1, resultName) +
+                            "  ret i8 " + resultName + "\n");
+                        return csec_string_builder_finish(builder);
+                    }
+                    csec_string_builder_append(builder, generateLLVMCallArgumentLoadsI32(tokens, cursor + 3, callEnd, resultName) +
+                        "  " + resultName + " = call i8 @" + llvmRuntimeCallName(tokenTextAt(tokens, cursor + 1)) + "(" +
+                        generateLLVMCallArgumentListI32(tokens, cursor + 3, callEnd, resultName) + ")\n" +
+                        "  ret i8 " + resultName + "\n");
+                    return csec_string_builder_finish(builder);
+                }
+            }
+        }
+        csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret i8 0\n");
+    return csec_string_builder_finish(builder);
+}
+
+def generateLLVMDoubleBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        if (strEq(statementKind(tokens, cursor), "return")) {
+            if ((tokenKindAt(tokens, cursor + 1) == kindFloat() or
+                tokenKindAt(tokens, cursor + 1) == kindInteger()) and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, generateLLVMExpressionF64(tokens, cursor + 1, next, "%ret") +
+                    "  ret double %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  %ret = load double, ptr %" +
+                    lookupVisibleStorageName(tokens, cursor + 1, tokenTextAt(tokens, cursor + 1)) + "\n" +
+                    "  ret double %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            csec_string_builder_append(builder, generateLLVMExpressionF64(tokens, cursor + 1, next, "%ret") +
+                "  ret double %ret\n");
+            return csec_string_builder_finish(builder);
+        }
+        csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret double 0.000000e+00\n");
+    return csec_string_builder_finish(builder);
+}
+
+def generateLLVMLongBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        if (strEq(statementKind(tokens, cursor), "return")) {
+            if (tokenKindAt(tokens, cursor + 1) == kindInteger() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, generateLLVMExpressionI64(tokens, cursor + 1, next, "%ret") +
+                    "  ret i64 %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  %ret = load i64, ptr %" +
+                    lookupVisibleStorageName(tokens, cursor + 1, tokenTextAt(tokens, cursor + 1)) + "\n" +
+                    "  ret i64 %ret\n");
+                return csec_string_builder_finish(builder);
+            }
+            csec_string_builder_append(builder, generateLLVMExpressionI64(tokens, cursor + 1, next, "%ret") +
+                "  ret i64 %ret\n");
+            return csec_string_builder_finish(builder);
+        }
+        csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret i64 0\n");
+    return csec_string_builder_finish(builder);
+}
+
+def llvmStringLiteralByteLength(text: String): Int {
+    return csec_llvm_string_literal_byte_length(text);
+}
+
+def generateLLVMPointerBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        val kind: String = statementKind(tokens, cursor);
+        if (strEq(kind, "return")) {
+            val resultName: String = "%ret." + cursor;
+            if (tokenKindAt(tokens, cursor + 1) == kindString() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                val text: String = tokenTextAt(tokens, cursor + 1);
+                val byteLength: Int = llvmStringLiteralByteLength(text);
+                csec_string_builder_append(builder, "  " + resultName + " = getelementptr inbounds [" + byteLength + " x i8], ptr @.str." + (cursor + 1) +
+                    ", i32 0, i32 0\n" +
+                    "  ret ptr " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), "(")) {
+                val callEnd: Int = findClosingToken(tokens, cursor + 2, next, "(", ")");
+                if (callEnd > cursor + 2) {
+                    csec_string_builder_append(builder, generateLLVMExpressionPtr(tokens, cursor + 1, next, resultName) +
+                        "  ret ptr " + resultName + "\n");
+                    return csec_string_builder_finish(builder);
+                }
+            }
+            if (tokenKindAt(tokens, cursor + 1) == kindIdentifier() and
+                tokenIs(tokens, cursor + 2, kindOperator(), ";")) {
+                csec_string_builder_append(builder, "  " + resultName + " = load ptr, ptr %" +
+                    lookupVisibleStorageName(tokens, cursor + 1, tokenTextAt(tokens, cursor + 1)) + "\n" +
+                    "  ret ptr " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            if (expressionIsTensor(tokens, cursor + 1, next) or llvmExpressionLooksPtr(tokens, cursor + 1, next)) {
+                csec_string_builder_append(builder, generateLLVMExpressionPtr(tokens, cursor + 1, next, resultName) +
+                    "  ret ptr " + resultName + "\n");
+                return csec_string_builder_finish(builder);
+            }
+            csec_string_builder_append(builder, "  ret ptr null\n");
+            return csec_string_builder_finish(builder);
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
+            csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        }
+        else if (strEq(kind, "if")) {
+            val openParen: Int = findStatementParenStart(tokens, cursor, next);
+            val closeParen: Int = findStatementParenEnd(tokens, cursor, next);
+            val thenStart: Int = findStatementBlockStart(tokens, cursor, next);
+            val thenEnd: Int = findClosingToken(tokens, thenStart, next, "{", "}");
+            if (openParen < 0 or closeParen <= openParen or thenStart < 0 or thenEnd <= thenStart) {
+                csec_string_builder_append(builder, "  ; malformed if\n");
+            }
+            else {
+                val labelSeed: String = "" + cursor;
+                val possibleElse: Int = skipTrivia(tokens, thenEnd + 1);
+                var thenBody: String = "";
+                var thenBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (llvmBlockEndsWithTopLevelReturn(tokens, thenStart + 1, thenEnd)) {
+                    thenBody = generateLLVMPointerBodyFromRange(tokens, thenStart + 1, thenEnd);
+                    thenBranch = "";
+                }
+                else {
+                    thenBody = generateLLVMFlatBodyI32(tokens, thenStart + 1, thenEnd);
+                }
+                var elseBody: String = "";
+                var elseBranch: String = "  br label %if.end." + labelSeed + "\n";
+                if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
+                    val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
+                    if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                        val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
+                        if (elseEnd > elseStart) {
+                            if (llvmBlockEndsWithTopLevelReturn(tokens, elseStart + 1, elseEnd)) {
+                                elseBody = generateLLVMPointerBodyFromRange(tokens, elseStart + 1, elseEnd);
+                                elseBranch = "";
+                            }
+                            else {
+                                elseBody = generateLLVMFlatBodyI32(tokens, elseStart + 1, elseEnd);
+                            }
+                        }
+                    }
+                }
+                csec_string_builder_append(builder, generateLLVMExpressionI1(tokens, openParen + 1, closeParen, "%cond." + labelSeed) +
+                    "  br i1 %cond." + labelSeed + ", label %if.then." + labelSeed +
+                    ", label %if.else." + labelSeed + "\n" +
+                    "if.then." + labelSeed + ":\n" +
+                    thenBody +
+                    thenBranch +
+                    "if.else." + labelSeed + ":\n" +
+                    elseBody +
+                    elseBranch +
+                    "if.end." + labelSeed + ":\n");
+            }
+        }
+        else {
+            // Expression statements, while/for, element writes and println: let the flat body handle
+            // them (it dispatches assignments by type and knows tensor element-set / println).
+            csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        }
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret ptr null\n");
+    return csec_string_builder_finish(builder);
+}
+
+def generateLLVMVoidBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int): String {
+    var cursor: Int = skipTrivia(tokens, bodyStart);
+    val builder: Long = csec_string_builder_new();
+    while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
+        val next: Int = advanceStatement(tokens, cursor, bodyEnd);
+        if (strEq(statementKind(tokens, cursor), "return")) {
+            csec_string_builder_append(builder, "  ret void\n");
+            return csec_string_builder_finish(builder);
+        }
+        csec_string_builder_append(builder, generateLLVMFlatBodyI32(tokens, cursor, next));
+        cursor = skipTrivia(tokens, next);
+    }
+    csec_string_builder_append(builder, "  ret void\n");
+    return csec_string_builder_finish(builder);
+}

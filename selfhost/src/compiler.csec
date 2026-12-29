@@ -1,5 +1,10 @@
 import "lexer.csec";
 import "parser.csec";
+import "ir_text.csec";
+import "llvm_values.csec";
+import "llvm_expressions.csec";
+import "llvm_references.csec";
+import "llvm_control.csec";
 import "ir_generator.csec";
 import "driver.csec";
 import "bootstrap.csec";

@@ -2339,7 +2339,7 @@ def generateAST(tokens: String): String {
     return output;
 }
 
-// ---- selfhost/src/ir_generator.csec ----
+// ---- selfhost/src/ir_text.csec ----
 external def csec_generate_llvm_module_into(tokens: String, builder: Long): Int;
 external def csec_string_builder_new(): Long;
 external def csec_string_builder_append(builder: Long, text: String): Int;
@@ -2480,7 +2480,10 @@ def generateCBody(tokens: String, bodyStart: Int, bodyEnd: Int, indent: String):
                     val possibleElse: Int = skipTrivia(tokens, closeBrace + 1);
                     if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
                         val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
-                        if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                        if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+                            output = output + indent + "else\n" + generateCBody(tokens, elseStart, next, indent);
+                        }
+                        else if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
                             val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
                             if (elseEnd > elseStart) {
                                 output = output + indent + "else {\n" +
@@ -2508,11 +2511,16 @@ def generateCBody(tokens: String, bodyStart: Int, bodyEnd: Int, indent: String):
                     case _ => " < "
                 };
                 val iteratorName: String = tokenTextAt(tokens, openParen + 1);
-                output = output + indent + "for (int " + iteratorName + " = " +
-                    appendCExpression(tokens, sourceArrow + 1, rangeOp) + "; " +
-                    iteratorName + compareOp + appendCExpression(tokens, rangeOp + 1, closeParen) +
-                    "; " + iteratorName + "++) {\n" +
-                    generateCBody(tokens, blockStart + 1, blockEnd, indent + "    ") +
+                var prefix: String = "tess_range_" + cursor + "_";
+                while (tokens.contains(prefix)) { prefix = prefix + "_"; }
+                output = output + indent + "{\n" +
+                    indent + "    const int " + prefix + "start = " + appendCExpression(tokens, sourceArrow + 1, rangeOp) + ";\n" +
+                    indent + "    const int " + prefix + "end = " + appendCExpression(tokens, rangeOp + 1, closeParen) + ";\n" +
+                    indent + "    for (long long " + prefix + "index = " + prefix + "start; " +
+                    prefix + "index" + compareOp + prefix + "end; " + prefix + "index++) {\n" +
+                    indent + "        const int " + iteratorName + " = (int)" + prefix + "index;\n" +
+                    generateCBody(tokens, blockStart + 1, blockEnd, indent + "        ") +
+                    indent + "    }\n" +
                     indent + "}\n";
             }
             else {
@@ -3049,6 +3057,7 @@ def generateLLVMMainBody(tokens: String): String {
         "  ret i32 " + returnValue + "\n";
 }
 
+// ---- selfhost/src/llvm_values.csec ----
 def llvmCharI8Value(text: String): String {
     if (text.length == 0) { return "0"; }
     val ch: Char = text.charAt(0);
@@ -3677,6 +3686,7 @@ def mapInput(tokens: String, start: Int): String {
     return "0";
 }
 
+// ---- selfhost/src/llvm_expressions.csec ----
 def generateLLVMExpressionI32(tokens: String, start: Int, rawEnd: Int, resultName: String): String {
     val end: Int = trimExpressionEnd(tokens, start, rawEnd);
     if (end == start + 1 and strEq(tokenTextAt(tokens, start), "_")) {
@@ -4822,6 +4832,7 @@ def llvmBlockEndsWithTopLevelReturn(tokens: String, bodyStart: Int, bodyEnd: Int
     return result;
 }
 
+// ---- selfhost/src/llvm_references.csec ----
 // A tensor is a rank-1 vector handle (ptr) backed by the csec_tensor_* runtime. These helpers detect a
 // tensor-typed expression and the element count of a `new Tensor<..>` so the self-host can lower vector
 // construction and component-wise arithmetic to runtime calls.
@@ -5239,6 +5250,7 @@ def llvmExpressionLooksPtr(tokens: String, start: Int, rawEnd: Int): Boolean {
     return false;
 }
 
+// ---- selfhost/src/llvm_control.csec ----
 def statementMatchPosition(tokens: String, start: Int, end: Int): Int {
     if (!strEq(statementKind(tokens, start), "expression")) { return -1; }
     val pos: Int = findTopLevelMatch(tokens, start, end);
@@ -6348,6 +6360,7 @@ def generateLLVMVoidBodyFromRange(tokens: String, bodyStart: Int, bodyEnd: Int):
     return csec_string_builder_finish(builder);
 }
 
+// ---- selfhost/src/ir_generator.csec ----
 def llvmStringLiteralBytes(text: String): String {
     return csec_llvm_string_literal_bytes(text);
 }
@@ -7859,7 +7872,19 @@ def compileSource(source: String, mode: String): String {
     return output;
 }
 
+def writeCompilerOutput(outputPath: String, output: String): Int {
+    if (System.IO.File.WriteAllText(outputPath, output) != 0) {
+        System.Console.WriteLine("error: cannot write " + outputPath);
+        return 1;
+    }
+    return 0;
+}
+
 def compileFile(inputPath: String, outputPath: String, mode: String): Int {
+    if (!System.IO.File.Exists(inputPath)) {
+        System.Console.WriteLine("error: cannot read " + inputPath);
+        return 1;
+    }
     val source: String = csec_expand_imports(inputPath);
     if (source.startsWith("__tess_partial_error !")) { return 1; }
     if (mode.startsWith("tokens")) {
@@ -7869,9 +7894,9 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
             System.Console.WriteLine("compile error");
             return 1;
         }
-        System.IO.File.WriteAllText(outputPath, tokens);
+        val status = writeCompilerOutput(outputPath, tokens);
         csec_token_buffer_release(tokens);
-        return 0;
+        return status;
     }
     val output: String = compileSource(source, mode);
     if (output.startsWith("error:")) {
@@ -7882,8 +7907,7 @@ def compileFile(inputPath: String, outputPath: String, mode: String): Int {
         System.Console.WriteLine("compile error");
         return 1;
     }
-    System.IO.File.WriteAllText(outputPath, output);
-    return 0;
+    return writeCompilerOutput(outputPath, output);
 }
 
 // ---- selfhost/src/bootstrap.csec ----

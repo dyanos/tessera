@@ -778,13 +778,13 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endforeach()
 endif()
 
+file(GLOB SELFHOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/selfhost/src/*.csec")
 function(add_selfhost_compiler target bootstrap)
     set(driver "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_CFG_INTDIR}/${target}-driver${CMAKE_CXX_OUTPUT_EXTENSION}")
     add_custom_command(
         OUTPUT "${driver}"
         COMMAND $<TARGET_FILE:${bootstrap}> --emit-obj selfhost/src/full.csec -o "${driver}"
-        DEPENDS ${bootstrap} selfhost/src/full.csec selfhost/src/driver.csec selfhost/src/compiler.csec selfhost/src/bootstrap.csec
-                selfhost/src/lexer.csec selfhost/src/parser.csec selfhost/src/ir_generator.csec
+        DEPENDS ${bootstrap} ${SELFHOST_SOURCES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         VERBATIM
     )

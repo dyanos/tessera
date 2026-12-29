@@ -42,6 +42,7 @@ def main():
         return not result.returncode
 
     run("check_grammar_coverage.py")
+    run("check_selfhost_sources.py", *pair)
     if args.coverage:
         reports.mkdir(exist_ok=True, parents=True)
         profile = reports / "coverage.profdata"
