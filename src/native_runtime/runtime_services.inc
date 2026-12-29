@@ -422,6 +422,18 @@ char** csec_string_split(const char* value, const char* separator) {
 
 char* csec_string_replace(const char* value, const char* from, const char* to) {
     const char* start = value ? value : "";
+    if (from && from[0] && !from[1] && to && to[0] && !to[1]) {
+        const size_t length = std::strlen(start);
+        auto* output = static_cast<char*>(csecAlloc(length + 1));
+        if (!output) return nullptr;
+        const char needle = *from;
+        const char replacement = *to;
+        for (size_t i = 0; i < length; ++i) {
+            output[i] = start[i] == needle ? replacement : start[i];
+        }
+        output[length] = '\0';
+        return output;
+    }
     std::string result;
     if (from && *from) {
         const size_t width = std::strlen(from);

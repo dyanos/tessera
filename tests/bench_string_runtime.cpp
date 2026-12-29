@@ -2,9 +2,9 @@
 
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace {
@@ -34,14 +34,41 @@ int main() {
         std::strcmp(semanticLower, "az-9") == 0 &&
         std::strcmp(semanticInteger, "-1234567890123456789") == 0 &&
         std::strcmp(semanticDecimal, "1.5") == 0;
-    std::free(semanticTrim);
-    std::free(semanticUpper);
-    std::free(semanticLower);
-    std::free(semanticInteger);
-    std::free(semanticDecimal);
+    csec_free(semanticTrim);
+    csec_free(semanticUpper);
+    csec_free(semanticLower);
+    csec_free(semanticInteger);
+    csec_free(semanticDecimal);
     if (!valid) {
         std::fputs("semantic_check=failed\n", stderr);
         return 1;
+    }
+    struct Replacement {
+        const char* input;
+        const char* from;
+        const char* to;
+        const char* expected;
+    };
+    const Replacement cases[] = {
+        {nullptr, "a", "b", ""},
+        {"abc", nullptr, "x", "abc"},
+        {"abc", "", "x", "abc"},
+        {"aaaaa", "aa", "x", "xxa"},
+        {"aaaaa", "aa", "bc", "bcbca"},
+        {"ab", "b", nullptr, "a"},
+        {"a:b::c:", ":", "/", "a/b//c/"},
+        {"a:b", ":", "::", "a::b"},
+        {"abc", "x", "z", "abc"},
+        {"abc", "a", "a", "abc"},
+        {"\xCE\xB1.\xCE\xB2", ".", "_", "\xCE\xB1_\xCE\xB2"}
+    };
+    for (const auto& sample : cases) {
+        char* result = csec_string_replace(sample.input, sample.from, sample.to);
+        if (!result || result == sample.input || std::strcmp(result, sample.expected) != 0) {
+            std::fputs("replacement_check=failed\n", stderr);
+            return 1;
+        }
+        csec_free(result);
     }
     constexpr int kFragments = 64;
     constexpr int kFragmentBytes = 256;
@@ -58,22 +85,22 @@ int main() {
     volatile size_t checksum = 0;
     const auto chainedMs = elapsedMilliseconds([&] {
         for (int iteration = 0; iteration < kIterations; ++iteration) {
-            char* value = static_cast<char*>(std::malloc(1));
+            char* value = static_cast<char*>(csec_alloc(1));
             value[0] = '\0';
             for (const char* fragment : fragments) {
                 char* next = csec_string_concat(value, fragment);
-                std::free(value);
+                csec_free(value);
                 value = next;
             }
             checksum += std::strlen(value);
-            std::free(value);
+            csec_free(value);
         }
     });
     const auto batchedMs = elapsedMilliseconds([&] {
         for (int iteration = 0; iteration < kIterations; ++iteration) {
             char* value = csec_string_concat_many(fragments.data(), static_cast<long long>(fragments.size()));
             checksum += std::strlen(value);
-            std::free(value);
+            csec_free(value);
         }
     });
     const char* text = "   AlphaBetaGammaDelta   ";
@@ -92,9 +119,9 @@ int main() {
             char* upper = csec_string_to_upper(trimmed);
             char* lower = csec_string_to_lower(upper);
             checksum += std::strlen(lower);
-            std::free(trimmed);
-            std::free(upper);
-            std::free(lower);
+            csec_free(trimmed);
+            csec_free(upper);
+            csec_free(lower);
         }
     });
     const auto formatMs = elapsedMilliseconds([&] {
@@ -102,11 +129,30 @@ int main() {
             char* integer = csec_to_string_i64(1234567890123456789LL);
             char* decimal = csec_to_string_double(1234.25);
             checksum += std::strlen(integer) + std::strlen(decimal);
-            std::free(integer);
-            std::free(decimal);
+            csec_free(integer);
+            csec_free(decimal);
         }
     });
 
+    std::string paths;
+    std::string expected;
+    for (int i = 0; i < 2048; ++i) {
+        paths += "src/native_runtime/runtime_services.inc\n";
+        expected += "src.native_runtime.runtime_services.inc\n";
+    }
+    char* sample = csec_string_replace(paths.c_str(), "/", ".");
+    const bool matches = sample && expected == sample;
+    csec_free(sample);
+    if (!matches) return 1;
+    constexpr int kReplacements = 2000;
+    const auto replaceMs = elapsedMilliseconds([&] {
+        for (int i = 0; i < kReplacements; ++i) {
+            char* normalized = csec_string_replace(paths.c_str(), "/", ".");
+            checksum += static_cast<unsigned char>(normalized[3]);
+            csec_free(normalized);
+        }
+    });
+    std::printf("replace_bytes=%zu iterations=%d replace_ms=%lld\n", paths.size(), kReplacements, replaceMs);
     std::printf("semantic_check=passed\n");
     std::printf("fragments=%d fragment_bytes=%d iterations=%d\n", kFragments, kFragmentBytes, kIterations);
     std::printf("binary_chain_ms=%lld\n", chainedMs);
