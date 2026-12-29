@@ -6,22 +6,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$compilerPath = Join-Path $repoRoot $Compiler
+$compilerPath = if ([System.IO.Path]::IsPathRooted($Compiler)) { $Compiler } else { Join-Path $repoRoot $Compiler }
 $selfhostSource = Join-Path $PSScriptRoot "csec_compiler.csec"
 $inputSource = Join-Path $PSScriptRoot "input.csec"
 $llvmSubsetSource = Join-Path $PSScriptRoot "llvm_subset.csec"
-$binDir = Split-Path -Parent $compilerPath
+$binDir = Join-Path $repoRoot ".worklog/validation/bootstrap"
 $selfhostExe = Join-Path $binDir "csec_selfhost_bootstrap.exe"
-$bootInputLl = Join-Path $PSScriptRoot "boot_input.ll"
-$bootSubsetAst = Join-Path $PSScriptRoot "boot_subset.ast"
-$bootSubsetLl = Join-Path $PSScriptRoot "boot_subset.ll"
+$bootInputLl = Join-Path $binDir "boot_input.ll"
+$bootSubsetAst = Join-Path $binDir "boot_subset.ast"
+$bootSubsetLl = Join-Path $binDir "boot_subset.ll"
 $bootSubsetExe = Join-Path $binDir "csec_selfhost_subset.exe"
 $selfhostSourceRoot = Join-Path $PSScriptRoot "src"
 $selfhostImportEntry = Join-Path $selfhostSourceRoot "compiler.csec"
-$bootParserAst = Join-Path $PSScriptRoot "boot_parser.ast"
-$bootIrgenAst = Join-Path $PSScriptRoot "boot_irgen.ast"
-$bootSelfhostTokenLen = Join-Path $PSScriptRoot "boot_selfhost.tokenlen"
-$bootImportEntryAst = Join-Path $PSScriptRoot "boot_import_entry.ast"
+$bootParserAst = Join-Path $binDir "boot_parser.ast"
+$bootIrgenAst = Join-Path $binDir "boot_irgen.ast"
+$bootSelfhostTokenLen = Join-Path $binDir "boot_selfhost.tokenlen"
+$bootImportEntryAst = Join-Path $binDir "boot_import_entry.ast"
 
 if (-not (Test-Path $compilerPath)) {
     Write-Error "Compiler not found: $compilerPath"
@@ -31,7 +31,7 @@ if (-not (Test-Path $Clang)) {
 }
 $runtimeLibPath = $RuntimeLib
 if ($runtimeLibPath.Length -eq 0) {
-    $runtimeLibPath = Join-Path $binDir "System.Native.lib"
+    $runtimeLibPath = Join-Path (Split-Path -Parent $compilerPath) "System.Native.lib"
 }
 if ($runtimeLibPath.Length -gt 0 -and -not [System.IO.Path]::IsPathRooted($runtimeLibPath)) {
     $runtimeLibPath = Join-Path $repoRoot $runtimeLibPath

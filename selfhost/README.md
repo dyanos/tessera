@@ -121,3 +121,9 @@ installation when testing memory grants.
 On Windows, `verify_selfhost.ps1` checks both the assembled and import-based
 sources. `verify_bootstrap.ps1` also checks inspection output, links the
 second stage with Clang and runs the declaration suite against both stages.
+The scripts keep their IR, ASTs and executables under
+`.worklog/validation/selfhost` and `.worklog/validation/bootstrap` respectively.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File selfhost/verify_bootstrap.ps1 -Compiler x64/Release/tess.exe
+```

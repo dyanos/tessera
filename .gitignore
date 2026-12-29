@@ -36,15 +36,24 @@
 /.vscode
 /csec++/x64/Debug
 /x64/Debug
+/x64/Release/
+/x86/Debug/
+/x86/Release/
 /csec++.vcxproj.filters
 /csec++.vcxproj.user
 /build/
 /build-*/
+/build_runtime/
 /vcpkg_installed/
 *.pdb
 .claude/
 .cr/
 .cache/
+.tess-cache/
+__pycache__/
+/.worklog/validation/
+/.worklog/validation-reports/
+/.worklog/reports/
 
 # CMake build tree (out-of-source)
 build_cmake/

@@ -138,3 +138,8 @@ python tests/compiler_session.py x64/Release/tess.exe
 
 - 같은 PC의 격리된 Release 트리에서 Ninja 작업 4개로 매번 초기화한 전체 빌드와 파일별 재빌드를 각 3회 측정했다. 기준판은 중앙값 162.17초, 타입 검사기 42.26초, 심볼릭 런타임 9.62초였다. 최적화 복구 뒤 전체 빌드가 216.01초로 늘어 MSVC의 tess_passes에만 공통 LLVM 헤더를 미리 컴파일했다.
 - 적용 후 전체 151.10초, 검사기 19.57초, 심볼릭 런타임 3.21초로 세 번 모두 성공했다. CMake에서 끄는 방법도 README에 적었다. 새 Release 디렉터리에서 LLVM 경로를 추가하지 않은 Python으로 System.Native의 780개 심벌을 확인했다.
+
+## 셀프호스트 PowerShell 검증
+
+- 검증 도중 저장소에서 추적하던 .ll 파일을 다시 쓰지 않도록 .worklog/validation 아래에 결과를 격리했다. 빌드 폴더와 검증 캐시의 무시 경로를 맞췄다. selfhost/src/compiler.csec의 import를 검증 기준으로 유지했다.
+- 기존 검사가 요구한 for (int 문자열은 ir_text.csec가 실제로 생성하는 for (long long과 달랐다. 너비에 맞게 기대값을 고친 뒤 verify_bootstrap.ps1이 IR 생성, 부트스트랩 실행, 선언 235건씩의 검사를 통과했다. 추적 파일에 출력이 남지 않았다. 별도 트리에서 build_runtime.bat도 성공했고 Debug DLL의 심벌 780개를 확인했다.

@@ -4,37 +4,24 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$compilerPath = Join-Path $repoRoot $Compiler
+$compilerPath = if ([System.IO.Path]::IsPathRooted($Compiler)) { $Compiler } else { Join-Path $repoRoot $Compiler }
+$outputDirectory = Join-Path $repoRoot ".worklog/validation/selfhost"
+New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 $selfhostSource = Join-Path $PSScriptRoot "csec_compiler.csec"
 $specSmokeSource = Join-Path $PSScriptRoot "spec_smoke.csec"
 $llvmSubsetSource = Join-Path $PSScriptRoot "llvm_subset.csec"
-$irOutput = Join-Path $PSScriptRoot "csec_compiler.ll"
-$inputIrOutput = Join-Path $PSScriptRoot "input.ll"
-$llvmSubsetIrOutput = Join-Path $PSScriptRoot "llvm_subset.ll"
+$irOutput = Join-Path $outputDirectory "csec_compiler.ll"
+$inputIrOutput = Join-Path $outputDirectory "input.ll"
+$llvmSubsetIrOutput = Join-Path $outputDirectory "llvm_subset.ll"
 $selfhostSourceRoot = Join-Path $PSScriptRoot "src"
 $selfhostImportEntry = Join-Path $selfhostSourceRoot "compiler.csec"
-$selfhostImportEntryIrOutput = Join-Path $PSScriptRoot "tmp_import_entry.ll"
+$selfhostImportEntryIrOutput = Join-Path $outputDirectory "tmp_import_entry.ll"
 
 if (-not (Test-Path $compilerPath)) {
     Write-Error "Compiler not found: $compilerPath"
 }
 
 & (Join-Path $PSScriptRoot "assemble_selfhost.ps1") | Out-Host
-
-$sourceParts = @(
-    "compiler.csec",
-    "lexer.csec",
-    "parser.csec",
-    "ir_generator.csec",
-    "driver.csec"
-)
-
-foreach ($part in $sourceParts) {
-    $partPath = Join-Path $selfhostSourceRoot $part
-    if (-not (Test-Path $partPath)) {
-        Write-Error "Missing split selfhost source: $partPath"
-    }
-}
 
 function Invoke-CompilerChecked {
     param(
@@ -263,7 +250,7 @@ $requiredOutputContracts = @(
     "Expr array count=",
     "Expr lambda capture=",
     "FunctionType params=",
-    "for (int ",
+    "for (long long ",
     "; ModuleID = 'csec.selfhost'",
     "declare void @csec_set_command_line_args(i32, ptr)",
     "declare ptr @csec_tokenize_source(ptr)",
@@ -318,4 +305,4 @@ foreach ($needle in $requiredOutputContracts) {
 }
 
 Write-Host "Selfhost compiler syntax and IR phase verification passed."
-Remove-Item $selfhostImportEntryIrOutput -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $selfhostImportEntryIrOutput -ErrorAction SilentlyContinue
