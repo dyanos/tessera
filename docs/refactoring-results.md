@@ -2,7 +2,7 @@
 
 [계획과 평가 기준](refactoring-plan.md) · [측정 절차](compiler-benchmarks.md) · [런타임 호환성](runtime-api.md)
 
-변경 전 기준은 `8225211`이다. 성능 측정과 아래의 전체 검증은 `c07d2bd`에서 진행했다. 문법, 키워드, 파일 확장자와 외부 함수 선언 문법은 유지했다. 호출 대상 선택, 소유권 검사, 매크로 캐시와 중첩 실행의 동작을 수정했다.
+변경 전 기준은 `8225211`이다. 성능 측정은 `c07d2bd`에서 진행했다. 이후 셀프호스트의 독립 IR 생성 경로를 수정하고 `62842ae`에서 다시 검사했다. 문법, 키워드, 파일 확장자와 외부 함수 선언 문법은 유지했다. 호출 대상 선택, 소유권 검사, 매크로 캐시와 중첩 실행의 동작을 수정했다.
 
 ## 사용자가 확인할 변경
 
@@ -13,6 +13,7 @@
 | 연쇄 비교 진단 | 복제된 피연산자의 오류가 잘못된 위치에 표시되거나 반복됐다. | 원본 위치를 유지한다. 같은 위치에서 같은 이름을 찾지 못한 오류는 한 번 보고한다. |
 | 매크로 | 자식 컴파일러에서 추가 라이브러리 경로가 누락되거나 동시에 쓴 캐시가 충돌할 수 있었다. | 자식도 `--lib-path`를 사용한다. 전이 import가 달라지면 다시 컴파일한다. 타입 매크로만 쓰면 디스크 캐시를 만들지 않는다. |
 | 중첩 실행 | 자식이 종료한 뒤 부모의 `commandLineArg`가 자식의 인자 배열을 참조했다. | 실행 범위가 끝나면 부모의 개수와 배열을 복원한다. 새 JIT는 `csec_swap_command_line_args`가 있는 System.Native가 필요하다. |
+| 셀프호스트 C API | `csec_function_return_type_at`의 기본값은 정적 문자열이고 명시한 반환형은 별도 버퍼였다. | `62842ae`부터 `Unit`도 새 버퍼다. C 호출자는 결과를 사용한 후 `csec_free`를 호출한다. [런타임 버전별 해제 방법](runtime-api.md#셀프호스트-ir-생성과-메모리)을 확인한다. |
 | Visual Studio | PC별 LLVM 경로와 별도 소스 목록이 필요했다. | 솔루션은 CMake/Ninja의 `tess-selfhost-stage2` 대상을 빌드한다. x64 Release 실행 경로를 `x64/Release/tess.exe`로 변경한다. [빌드 안내](../README.md#build)를 참고한다. |
 | Windows 부트스트랩 | 설치 에디션에 따라 정적 링크가 실패했다. 생성된 컴파일러에서 한글이 들어간 매크로 캐시 경로가 손상됐다. | 활성 x64 MSVC 도구를 우선 사용한다. `System.Compiler.res`를 같은 빌드의 import 라이브러리와 함께 배포한다. 컴파일러가 다음 단계를 만들 때 UTF-8 설정을 넣고 리소스를 복사한다. |
 | 오브젝트 생성 | 임시 IR을 저장하고 외부 도구를 실행했다. 같은 이름의 임시 파일을 덮어쓸 수 있었다. | `--emit-obj`와 `--emit-exe`는 컴파일러에 연결된 LLVM의 호스트 대상을 사용한다. 특정 버전의 외부 도구가 필요하면 `--emit-ir`로 저장한 뒤 해당 버전의 `llc`로 변환한다. 실행 파일을 만들 때는 여전히 링커가 필요하다. |
@@ -42,6 +43,7 @@ def main(): Int {
 | 런타임 호출 | `call_builtins.cpp`의 내장 함수 152개 중 48개는 인자 변환과 런타임 심벌도 정의한다. `call_platform.cpp`에서 IR을 생성한다. | `tests/coverage/calls_unit.cpp`, `tests/runtime_api.py` |
 | 증명 실행 | `verifier.cpp`의 조건 구성과 `verification_solver.h`의 질의 실행을 분리했다. | `tests/lean_frame*.py`, `tests/test_frame*.py` |
 | 문자열·기호 연산 | 문자열 치환은 `runtime_services.inc`, 기호 연산은 `symbolic_runtime.cpp`에서 빌드한다. 단일 파일 런타임도 지원한다. | `tests/bench_string_runtime.cpp`, `tests/check_build_sources.py` |
+| 셀프호스트의 직접 IR 생성 | `native_runtime/llvm_module.inc`와 `llvm_expressions.inc`에서 수신자와 매개변수를 구분한다. `selfhost_scope.inc`와 `llvm_closure_lifetime.inc`에서 수명과 해제 코드를 관리한다. | `tests/runtime_llvm.py`, `tests/runtime_api.py` |
 | 셀프호스트 | `selfhost/src/compiler.csec`의 import 순서로 조립한다. IR 출력·값·표현식·참조·제어 흐름·모듈 생성을 분리했다. | `tests/check_selfhost_sources.py`, `tests/build_bootstrap_stages.py` |
 
 표의 C++ 파일은 `src` 아래에 있다. 이름이 같은 함수의 선언은 심벌 테이블의 오버로드 키만 순회한다. 선택한 서명은 해당 요청의 선언별로 공유한다. 복제된 AST는 이전 해석 결과를 재사용하지 않는다.
@@ -182,7 +184,7 @@ AOT 행은 System.Compiler의 `link` 패스다. 오브젝트 생성, 외부 링�
 | 드라이버 교차 검증 | 네이티브와 stage2, 네이티브와 stage4 조합에서 각각 생성 문법 1,280건과 선언 235건이 일치했다. stage4 조합에서는 377건 전부를 두 JIT 최적화 수준과 AOT로 비교했다. |
 | 확장 검증 | 6개 드라이버 각각에서 추가 입력 625건, 매크로 확장, 배치 실행과 Z3 사례 7건이 통과했다. |
 | 요청 수명 | C API 연속 요청, 스크립트 엔진, 명령줄과 REPL을 확인했다. Windows 핫 리로드는 네이티브와 stage4에서 각각 20개 시나리오가 통과했다. |
-| 빌드와 런타임 | CMake 컴파일 명령과 컴파일러 소스 92개·런타임 모듈 37개를 대조했다. 클린 MSBuild, 별도 Debug 런타임, 네이티브와 셀프호스트의 정적 실행 파일, 게임 예제 실행을 확인했다. |
+| 빌드와 런타임 | CMake 컴파일 명령과 컴파일러 소스 92개·런타임 모듈 38개를 대조했다. 클린 MSBuild, 별도 Debug 런타임, 네이티브와 셀프호스트의 정적 실행 파일, 게임 예제 실행을 확인했다. |
 | 분기 검사 | clang-cl 22와 LLVM 23으로 별도 빌드했다. CLI 입력 2,784개 중 1,121개를 거부했고, 매크로 확장 2건과 단위 검사를 포함해 [24개 파일의 분기](branch-coverage.md) 12,970개가 모두 실행됐다. |
 | 기타 도구 | Lean 4.19.0 빌드와 Frame·배치 관련 테스트 51건, OpenIDEA 문법과 언어 서버 테스트 35건이 통과했다. |
 
@@ -191,6 +193,22 @@ MSVC와 clang-cl로 만든 Windows DLL의 공개 심벌 780개가 일치했다. 
 Windows에서 일반 MSVC 빌드와 clang-cl 계측 빌드를 분리했다. Z3가 없는 별도 작업 폴더에서는 자동 설정으로 Visual Studio 솔루션과 기본 실행을 검사했고, 증명 검증에는 Z3를 켰다. 한글 매크로 캐시 경로는 `c11752f`의 MSVC 및 Clang 부트스트랩에서도 확인했다.
 
 기준판에서 드러난 세션 옵션 잔류, 지역 클로저와 전역 함수의 이름 충돌, 오버로드 선언 순서 의존성, 한글 경로와 동시 캐시 쓰기 문제는 각각의 회귀 검사에 포함했다.
+
+### 셀프호스트 IR 생성과 메모리
+
+공유 컴파일 패스를 거치지 않고 System.Native의 `csec_generate_llvm_module_into`를 직접 호출했다. [입력 76개와 판별 결과](benchmarks/selfhost-llvm-2026-12-29.json)에 두 판의 생성 상태, LLVM 조립 종료 코드와 IR 해시를 기록했다. 서로 다른 프로세스에서 같은 순서로 입력을 처리하고, 매번 빌더의 결과와 토큰을 해제했다. 표의 메모리 수치는 종료 시점에 `CSEC_LEAK_CHECK=1`이 보고한 런타임 할당에 한정된다.
+
+| 항목 | `d8bf0e2` | `62842ae` |
+|---|---:|---:|
+| 생성과 `llvm-as` 조립 모두 성공 | 54/76 | 76/76 |
+| 생성 오류 | 3 | 0 |
+| 조립 오류 | 21 | 0 |
+| 미해제 블록 | 980 | 0 |
+| 미해제 바이트 | 51,475 | 0 |
+
+생성 실패 시에도 빌더에 쓰인 IR을 검사해 두 오류 항목은 일부 겹친다. 변경 후 MSVC와 clang-cl의 IR 해시는 76개 모두 일치했다. C++ 내부 함수는 문자열 값을 전달하고 공개 API가 호출자에게 넘기는 버퍼만 별도로 만든다. C 연결로 C++ 객체를 반환하던 선언과 작업 폴더의 `selfhost/last_llvm_helper.txt`를 덮어쓰던 코드도 제거했다.
+
+[실행 회귀 검사](../tests/runtime_llvm.py)는 별도의 51개 모듈을 생성해 `--run-ir`로 실행한다. 예를 들어 필드와 인자 이름이 모두 `x`일 때, 필드가 7이고 인자가 3이면 `this.x + x`의 결과는 10이다. 이전에는 인자를 두 번 더해 6이 됐다. 이 검사는 `this`와 `super` 호출, 지역 변수와 함수 인자, 식과 블록 형태의 본문, 8개 반환형의 기본값도 확인한다.
 
 ### 운영체제별 CI
 
