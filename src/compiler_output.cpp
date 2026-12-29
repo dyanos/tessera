@@ -714,6 +714,17 @@ bool writeExecutableToFile(
         }
     }
 
+    const auto compiler = std::find_if(runtimeLibrariesToCopy.begin(), runtimeLibrariesToCopy.end(),
+        [](const auto& path) { return path.filename() == "System.Compiler.dll"; });
+    if (compiler != runtimeLibrariesToCopy.end()) {
+        const auto manifest = compiler->parent_path() / "System.Compiler.res";
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(manifest, ec)) {
+            linkArgs.push_back(quoteCommandArg(manifest.string()));
+            runtimeLibrariesToCopy.push_back(manifest);
+        }
+    }
+
     std::string command;
     for (size_t i = 0; i < linkArgs.size(); ++i) {
         if (i > 0) {

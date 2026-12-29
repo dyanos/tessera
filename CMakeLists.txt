@@ -663,6 +663,14 @@ endfunction()
 add_selfhost_compiler(tess-selfhost tess)
 add_selfhost_compiler(tess-selfhost-stage2 tess-selfhost)
 if(MSVC)
+    set_property(TARGET tess_bootstrap_passes APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/compiler.manifest"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/compiler_manifest.rc")
+    add_custom_command(TARGET tess_bootstrap_passes POST_BUILD
+        COMMAND "${CMAKE_RC_COMPILER}" /nologo /fo
+            "$<TARGET_FILE_DIR:tess_bootstrap_passes>/System.Compiler.res" compiler_manifest.rc
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        VERBATIM)
     foreach(driver tess tess-selfhost tess-selfhost-stage2)
         target_sources(${driver} PRIVATE src/compiler.manifest)
     endforeach()

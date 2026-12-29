@@ -154,7 +154,9 @@ $stage2Ir = Join-Path $binDir "csec_selfhost_stage2.ll"
 $stage2Exe = Join-Path $binDir "csec_selfhost_stage2.exe"
 Invoke-Checked $selfhostExe @($selfhostSource, $stage2Ir, "llvm")
 $passes = Join-Path (Split-Path -Parent $runtimeLibPath) "System.Compiler.lib"
-Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, $passes, "-o", $stage2Exe)
+$manifest = [System.IO.Path]::ChangeExtension($passes, ".res")
+Invoke-Checked $Clang @("-Wno-override-module", $stage2Ir, $runtimeLibPath, $passes,
+    "-Xlinker", $manifest, "-o", $stage2Exe)
 $stage2Subset = Join-Path $binDir "stage2_subset.ll"
 Invoke-Checked $stage2Exe @($llvmSubsetSource, $stage2Subset, "llvm")
 Invoke-Checked $compilerPath @("--run-ir", $stage2Subset) 10

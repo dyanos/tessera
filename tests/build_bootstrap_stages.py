@@ -25,7 +25,7 @@ def check_nested_driver(compiler, output, env, timeout):
         fixture = ROOT / "tests/macros/positive/p2_proc.t"
         subprocess.run([compiler, "--emit-ir", driver, "-o", ir], cwd=folder, env=env, check=True, timeout=timeout)
         for mode, program in [("--run-ir", ir), ("--run", driver)]:
-            child_env = dict(env, CSEC_CACHE=str(folder / ("cache" + mode)))
+            child_env = dict(env, CSEC_CACHE=str(folder / ("cache % \uce90\uc2dc" + mode)))
             marker.unlink(missing_ok=True)
             generated = folder / f"fixture{mode}.ll"
             subprocess.run([compiler, mode, program, "--", fixture, generated, "llvm"], cwd=folder, env=child_env,
@@ -51,7 +51,7 @@ def build(native, clang, output, runtime, timeout):
         raise SystemExit(f"Missing compiler pass library beside {runtime}")
     dependencies = [runtime, passes]
     if os.name == "nt":
-        dependencies.extend([runtime.with_suffix(".dll"), passes.with_suffix(".dll")])
+        dependencies.extend([runtime.with_suffix(".dll"), passes.with_suffix(".dll"), passes.with_suffix(".res")])
 
     def run(*command, expected=0):
         result = subprocess.run(command, cwd=output, env=env, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -85,8 +85,12 @@ def build(native, clang, output, runtime, timeout):
             fresh = Path(placeholder.name)
         try:
             if stage > 1 and clang:
-                rpath = [] if os.name == "nt" else ["-Wl,-rpath," + ("@executable_path" if sys.platform == "darwin" else "$ORIGIN")]
-                run(clang, "-Wno-override-module", ir, runtime, passes, *rpath, "-o", fresh)
+                if os.name == "nt":
+                    link_flags = ["-Xlinker", passes.with_suffix(".res")]
+                else:
+                    origin = "@executable_path" if sys.platform == "darwin" else "$ORIGIN"
+                    link_flags = [f"-Wl,-rpath,{origin}"]
+                run(clang, "-Wno-override-module", ir, runtime, passes, *link_flags, "-o", fresh)
             else:
                 paths = ["--link-path", runtime.parent] if stage == 1 and runtime.parent != native.parent else []
                 run(previous, "--emit-exe", source, "-o", fresh, *paths)
