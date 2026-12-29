@@ -152,20 +152,17 @@ llvm::Value* codegenRuntimeCall(
     for (size_t index = 0; index < count; ++index) {
         const auto& parameter = call.parameters[index];
         auto* value = argValues[index];
-        switch (parameter.kind) {
-        case Kind::String:
+        if (parameter.kind == Kind::String) {
             types.push_back(ptr);
             values.push_back(asCStringPointer(cg, value));
-            break;
-        case Kind::Int:
-            types.push_back(i32);
-            values.push_back(cg.builder.CreateTrunc(coerceMathValueToI64(cg, value), i32, parameter.castName));
-            break;
-        case Kind::Long:
-            types.push_back(i64);
-            values.push_back(coerceMathValueToI64(cg, value));
-            break;
+            continue;
         }
+        auto* integer = coerceMathValueToI64(cg, value);
+        if (parameter.kind == Kind::Int) {
+            integer = cg.builder.CreateTrunc(integer, i32, parameter.castName);
+        }
+        types.push_back(integer->getType());
+        values.push_back(integer);
     }
 
     llvm::Type* output = i32;
@@ -173,8 +170,7 @@ llvm::Value* codegenRuntimeCall(
     case Result::Long: output = i64; break;
     case Result::String: output = ptr; break;
     case Result::VoidToInt: output = llvm::Type::getVoidTy(cg.context); break;
-    case Result::Boolean:
-    case Result::Int: break;
+    default: break;
     }
     auto* fn = getOrCreateRuntimeFunction(cg, call.symbol, output, types);
     if (call.result == Result::VoidToInt) {

@@ -666,7 +666,11 @@ static void substituteTemplateConstants(ASTNode* node,
     }
 }
 
-// Helper: infer concrete type from llvm::Value
+static std::unique_ptr<Type> resolvedReturnType(const FunctionSymbol& symbol) {
+    const auto& signature = dynamic_cast<const FunctionType&>(*symbol.type);
+    return signature.returnType ? signature.returnType->clone() : std::make_unique<UnknownType>();
+}
+
 std::unique_ptr<Type> inferTypeFromLLVM(llvm::Value* val) {
     if (!val) return std::make_unique<UnknownType>();
     llvm::Type* t = val->getType();
@@ -719,8 +723,8 @@ llvm::Value* defaultValueForReturnType(llvm::Type* returnType) {
     return llvm::Constant::getNullValue(returnType);
 }
 
-static llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* specialized,
-                                    const dispatch::Guard& guard, const std::vector<llvm::Value*>& args) {
+llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* specialized,
+                             const dispatch::Guard& guard, const std::vector<llvm::Value*>& args) {
     auto& cg = tessera::currentSession().codegen();
     auto& builder = cg.builder;
     if (guard.argument >= args.size() || !args[guard.argument]->getType()->isIntegerTy(32)) {
@@ -1098,10 +1102,7 @@ llvm::Value* FunctionCallNode::codegen() {
     case Family::DynamicLibrary: return codegenNativeDynamicLibraryCall(functionName, argValues, argTypes);
     case Family::Simulation: return codegenNativeSimulationCall(functionName, argValues);
     case Family::Ode: return codegenBuiltinOdeCall(functionName, argValues);
-    case Family::None:
-    case Family::ScalarMath:
-    case Family::MathFallback:
-        break;
+    default: break;
     }
 
     // Check if the function name refers to a template symbol
@@ -1133,7 +1134,13 @@ llvm::Value* FunctionCallNode::codegen() {
         }
         const auto& concreteTypes = incomplete ? inferred : resolution->templateArguments;
 
-        // Build mangled name
+        auto rememberDeclaredType = [&] {
+            auto declared = getType();
+            if (declared->getKind() == Type::Kind::UNKNOWN) return false;
+            type = std::move(declared);
+            return true;
+        };
+
         std::string mangledName = functionName;
         for (auto& ct : concreteTypes) {
             mangledName += "$" + templateArgumentName(ct.get());
@@ -1151,8 +1158,8 @@ llvm::Value* FunctionCallNode::codegen() {
             if (funcType && funcType->returnType) {
                 type = funcType->returnType->clone();
             }
-            else if (auto declared = getType(); declared && declared->getKind() != Type::Kind::UNKNOWN) {
-                type = std::move(declared);
+            else {
+                rememberDeclaredType();
             }
             return result;
         }
@@ -1210,11 +1217,7 @@ llvm::Value* FunctionCallNode::codegen() {
 
         llvm::Value* result = createCallWithAdjustedArgs(function, argValues);
 
-        // The declared return type when the template states it (a String, or a type parameter).
-        if (auto declared = getType(); declared && declared->getKind() != Type::Kind::UNKNOWN) {
-            type = std::move(declared);
-            return result;
-        }
+        if (rememberDeclaredType()) return result;
         // Infer return type
         if (function->getReturnType()->isIntegerTy(32)) {
             type = std::make_unique<BasicType>("Int");
@@ -1233,14 +1236,13 @@ llvm::Value* FunctionCallNode::codegen() {
 
     auto* functionSymbol = resolution ? selected : cg.symbolTable.lookupFunction(functionName, argTypes);
     if (functionSymbol) {
-        const auto* funcType = dynamic_cast<const FunctionType*>(functionSymbol->type.get());
         auto* function = functionSymbol->function;
-        if (!funcType || !function) {
+        if (!function) {
             cg.error("Invalid function '", functionName, "'");
             return nullptr;
         }
         llvm::Value* result = createCallWithAdjustedArgs(function, argValues, dispatch::decision(this));
-        type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
+        type = resolvedReturnType(*functionSymbol);
         return result;
     }
     else if (auto* callableSymbol = cg.symbolTable.lookup(functionName)) {
@@ -1471,12 +1473,5 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
         return std::make_unique<UnknownType>();
     }
 
-    auto* functionSymbol = functionSymbolOpt;
-
-    auto* funcType = dynamic_cast<FunctionType*>(functionSymbol->type.get());
-    if (funcType && funcType->returnType) {
-        return funcType->returnType->clone();
-    }
-
-    return std::make_unique<UnknownType>();
+    return resolvedReturnType(*functionSymbolOpt);
 }

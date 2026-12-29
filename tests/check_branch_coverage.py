@@ -10,12 +10,12 @@ SOURCES = ("lexer number_literal identifier_utf8 interpolation parser Expression
            "macro_expander macro_proc LatexMathEqParser").split()
 
 
-BACKEND = ("type_checker", "codegen", "BlockNode", "BinaryExpressionNode", "FunctionCallNode", "call_builtins", "call_resolution", "call_platform",
+BACKEND = ("type_checker", "ownership_flow", "codegen", "BlockNode", "BinaryExpressionNode", "FunctionCallNode", "call_builtins", "call_resolution", "call_platform",
            "IfStatementNode", "MatchExpressionNode", "ReturnStatementNode")
 
 
 def source_path(name):
-    return ROOT / "src" / (name + (".h" if name in {"number_literal", "identifier_utf8", "interpolation"} else ".cpp"))
+    return ROOT / "src" / (name + (".h" if name in {"number_literal", "identifier_utf8", "interpolation", "ownership_flow"} else ".cpp"))
 
 
 def main():
@@ -25,8 +25,12 @@ def main():
     parser.add_argument("--llvm-cov", default="llvm-cov")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--max-missed", type=int)
-    parser.add_argument("--sources", nargs="+", default=SOURCES)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--sources", nargs="+", default=SOURCES)
+    scope.add_argument("--include-backend", action="store_true", help="check all tracked front-end and backend sources")
     args = parser.parse_args()
+    if args.include_backend:
+        args.sources = [*SOURCES, *BACKEND]
     if len(args.sources) != len(set(args.sources)):
         parser.error("Each source may be specified only once")
     cmd = [args.llvm_cov, "show", args.binary, "-instr-profile=" + str(args.profile),

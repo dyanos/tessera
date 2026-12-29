@@ -3,7 +3,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from check_branch_coverage import BACKEND, SOURCES
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,7 +53,7 @@ def main():
                     "--max-missed", "0")
             limit = [] if args.max_missed is None else ["--max-missed", str(args.max_missed)]
             run("check_branch_coverage.py", binary, profile, "--report", reports / "branches.json",
-                "--sources", *SOURCES, *BACKEND, *limit)
+                "--include-backend", *limit)
     stages = []
     if args.bootstrap:
         for stage in range(1, 5):

@@ -91,6 +91,7 @@ void initializers() {
         binding(basic(target), basic(target), true);
         if (target != "String") binding(basic(target), basic("String"), false);
     }
+    binding(basic("Int"), basic("Any"), true);
     binding(basic("Boolean"), basic("Bool"), true);
     binding(basic("Bool"), basic("Boolean"), true);
     for (auto target : {"Double", "Real", "Nat", "Integer", "Long", "Natural"})

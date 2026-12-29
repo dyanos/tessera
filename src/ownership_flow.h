@@ -40,17 +40,19 @@ public:
         }
     }
 
-    template<class Scopes, class Report>
-    void checkRepeatedMoves(const Scopes& scopes, const ASTNode* body, const char* location, Report report) const {
-        if (available.empty() || statementLeavesLoop(body, false)) return;
+    template<class Scopes>
+    std::vector<std::string> repeatedMoveErrors(const Scopes& scopes, const ASTNode* body, const char* location) const {
+        std::vector<std::string> errors;
+        if (available.empty() || statementLeavesLoop(body, false)) return errors;
         for (const auto& [scope, name] : available) {
             if (scope >= scopes.size()) continue;
             const auto binding = scopes[scope].find(name);
             if (binding != scopes[scope].end() && binding->second.moved) {
-                report("Type error: '" + name + "' is moved inside a " + location +
-                       " and would be moved again on the next iteration");
+                errors.push_back("Type error: '" + name + "' is moved inside a " + location +
+                                 " and would be moved again on the next iteration");
             }
         }
+        return errors;
     }
 };
 }

@@ -7,8 +7,13 @@
 #include "IdentifierNode.h"
 #include "codegen.h"
 #include "intrinsics.h"
+#include "dispatch.h"
+#include "lexer.h"
+#include "parser.h"
+#include "ProgramNode.h"
 #include <llvm/IR/Verifier.h>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 
 namespace {
@@ -184,6 +189,23 @@ void nativeEdges(CodeGenerator& cg) {
                 errors.text.str().find("tcpConnect(host, port) requires two arguments") != std::string::npos,
                 "network argument count");
     }
+    {
+        Diagnostics errors;
+        auto four = connect;
+        four.display = "host, port, timeout, attempts";
+        four.parameters.resize(4, connect.parameters.back());
+        require(!codegenRuntimeCall("retryConnect", four, {ptr, num}) &&
+                errors.text.str().find("requires 4 arguments") != std::string::npos, "long runtime signature");
+    }
+    {
+        auto* promoted = llvm::ConstantFP::get(b.getDoubleTy(), 1.25);
+        call_resolution::Types declared;
+        declared.push_back(std::make_unique<BasicType>("Float"));
+        codegenNativeIOCall("print", {promoted}, declared);
+        auto* print = llvm::dyn_cast<llvm::CallInst>(&*std::prev(b.GetInsertPoint()));
+        require(print && print->getCalledFunction()->getName() == "csec_print_double" &&
+                print->getArgOperand(0) == promoted, "promoted Float uses the Double ABI");
+    }
     require(!codegenNativeIOCall("print", {num}, {}), "untyped printing");
     types.clear();
     types.push_back(std::make_unique<BasicType>("ui32"));
@@ -198,6 +220,109 @@ void nativeEdges(CodeGenerator& cg) {
     require(codegenBuiltinOdeCall("integral", {integrand, b.getInt32(0), num, b.getInt64(8)})->getType()->isDoubleTy(), "integral");
     emitAxisCheck(cg, "fixed", {{0, 0}, {0, 1}, 4, "axis"}, {ptr});
     b.CreateRetVoid();
+}
+
+void checkDispatchBorrow() {
+    for (bool eligible : {false, true}) {
+        tessera::CompilerSession session;
+        dispatch::options().experimental = true;
+        auto tokens = Lexer(std::string(
+            "external def retainTensor(a: &Tensor<Float, 2>): Int;\n"
+            "[@Dispatch] def copyTensor(a: &Tensor<Float, 2>, n: Int): Tensor<Float, 2> = clone(a)\n"
+            "[@Specialize(copyTensor, 1)] def saveTensor(a: &Tensor<Float, 2>, n: Int): Tensor<Float, 2>\n"
+            "requires n == 2 { retainTensor(&a); return clone(a); }\n"
+            "def main(): Int { val local = Tensor<Float, 2>(); val out = copyTensor(&local, ") +
+            (eligible ? "2" : "1") + "); return 0; }").tokenize();
+        auto root = Parser(tokens).parse();
+        require(dispatch::prepare(root.get(), ""), "register tensor specialization");
+        Diagnostics diagnostics;
+        TypeChecker checker;
+        root->accept(checker);
+        require(checker.hasErrors() == eligible && (!eligible ||
+                diagnostics.text.str().find("a stack Tensor cannot escape") != std::string::npos),
+                "reject escaping stack tensor only for an eligible specialization: " + diagnostics.text.str());
+    }
+}
+
+void checkDispatch() {
+    tessera::CompilerSession session;
+    auto& cg = session.codegen();
+    auto& b = cg.builder;
+    auto tokens = Lexer(
+        "[@Dispatch] def guarded(n: Int): Int = n\n"
+        "[@Specialize(guarded, 1)] def positive(n: Int): Int requires n > 0 { return n; }\n").tokenize();
+    auto root = Parser(tokens).parse();
+    dispatch::options().experimental = true;
+    dispatch::options().runtime = true;
+    require(dispatch::prepare(root.get(), ""), "register guarded specialization");
+    auto& declarations = static_cast<ProgramNode&>(*root).statements;
+    auto& general = static_cast<FunctionDeclarationNode&>(*declarations.at(0));
+    auto& fast = static_cast<FunctionDeclarationNode&>(*declarations.at(1));
+    auto* ordinary = general.declarePrototype();
+    require(ordinary != nullptr, "general dispatch prototype");
+    auto* caller = llvm::Function::Create(ordinary->getFunctionType(), llvm::Function::ExternalLinkage,
+                                          "checkedDispatch", cg.module.get());
+    b.SetInsertPoint(llvm::BasicBlock::Create(cg.context, "entry", caller));
+    auto* input = caller->getArg(0);
+    FunctionCallNode dynamic, direct;
+    dynamic.functionName = direct.functionName = general.name;
+    dynamic.arguments.push_back(std::make_unique<Argument>(input, "Int"));
+    direct.arguments.push_back(std::make_unique<ValueNode>("7", TokenType::INTEGER_LITERAL));
+    dispatch::bind(dynamic, &general);
+    dispatch::bind(direct, &general);
+    require(dispatch::finish(false), "resolve static and runtime dispatch");
+    auto rejectTarget = [&]() {
+        Diagnostics diagnostics;
+        require(!dynamic.codegen() && diagnostics.text.str().find("Invalid dispatch target 'positive'") != std::string::npos,
+                "reject missing or incompatible specialization");
+    };
+    rejectTarget();
+    auto target = std::make_unique<FunctionSymbol>(fast.name, fast.getType(), nullptr, false, SymbolType::FUNCTION);
+    auto* selected = target.get();
+    require(cg.symbolTable.addSymbol(fast.name, std::move(target)), "register specialization signature");
+    rejectTarget();
+    selected->function = cg.mainFunction;
+    rejectTarget();
+    auto* specialized = llvm::Function::Create(ordinary->getFunctionType(), llvm::Function::ExternalLinkage,
+                                               fast.name, cg.module.get());
+    selected->function = specialized;
+    auto* call = llvm::dyn_cast_or_null<llvm::CallInst>(direct.codegen());
+    require(call && call->getCalledFunction() == specialized, "constant selects specialization directly");
+    auto* result = llvm::dyn_cast_or_null<llvm::PHINode>(dynamic.codegen());
+    require(result && result->getNumIncomingValues() == 2, "runtime dispatch merges both values");
+    for (unsigned i = 0; i < 2; ++i) {
+        auto* branch = llvm::dyn_cast<llvm::CallInst>(result->getIncomingValue(i));
+        require(branch && branch->getCalledFunction() == (i == 0 ? specialized : ordinary) &&
+                branch->getArgOperand(0) == input, "guard routes the original argument");
+    }
+    using Cmp = llvm::CmpInst;
+    for (auto [op, predicate] : std::vector<std::pair<std::string, Cmp::Predicate>>{
+            {"==", Cmp::ICMP_EQ}, {"!=", Cmp::ICMP_NE}, {"<", Cmp::ICMP_SLT},
+            {"<=", Cmp::ICMP_SLE}, {">", Cmp::ICMP_SGT}, {">=", Cmp::ICMP_SGE}}) {
+        auto* entry = b.GetInsertBlock();
+        require(call_ir::emitGuardedCall(ordinary, specialized, {0, op, -3}, {input}), "comparison " + op);
+        auto* comparison = llvm::dyn_cast<llvm::ICmpInst>(entry->getTerminator()->getOperand(0));
+        require(comparison && comparison->getPredicate() == predicate && comparison->getOperand(0) == input &&
+                comparison->getOperand(1) == b.getInt32(-3), "signed dispatch comparison " + op);
+    }
+    auto action = [&](const char* name) {
+        return llvm::Function::Create(llvm::FunctionType::get(b.getVoidTy(), {b.getInt32Ty()}, false),
+                                      llvm::Function::ExternalLinkage, name, cg.module.get());
+    };
+    auto* before = b.GetInsertBlock();
+    require(!call_ir::emitGuardedCall(action("slowAction"), action("fastAction"), {0, "!=", 0}, {input}) &&
+            b.GetInsertBlock() != before && b.GetInsertBlock()->empty(), "void dispatch needs no phi");
+    for (auto guard : std::vector<dispatch::Guard>{{1, "==", 0}, {0, "==", 0}, {0, "+", 0}}) {
+        Diagnostics diagnostics;
+        auto* value = guard.argument == 0 && guard.op == "==" ? b.getInt64(0) : static_cast<llvm::Value*>(input);
+        auto count = caller->size();
+        require(!call_ir::emitGuardedCall(ordinary, specialized, guard, {value}) && caller->size() == count &&
+                diagnostics.text.str().find(guard.op == "+" ? "Invalid dispatch guard operator" :
+                                            "Dispatch guard requires an Int argument") != std::string::npos,
+                "invalid guard rejected before branching");
+    }
+    b.CreateRet(result);
+    require(!llvm::verifyModule(*cg.module, &llvm::errs()), "invalid dispatch module");
 }
 
 void templateCalls(CodeGenerator& cg) {
@@ -425,6 +550,15 @@ void checkInstantiation(CodeGenerator& cg) {
     require(identity.codegen() && identity.type && identity.type->getName() == "Int", "infer from IR");
     identity.type.reset();
     require(identity.codegen()->getType() == b.getInt32Ty(), "cached IR type");
+    identity.resolution.emplace(identity.functionName);
+    auto& inferred = identity.resolution->templateArguments.emplace_back(nullptr);
+    for (int index = 0; index < 2; ++index) {
+        if (index) inferred = std::make_unique<UnknownType>();
+        identity.type.reset();
+        auto* invocation = llvm::dyn_cast_or_null<llvm::CallInst>(identity.codegen());
+        require(invocation && invocation->getCalledFunction() == ir && invocation->getArgOperand(0) == n,
+                "incomplete specialization reuses the inferred identity");
+    }
     invalid.functionName = "brokenTemplate";
     require(symbols.addSymbol(invalid.functionName, std::make_unique<Symbol>(
         invalid.functionName, nullptr, nullptr, false, SymbolType::TEMPLATE)), "invalid template registration");
@@ -606,6 +740,25 @@ void checkDeclarations(CodeGenerator& cg) {
     }
     auto& symbols = cg.symbolTable;
     symbols.enterScope();
+    {
+        FunctionCallNode call;
+        call.functionName = "checkedOverload";
+        auto checked = std::make_shared<FunctionType>();
+        checked->parameterTypes.push_back(std::make_unique<BasicType>("Long"));
+        call.resolution.emplace(call.functionName).signature = checked;
+        call.arguments.push_back(std::make_unique<Argument>(b.getInt32(5), "Int"));
+        require(call.getType()->getKind() == Type::Kind::UNKNOWN, "incomplete checked return type");
+        auto other = std::make_unique<FunctionType>();
+        other->parameterTypes.push_back(std::make_unique<BasicType>("Int"));
+        other->returnType = std::make_unique<BasicType>("Int");
+        auto* fn = llvm::Function::Create(llvm::FunctionType::get(b.getInt32Ty(), {b.getInt32Ty()}, false),
+            llvm::Function::ExternalLinkage, call.functionName, cg.module.get());
+        require(symbols.addSymbol(call.functionName, std::make_unique<FunctionSymbol>(call.functionName,
+            std::move(other), fn, false, SymbolType::FUNCTION)), "register competing overload");
+        Diagnostics errors;
+        require(!call.codegen() && errors.text.str().find("Missing checked overload") != std::string::npos,
+                "a checked overload cannot fall back to a different declaration");
+    }
     for (int k = 0; k < 5; ++k) {
         FunctionCallNode call;
         call.functionName = "missingType" + std::to_string(k);
@@ -710,6 +863,8 @@ void testCalls() {
     cg.builder.SetInsertPoint(cg.builder.GetInsertBlock()->getTerminator());
     adjustedCalls(cg);
     nativeEdges(cg);
+    checkDispatch();
+    checkDispatchBorrow();
     templateCalls(cg);
     malformedCalls(cg);
     incompleteCalls(cg);

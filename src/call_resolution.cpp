@@ -44,7 +44,7 @@ ArgumentHint inspectArgument(SymbolTable& table, const ASTNode* node) {
     }
     if (const auto* literal = dynamic_cast<const ValueNode*>(node)) {
         auto type = ValueNode(*literal).getType();
-        const bool integer = type && (type->getName() == "Int" || type->getName() == "Long");
+        const bool integer = type->getName() == "Int" || type->getName() == "Long";
         return {std::move(type), integer};
     }
     if (const auto* binary = dynamic_cast<const BinaryExpressionNode*>(node)) {

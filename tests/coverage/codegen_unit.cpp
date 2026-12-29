@@ -10,6 +10,11 @@
 #include <stdexcept>
 
 struct CleanupTestAccess {
+    static bool ownsStringOnce(CodeGenerator& cg, llvm::Value* value) {
+        const auto& frame = cg.temporaryFrames.back();
+        return frame.strings.count(value) == 1 && frame.stringSlots.size() == 1;
+    }
+
     static bool withoutOwner(CodeGenerator& cg, llvm::Value* slot) {
         if (cg.transferTemporary(nullptr)) return false;
         auto ip = cg.builder.saveIP();
@@ -541,6 +546,27 @@ void layouts() {
     scope.verify("layouts");
 }
 
+void sharedSelectResult() {
+    struct StringChoice final : UnitNode {
+        llvm::Value* codegen() override {
+            auto& cg = tessera::currentSession().codegen();
+            auto* fn = cg.builder.GetInsertBlock()->getParent();
+            auto* text = cg.adoptRuntimeString(fn->getArg(1));
+            auto* condition = cg.builder.CreateIsNull(fn->getArg(0));
+            return cg.builder.Insert(llvm::SelectInst::Create(condition, text, text));
+        }
+    };
+    FunctionScope scope;
+    auto& cg = scope.cg;
+    cg.enterTemporaryFrame();
+    BlockNode block;
+    block.statements.push_back(std::make_unique<StringChoice>());
+    requireIR(llvm::isa<llvm::SelectInst>(block.codegen()), "pointer select returned from block");
+    requireIR(CleanupTestAccess::ownsStringOnce(cg, scope.fn->getArg(1)), "shared string promoted once");
+    cg.exitTemporaryFrame();
+    scope.verify("shared select result");
+}
+
 void nestedFrames() {
     FunctionScope scope;
     auto& cg = scope.cg;
@@ -799,6 +825,7 @@ void testCodegen() {
     layouts();
     cachedLayouts();
     hooks();
+    sharedSelectResult();
     nestedFrames();
     cleanups();
     ownedKinds();

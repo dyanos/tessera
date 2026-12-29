@@ -20,8 +20,7 @@ Builtin runtime(Result result, const char* symbol, const char* label,
     case Result::String: type = "String"; break;
     case Result::Boolean: type = "Boolean"; break;
     case Result::Long: type = "Long"; break;
-    case Result::Int:
-    case Result::VoidToInt: break;
+    default: break;
     }
     return {Family::Runtime, type, {result, symbol, label, parameters, display}};
 }

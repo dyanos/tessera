@@ -721,7 +721,7 @@ void TypeChecker::checkFunctionArguments(const std::vector<std::unique_ptr<ASTNo
     const bool closureCall = !dynamic_cast<const FunctionSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(callName));
     for (size_t i = 0; i < arguments.size(); ++i) {
         ASTNode* arg = arguments[i].get();
-        Type* paramType = i < parameterTypes.size() && parameterTypes[i] ? parameterTypes[i].get() : nullptr;
+        Type* paramType = i < parameterTypes.size() ? parameterTypes[i].get() : nullptr;
         narrowToFloatTarget(paramType, arg);
         bool mutableBorrowArg = false;
         const bool argIsMove = isMoveExpression(arg);
@@ -2151,8 +2151,8 @@ void TypeChecker::visitLoopBody(ASTNode* body, size_t outerScopes) {
     --loopDepth;
     auto exits = std::move(loopExitStates.back());
     loopExitStates.pop_back();
-    beforeBody.checkRepeatedMoves(ownershipScopes, body, "loop body",
-                                  [this](const std::string& error) { reportError(error); });
+    for (const auto& error : beforeBody.repeatedMoveErrors(ownershipScopes, body, "loop body"))
+        reportError(error);
     for (const auto& exit : exits) mergeMovedFrom(exit);
     forgetMutableShapes();
 }
@@ -4661,8 +4661,8 @@ void TypeChecker::visit(WhileStatementNode& node) {
         const LoopEntry beforeCondition(ownershipScopes, ownershipScopes.size());
         node.condition->accept(*this);
         checkTypeResolved(node.condition->getType(), "while condition");
-        beforeCondition.checkRepeatedMoves(ownershipScopes, node.body.get(), "while condition",
-                                           [this](const std::string& error) { reportError(error); });
+        for (const auto& error : beforeCondition.repeatedMoveErrors(ownershipScopes, node.body.get(), "while condition"))
+            reportError(error);
     }
     visitLoopContracts(node);
     if (node.body) {

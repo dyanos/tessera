@@ -546,6 +546,7 @@ add_executable(tess-frontend-tests EXCLUDE_FROM_ALL
     tests/coverage/checker_unit.cpp
     tests/coverage/binary_unit.cpp
     tests/coverage/calls_unit.cpp
+    tests/coverage/resolution_unit.cpp
     tests/coverage/codegen_unit.cpp
     tests/coverage/parser_unit.cpp
     tests/coverage/expr_unit.cpp

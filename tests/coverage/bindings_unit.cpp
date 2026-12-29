@@ -3,6 +3,7 @@
 #include "parser.h"
 #include "lexer.h"
 #include "checker_rules.h"
+#include "ownership_flow.h"
 #include "all_ast.h"
 #include "type_checker.h"
 #include "codegen.h"
@@ -158,6 +159,37 @@ struct BindingTestAccess {
                 if (exit == Exit::Break) require(exits.front().back().at("branchResource").moved, label + " break move");
             }
         }
+    }
+    static void expiredBindings() {
+        TypeChecker c;
+        c.declareOwnership("retained", owner());
+        c.declareOwnership("expired", owner());
+        c.enterOwnershipScope();
+        c.declareOwnership("nested", owner());
+        checker_rules::LoopEntry entry(c.ownershipScopes, c.ownershipScopes.size());
+        c.findOwnership("expired")->moved = true;
+        c.findOwnership("retained")->moved = true;
+        const auto branch = c.ownershipScopes;
+        c.exitOwnershipScope();
+        c.ownershipScopes.back().erase("expired");
+        c.findOwnership("retained")->moved = false;
+        c.mergeMovedFrom(branch);
+        require(!c.findOwnership("expired") && !c.findOwnership("nested"), "expired bindings stay out of scope");
+        BlockNode body;
+        const auto errors = entry.repeatedMoveErrors(c.ownershipScopes, &body, "loop");
+        require(errors.size() == 1 && errors.front().find("'retained'") != std::string::npos,
+                "only the surviving moved binding repeats");
+    }
+    static void undefinedNames() {
+        TypeChecker c;
+        for (int column : {4, 4, 0}) {
+            IdentifierNode missing("absentBinding");
+            missing.line = 9;
+            missing.column = column;
+            missing.accept(c);
+        }
+        require(c.getErrorCount() == 2 && c.undefinedNameErrors == 3,
+                "deduplicate diagnostics only at known source locations");
     }
     static void loopOwnership() {
         add("loopResource", owner());
@@ -907,6 +939,8 @@ void testBindings() {
     } guard;
     BindingTestAccess::ownership();
     BindingTestAccess::branchOwnership();
+    BindingTestAccess::expiredBindings();
+    BindingTestAccess::undefinedNames();
     BindingTestAccess::loopOwnership();
     BindingTestAccess::scopedLookup();
     BindingTestAccess::lifetimes();

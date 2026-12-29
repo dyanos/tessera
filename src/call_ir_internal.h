@@ -3,10 +3,13 @@
 #include "FunctionCallNode.h"
 
 namespace llvm { class FunctionType; }
+namespace dispatch { struct Guard; }
 class CodeGenerator;
 class FunctionDeclarationNode;
 
 namespace call_ir {
+llvm::Value* emitGuardedCall(llvm::Function* general, llvm::Function* specialized,
+                             const dispatch::Guard& guard, const std::vector<llvm::Value*>& args);
 llvm::Function* getOrCreateRuntimeFunction(
     CodeGenerator& cg,
     const std::string& name,
