@@ -127,15 +127,18 @@ original 20 remain in scope. The denominator changed as duplicate logic
 and redundant conditions were removed.
 
 With clang-cl 22 and LLVM 23 libraries on Windows, the combined profile
-covered **12,970 of 12,970** outcomes. The front-end and combined reports
-both passed with `--max-missed 0`.
+covered **12,972 of 12,972** outcomes at `7e6e5e2`. The front-end and
+combined reports both passed with `--max-missed 0`. The two additional
+outcomes since `c07d2bd` distinguish a diagnostic during code generation
+from a type query in an earlier pass. The [session tests](../tests/coverage/codegen_unit.cpp)
+also check that an inner failure leaves the outer request usable.
 
 | Source | Observed | Total |
 | --- | ---: | ---: |
 | Front end (12 files above) | 4,492 | 4,492 |
 | `type_checker` | 4,478 | 4,478 |
 | `ownership_flow` | 34 | 34 |
-| `codegen` | 980 | 980 |
+| `codegen` | 982 | 982 |
 | `BlockNode` | 290 | 290 |
 | `BinaryExpressionNode` | 1,144 | 1,144 |
 | `FunctionCallNode` | 836 | 836 |

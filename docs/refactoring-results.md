@@ -2,7 +2,7 @@
 
 [계획과 평가 기준](refactoring-plan.md) · [측정 절차](compiler-benchmarks.md) · [런타임 호환성](runtime-api.md)
 
-변경 전 기준은 `8225211`이다. 성능 측정은 `c07d2bd`에서 진행했다. 이후 셀프호스트의 독립 IR 생성 경로를 수정하고 `62842ae`에서 다시 검사했다. 문법, 키워드, 파일 확장자와 외부 함수 선언 문법은 유지했다. 호출 대상 선택, 소유권 검사, 매크로 캐시와 중첩 실행의 동작을 수정했다.
+변경 전 기준은 `8225211`이다. 첫 종합 측정은 `c07d2bd`에서 진행했다. 이후 셀프호스트의 독립 IR 생성 경로(`62842ae`), LLVM 초기화(`13c50d1`), 코드 생성 중의 오류 집계(`7e6e5e2`)를 고쳤다. 문법, 키워드, 파일 확장자와 외부 함수 선언 문법은 유지했다. 호출 대상 선택, 소유권 검사, 매크로 캐시와 중첩 실행의 동작을 수정했다.
 
 ## 사용자가 확인할 변경
 
@@ -13,6 +13,7 @@
 | 연쇄 비교 진단 | 복제된 피연산자의 오류가 잘못된 위치에 표시되거나 반복됐다. | 원본 위치를 유지한다. 같은 위치에서 같은 이름을 찾지 못한 오류는 한 번 보고한다. |
 | 매크로 | 자식 컴파일러에서 추가 라이브러리 경로가 누락되거나 동시에 쓴 캐시가 충돌할 수 있었다. | 자식도 `--lib-path`를 사용한다. 전이 import가 달라지면 다시 컴파일한다. 타입 매크로만 쓰면 디스크 캐시를 만들지 않는다. |
 | 중첩 실행 | 자식이 종료한 뒤 부모의 `commandLineArg`가 자식의 인자 배열을 참조했다. | 실행 범위가 끝나면 부모의 개수와 배열을 복원한다. 새 JIT는 `csec_swap_command_line_args`가 있는 System.Native가 필요하다. |
+| 코드 생성 오류 | 프로세스의 표준 오류를 가로채 메시지의 앞부분을 검사했다. 내부 요청의 오류로 바깥 요청까지 실패할 수 있었다. | 오류를 발생시킨 요청에서 한 번만 기록한다. `Error`로 시작하지 않는 잘못된 대입도 실패한다. 호출자는 종료 코드로 성공 여부를 판정한다. |
 | 셀프호스트 C API | `csec_function_return_type_at`의 기본값은 정적 문자열이고 명시한 반환형은 별도 버퍼였다. | `62842ae`부터 `Unit`도 새 버퍼다. C 호출자는 결과를 사용한 후 `csec_free`를 호출한다. [런타임 버전별 해제 방법](runtime-api.md#셀프호스트-ir-생성과-메모리)을 확인한다. |
 | Visual Studio | PC별 LLVM 경로와 별도 소스 목록이 필요했다. | 솔루션은 CMake/Ninja의 `tess-selfhost-stage2` 대상을 빌드한다. x64 Release 실행 경로를 `x64/Release/tess.exe`로 변경한다. [빌드 안내](../README.md#build)를 참고한다. |
 | Windows 부트스트랩 | 설치 에디션에 따라 정적 링크가 실패했다. 생성된 컴파일러에서 한글이 들어간 매크로 캐시 경로가 손상됐다. | 활성 x64 MSVC 도구를 우선 사용한다. `System.Compiler.res`를 같은 빌드의 import 라이브러리와 함께 배포한다. 컴파일러가 다음 단계를 만들 때 UTF-8 설정을 넣고 리소스를 복사한다. |
@@ -32,11 +33,19 @@ def main(): Int {
 
 이전 AOT 실행 파일은 기존 779개 심벌을 계속 사용할 수 있다. 새 JIT와 구형 라이브러리 조합은 누락 심벌을 알려 준다. 업그레이드와 복구 모두 실행 파일, System.Compiler, System.Native 및 링크용 라이브러리를 같은 빌드로 맞춘다. 전체 복구가 필요하면 별도 작업 폴더에 `8225211`을 체크아웃해 빌드한다. 기존 작업 폴더와 변경된 캐시는 공유하지 않는다.
 
+### 컴파일러를 직접 호출하는 코드
+
+- C++에서 컴파일러를 한 번 실행할 때는 [`tessCompilerMain`](../src/compiler_driver.cpp)을 호출하면 드라이버가 요청 수명을 관리한다. 개별 패스를 다룰 때는 요청마다 [`tessera::Invocation`](../src/compiler_invocation.h)을 새로 만든다.
+- 컴파일러 내부의 `CodeGenerator::getInstance()` 호출은 활성 요청의 `tessera::currentSession().codegen()`으로 바꾼다. 단위 검사처럼 드라이버 밖에서 직접 호출하면 먼저 같은 스레드에 `tessera::CompilerSession`을 만든다. 쓰이지 않던 `context.h`의 `Context`는 제거했다.
+- 기존 `takeInstance()`처럼 소유권을 넘겨야 할 때는 `session.takeCodegen()`을 사용한다. 실행 엔진이 LLVM 컨텍스트를 사용하는 동안 반환된 객체를 유지한다. [REPL](../src/repl.cpp)은 실행한 셀마다 이를 보관한다.
+- C 패스 인터페이스는 [셀프호스트 사용법](../selfhost/README.md#build-and-run)을 따른다. 요청을 시작한 스레드에서 종료한다.
+
 ## 코드 변경 위치
 
 | 변경할 내용 | 판정과 상태를 관리하는 곳 | 독립 검사 |
 |---|---|---|
 | CLI·라이브러리·REPL 요청 수명 | `compiler_session.h`, `compiler_options.cpp`, `compiler_services.cpp`, `compiler_output.cpp` | `tests/compiler_session.py`, `tests/review_ownership_cache.py` |
+| LLVM 초기화와 진단 | `compiler_services.cpp`의 `initializeNativeTarget`이 타깃을 등록하고 드라이버와 스크립트 엔진이 `createHostTarget`을 사용한다. `codegen.cpp`의 `codegenError`가 현재 요청의 생성 오류를 기록한다. | `tests/coverage/codegen_unit.cpp`의 `checkSessionErrors`, `tests/compiler_session.py`의 `check_concurrent` |
 | 선언과 템플릿 | `SymbolTable::SymbolContext`가 진입 전 심벌과 지역 범위를 복원한다. 중첩된 코드 생성은 LLVM 삽입 지점을 함께 복원한다. | `tests/coverage/calls_unit.cpp`의 `interruptedInstantiation` |
 | 소스 위치와 분기별 이동 | `ownership_flow.h`의 `BranchFlow`와 `LoopEntry`, `type_checker.cpp`의 상태 합류 | `tests/review_front.py`, `tests/coverage/bindings_unit.cpp` |
 | 호출 서명, 변환 비용, 템플릿 인자 | `call_resolution.cpp`와 `symbol_table.cpp`에서 후보를 정한다. `FunctionCallNode`가 선택된 서명을 사용한다. | `tests/review_call_resolution.py`, `tests/coverage/resolution_unit.cpp`, `tests/dispatch*.py` |
@@ -176,7 +185,7 @@ AOT 행은 System.Compiler의 `link` 패스다. 오브젝트 생성, 외부 링�
 
 ## 정확성 검증
 
-기준판과 `c07d2bd`에서 기본 스위트, 4단계 부트스트랩, 검증기를 포함한 전체 검사를 실행했다. 빌드 도구와 편집기 보조 검사는 해당 구성의 통합 시점에 별도로 진행했다. 기본 스위트는 정상 사례 466건과 거부할 사례 135건을 구별했다. 비교 항목 중 같은 입력을 다른 드라이버와 옵션으로 반복한 경우가 있어 표의 숫자를 합산하지 않는다.
+기준판과 `c07d2bd`, `62842ae`에서 기본 스위트, 4단계 부트스트랩, 검증기를 포함한 전체 검사를 실행했다. 빌드 도구와 편집기 보조 검사는 해당 구성의 통합 시점에 별도로 진행했다. 기본 스위트는 정상 사례 466건과 거부할 사례 135건을 구별했다. 비교 항목 중 같은 입력을 다른 드라이버와 옵션으로 반복한 경우가 있어 표의 숫자를 합산하지 않는다.
 
 | 검사 | 결과 |
 |---|---|
@@ -185,7 +194,7 @@ AOT 행은 System.Compiler의 `link` 패스다. 오브젝트 생성, 외부 링�
 | 확장 검증 | 6개 드라이버 각각에서 추가 입력 625건, 매크로 확장, 배치 실행과 Z3 사례 7건이 통과했다. |
 | 요청 수명 | C API 연속 요청, 스크립트 엔진, 명령줄과 REPL을 확인했다. Windows 핫 리로드는 네이티브와 stage4에서 각각 20개 시나리오가 통과했다. |
 | 빌드와 런타임 | CMake 컴파일 명령과 컴파일러 소스 92개·런타임 모듈 38개를 대조했다. 클린 MSBuild, 별도 Debug 런타임, 네이티브와 셀프호스트의 정적 실행 파일, 게임 예제 실행을 확인했다. |
-| 분기 검사 | clang-cl 22와 LLVM 23으로 별도 빌드했다. CLI 입력 2,784개 중 1,121개를 거부했고, 매크로 확장 2건과 단위 검사를 포함해 [24개 파일의 분기](branch-coverage.md) 12,970개가 모두 실행됐다. |
+| 분기 검사 | clang-cl 22와 LLVM 23으로 별도 빌드했다. CLI 입력 2,784개 중 1,121개를 거부했고, 매크로 확장 2건과 단위 검사를 포함해 [24개 파일의 분기](branch-coverage.md) 12,972개가 모두 실행됐다. `7e6e5e2`에서 코드 생성 중에만 오류를 집계하는 조건의 두 분기가 추가됐다. |
 | 기타 도구 | Lean 4.19.0 빌드와 Frame·배치 관련 테스트 51건, OpenIDEA 문법과 언어 서버 테스트 35건이 통과했다. |
 
 MSVC와 clang-cl로 만든 Windows DLL의 공개 심벌 780개가 일치했다. 두 런타임에서 문자열 792건을 각각 검사한 뒤 추적 중인 미해제 버퍼는 0개였다. `std.memory`의 메모리 영역 검사와 기계어 검사는 clang-cl 계측판과 stage2에서 모두 통과했다.
@@ -193,6 +202,12 @@ MSVC와 clang-cl로 만든 Windows DLL의 공개 심벌 780개가 일치했다. 
 Windows에서 일반 MSVC 빌드와 clang-cl 계측 빌드를 분리했다. Z3가 없는 별도 작업 폴더에서는 자동 설정으로 Visual Studio 솔루션과 기본 실행을 검사했고, 증명 검증에는 Z3를 켰다. 한글 매크로 캐시 경로는 `c11752f`의 MSVC 및 Clang 부트스트랩에서도 확인했다.
 
 기준판에서 드러난 세션 옵션 잔류, 지역 클로저와 전역 함수의 이름 충돌, 오버로드 선언 순서 의존성, 한글 경로와 동시 캐시 쓰기 문제는 각각의 회귀 검사에 포함했다.
+
+### 컴파일 요청과 오류 집계
+
+실패하는 내부 호출을 처리한 뒤에도 바깥 호출이 정상적으로 끝나는지 확인했다. 이전에는 바깥 호출이 내부 오류까지 기록해 실패했다. `7e6e5e2`에서는 내부 오류가 1건, 바깥 오류가 0건이었다. 앞선 단계에서 이미 확정된 오류는 코드 생성을 시작해도 유지한다. 초기 타입 조회에서 출력한 메시지는 생성 오류로 집계하지 않는다.
+
+C API 검사에서는 파일명이 같은 두 요청에 서로 다른 라이브러리 경로와 디버그 설정을 지정하고, 두 요청의 초기화가 끝난 후에 패스 실행을 시작했다. 각 IR이 단독 실행 결과와 바이트 단위로 일치했다. Windows에서 별도로 4개 스레드의 컴파일을 12회씩 반복했을 때도 48회 모두 일치했다. 이 결과는 IR을 파일로 쓰는 요청을 대상으로 한다. 여러 JIT 프로그램의 명령줄 인자를 동시에 바꾸는 경우는 검사 범위에 포함되지 않는다.
 
 ### 셀프호스트 IR 생성과 메모리
 

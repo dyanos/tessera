@@ -13,9 +13,11 @@ cmake --build build --config Release --target tess-selfhost-stage2
 CMake builds `tess`, `tess-selfhost` and `tess-selfhost-stage2` in order. Each
 compiler builds the next driver. Both selfhost targets use [the same source](src/compiler.csec)
 as the four-stage bootstrap. Run a stage with `System.Native`, `System.Compiler`
-and configured dynamic dependencies beside it. For object and executable
-output keep the matching LLVM tools, system linker and platform link libraries
-available. Keep both `System.*.lib` import libraries on Windows.
+and configured dynamic dependencies beside it. Object emission uses the LLVM
+library linked into the compiler. Building an executable also requires the
+system linker and platform link libraries. On Windows, keep `System.Native.lib`,
+`System.Compiler.lib` and `System.Compiler.res` with the driver. The resource
+carries the UTF-8 manifest to the next stage, including its macro compiler.
 
 `--static` embeds the program runtime. An explicitly linked shared library
 still needs its dependencies. For example a compiler built with `--static`
@@ -31,6 +33,13 @@ type checking, verification, LLVM generation, optimization, linking and
 execution. `System.Compiler` links the shared `tess_passes` implementations.
 Only the native CLI uses [the C++ driver](../src/compiler_driver.cpp).
 A selfhost stage can compile, run and rebuild itself without `tess` on `PATH`.
+
+When embedding the pass interface, keep a request on one thread. A negative
+`tess_pass_begin` result starts the request. Run the selected passes, then
+call `tess_pass_end` once with the result, including when a pass fails.
+A nonnegative begin result is already the final status. The
+[session tests](../tests/compiler_session.py) cover failed requests followed
+by successful ones, concurrent IR emission and nested execution.
 
 ```sh
 tess-selfhost --run -O2 program.t -- arg
