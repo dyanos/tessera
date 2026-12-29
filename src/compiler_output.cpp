@@ -1,7 +1,12 @@
 #include "debug_info.h"
 #include "compiler_output.h"
 #include "compiler_services.h"
+#include <llvm/ADT/SmallString.h>
+#include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/FileUtilities.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <algorithm>
@@ -58,50 +63,19 @@ std::filesystem::path findToolPath(const std::string& envVar, const std::string&
     return fallbackName;
 }
 
-std::filesystem::path findLlvmTool(const std::string& toolName) {
-    std::string llvmBin = getEnvironmentVariable("LLVM_BIN");
-    if (!llvmBin.empty()) {
-        std::filesystem::path candidate = std::filesystem::path(llvmBin) / toolName;
-        std::error_code ec;
-        if (std::filesystem::exists(candidate, ec)) {
-            auto canonicalPath = std::filesystem::weakly_canonical(candidate, ec);
-            return ec ? candidate : canonicalPath;
-        }
-    }
-
-    std::filesystem::path candidate = std::filesystem::absolute(
-        std::filesystem::path("..") / "llvm-project" / "build" / "bin" / toolName);
-    std::error_code ec;
-    if (std::filesystem::exists(candidate, ec)) {
-        auto canonicalPath = std::filesystem::weakly_canonical(candidate, ec);
-        return ec ? candidate : canonicalPath;
-    }
-    if (auto path = llvm::sys::findProgramByName(toolName)) return *path;
-    return toolName;
-}
-
-std::filesystem::path findClangTool() {
+std::filesystem::path temporaryObject(llvm::FileRemover& cleanup) {
 #ifdef _WIN32
-    std::filesystem::path fromLlvmBin = findLlvmTool("clang.exe");
+    constexpr auto suffix = "obj";
 #else
-    std::filesystem::path fromLlvmBin = findLlvmTool("clang");
+    constexpr auto suffix = "o";
 #endif
-    std::error_code ec;
-    if (std::filesystem::exists(fromLlvmBin, ec)) {
-        auto canonicalPath = std::filesystem::weakly_canonical(fromLlvmBin, ec);
-        return ec ? fromLlvmBin : canonicalPath;
+    llvm::SmallString<128> path;
+    if (auto error = llvm::sys::fs::createTemporaryFile("tess", suffix, path)) {
+        std::cerr << "Failed to create temporary object: " << error.message() << '\n';
+        return {};
     }
-
-#ifdef _WIN32
-    std::filesystem::path programFilesClang = R"(C:\Program Files\LLVM\bin\clang.exe)";
-    if (std::filesystem::exists(programFilesClang, ec)) {
-        auto canonicalPath = std::filesystem::weakly_canonical(programFilesClang, ec);
-        return ec ? programFilesClang : canonicalPath;
-    }
-    return findToolPath("CLANG", "clang.exe");
-#else
-    return findToolPath("CLANG", "clang");
-#endif
+    cleanup.setFile(path);
+    return utf8Path(path.str().str());
 }
 
 std::filesystem::path findNativeRuntimeSource() {
@@ -124,47 +98,31 @@ std::filesystem::path findNativeRuntimeSource() {
 
 }
 
-bool writeObjectToFile(llvm::Module& module, const std::string& outputPath, bool announce) {
-#ifdef _WIN32
-    std::filesystem::path llcPath = findLlvmTool("llc.exe");
-#else
-    std::filesystem::path llcPath = findLlvmTool("llc");
-#endif
-
-    std::filesystem::path tempIR = std::filesystem::path(outputPath).replace_extension(".tmp.ll");
-    if (!writeIRToFile(module, tempIR.string(), false)) {
+bool writeObjectToFile(llvm::Module& module, llvm::TargetMachine* target,
+                       const std::string& outputPath, bool announce) {
+    if (!target) {
+        std::cerr << "Object emission requires a native LLVM target. Use --emit-ir for an external toolchain.\n";
         return false;
     }
-
-    std::error_code ec;
-    std::string command;
-    if (std::filesystem::exists(llcPath, ec)) {
-        command = quoteCommandArg(llcPath.string()) +
-#ifndef _WIN32
-            " -relocation-model=pic"
-#endif
-            " -filetype=obj -o " + quoteCommandArg(outputPath) + " " + quoteCommandArg(tempIR.string());
-    }
-    else {
-        std::filesystem::path clangPath = findClangTool();
-        command = quoteCommandArg(clangPath.string()) +
-            " -Wno-override-module -c " + quoteCommandArg(tempIR.string()) +
-            " -o " + quoteCommandArg(outputPath);
-    }
-#ifdef _WIN32
-    command = "\"" + command + "\"";
-#endif
-    int result = std::system(command.c_str());
-    std::error_code removeError;
-    std::filesystem::remove(tempIR, removeError);
-    if (result != 0) {
-        std::cerr << "Failed to emit object file via LLVM toolchain. Command exited with code " << result << std::endl;
+    std::error_code error;
+    llvm::raw_fd_ostream output(outputPath, error);
+    if (error) {
+        std::cerr << "Failed to open object file '" << outputPath << "': " << error.message() << '\n';
         return false;
     }
-
-    if (announce) {
-        std::cout << "Wrote object file: " << outputPath << std::endl;
+    llvm::legacy::PassManager passes;
+    if (target->addPassesToEmitFile(passes, output, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+        std::cerr << "The LLVM target cannot emit an object file.\n";
+        return false;
     }
+    passes.run(module);
+    output.close();
+    if (output.has_error()) {
+        std::cerr << "Failed to write object file '" << outputPath << "': " << output.error().message() << '\n';
+        output.clear_error();
+        return false;
+    }
+    if (announce) std::cout << "Wrote object file: " << outputPath << std::endl;
     return true;
 }
 
@@ -556,6 +514,7 @@ bool compileNativeRuntimeObject(const std::filesystem::path& linkPath, const std
 
 bool writeExecutableToFile(
     llvm::Module& module,
+    llvm::TargetMachine* target,
     const std::string& outputPath,
     const std::vector<std::string>& linkLibraries,
     const std::vector<std::string>& linkPaths,
@@ -565,29 +524,27 @@ bool writeExecutableToFile(
             function.hasDLLExportStorageClass() || !function.getName().starts_with("_")) continue;
         function.setLinkage(llvm::GlobalValue::InternalLinkage);
     }
-#ifndef _WIN32
-    std::filesystem::path tempObject = std::filesystem::path(outputPath).replace_extension(".tmp.o");
-    if (!writeObjectToFile(module, tempObject.string(), false)) {
-        return false;
+    llvm::FileRemover objectCleanup, runtimeCleanup;
+    const auto tempObject = temporaryObject(objectCleanup);
+    if (tempObject.empty() || !writeObjectToFile(module, target, tempObject.u8string(), false)) return false;
+    std::filesystem::path staticRuntimeObject;
+    if (staticRuntime) {
+        staticRuntimeObject = temporaryObject(runtimeCleanup);
+        if (staticRuntimeObject.empty()) return false;
     }
 
+#ifndef _WIN32
     std::filesystem::path cxxPath = findToolPath("CXX", "c++");
     std::string cxx = cxxPath.string();
     std::vector<std::filesystem::path> runtimeLibrariesToCopy;
 
-    // --static: compile the native runtime (NativeRuntime.cpp + its .inc units) straight into a temp
-    // object and link it in, so the executable carries every csec_* symbol itself and does not depend
-    // on a System.Native shared object at run time.
-    std::filesystem::path staticRuntimeObject;
     if (staticRuntime) {
-        staticRuntimeObject = std::filesystem::path(outputPath).replace_extension(".runtime.o");
         std::filesystem::path runtimeSource = findNativeRuntimeSource();
         std::string compileCommand =
             quoteCommandArg(cxx) + " -std=c++17 -O2 -DCSEC_NATIVE_STATIC -c " +
             quoteCommandArg(runtimeSource.string()) + " -o " + quoteCommandArg(staticRuntimeObject.string());
         if (std::system(compileCommand.c_str()) != 0) {
             std::cerr << "Failed to compile native runtime for --static from " << runtimeSource << std::endl;
-            std::filesystem::remove(tempObject);
             return false;
         }
     }
@@ -637,11 +594,6 @@ bool writeExecutableToFile(
 #endif
 
     int linkResult = std::system(linkCommand.c_str());
-    std::error_code removeError;
-    std::filesystem::remove(tempObject, removeError);
-    if (!staticRuntimeObject.empty()) {
-        std::filesystem::remove(staticRuntimeObject, removeError);
-    }
     if (linkResult != 0) {
         std::cerr << "Failed to emit executable via native linker. Command exited with code " << linkResult << std::endl;
         return false;
@@ -651,11 +603,6 @@ bool writeExecutableToFile(
     std::cout << "Wrote executable: " << outputPath << (staticRuntime ? " (static runtime)" : "") << std::endl;
     return true;
 #else
-    std::filesystem::path tempObject = std::filesystem::path(outputPath).replace_extension(".tmp.obj");
-    if (!writeObjectToFile(module, tempObject.string(), false)) {
-        return false;
-    }
-
     std::filesystem::path linkPath = findWindowsLinker();
     std::vector<std::filesystem::path> runtimeLibrariesToCopy;
     std::vector<std::string> linkArgs = {
@@ -667,15 +614,9 @@ bool writeExecutableToFile(
         quoteCommandArg(tempObject.string())
     };
 
-    // --static: compile the native runtime (NativeRuntime.cpp + its .inc units) into a temp object with
-    // CSEC_NATIVE_STATIC (plain, undecorated symbols) and link it straight in, so the executable carries
-    // every csec_* symbol itself and needs no System.Native.dll beside it at run time.
-    std::filesystem::path staticRuntimeObject;
     if (staticRuntime) {
-        staticRuntimeObject = std::filesystem::path(outputPath).replace_extension(".runtime.obj");
         if (!compileNativeRuntimeObject(linkPath, staticRuntimeObject)) {
             std::cerr << "Failed to build native runtime object for --static." << std::endl;
-            std::filesystem::remove(tempObject);
             return false;
         }
         linkArgs.push_back(quoteCommandArg(staticRuntimeObject.string()));
@@ -734,11 +675,6 @@ bool writeExecutableToFile(
     }
     command = "\"" + command + "\"";
     int result = std::system(command.c_str());
-    std::error_code removeError;
-    std::filesystem::remove(tempObject, removeError);
-    if (!staticRuntimeObject.empty()) {
-        std::filesystem::remove(staticRuntimeObject, removeError);
-    }
     if (result != 0) {
         std::cerr << "Failed to emit executable via link.exe. Command exited with code " << result << std::endl;
         return false;

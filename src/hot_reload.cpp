@@ -1,14 +1,12 @@
+#include "compiler_output.h"
 #include "hot_reload.h"
 #include "hot_reload_ir.h"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/StringExtras.h>
-#include <llvm/IR/LegacyPassManager.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/SHA256.h>
-#include <llvm/Support/raw_ostream.h>
-#include <llvm/Target/TargetMachine.h>
 
 #include <atomic>
 #include <chrono>
@@ -193,18 +191,8 @@ bool buildLibrary(llvm::Module& library, llvm::TargetMachine& target, const fs::
         std::cerr << "hot reload: unable to create library directory: " << error.message() << '\n';
         return false;
     }
-    const auto object = (directory / "entry.obj").string();
-    {
-        llvm::raw_fd_ostream output(object, error);
-        llvm::legacy::PassManager passes;
-        if (error || target.addPassesToEmitFile(passes, output, nullptr, llvm::CodeGenFileType::ObjectFile)) {
-            std::cerr << "hot reload: unable to emit library object\n";
-            return false;
-        }
-        passes.run(library);
-        output.close();
-        if (output.has_error()) return false;
-    }
+    const auto object = (directory / "entry.obj").u8string();
+    if (!tessera::passes::writeObjectToFile(library, &target, object, false)) return false;
     const std::string program = linker.string();
     const std::string destination = "/OUT:" + (directory / "entry.dll").string();
     const llvm::StringRef args[] = {program, "/NOLOGO", "/DLL", "/NOENTRY", "/NODEFAULTLIB",

@@ -422,7 +422,6 @@ int Invocation::checkIR() {
 
 int Invocation::optimize() {
     auto& codeGen = session.codegen();
-    // With -march=native every function carries the host CPU so llc/clang generate code for it.
     if (marchNative && hostTarget.machine) {
         for (auto& function : *codeGen.module) {
             if (function.isDeclaration()) continue;
@@ -442,7 +441,7 @@ int Invocation::writeIR() {
 }
 
 int Invocation::writeObject() {
-    return writeObjectToFile(*session.codegen().module, outputFile) ? 0 : 1;
+    return writeObjectToFile(*session.codegen().module, hostTarget.machine.get(), outputFile) ? 0 : 1;
 }
 
 int Invocation::linkExecutable() {
@@ -455,7 +454,8 @@ int Invocation::linkExecutable() {
     };
     auto allLinkLibraries = combine(linkLibraries, codeGen.externalLinkLibraries);
     auto allLinkPaths = combine(linkPaths, codeGen.externalLinkPaths);
-    return writeExecutableToFile(*codeGen.module, outputFile, allLinkLibraries, allLinkPaths, staticRuntime) ? 0 : 1;
+    return writeExecutableToFile(*codeGen.module, hostTarget.machine.get(), outputFile,
+                                 allLinkLibraries, allLinkPaths, staticRuntime) ? 0 : 1;
 }
 
 int Invocation::execute() {

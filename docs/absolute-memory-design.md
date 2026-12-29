@@ -146,7 +146,7 @@ RAM의 기본 연산은 일반 load/store다. MMIO는 모든 연산에서 volati
 - `src/memory_policy.h`는 빌드마다 정책을 읽고 소스 출처를 검사한다. 일반 모듈은 소스가 펼쳐져 함께 검사된다. 외부 오브젝트, 기존 LLVM IR과 외부 라이브러리는 신뢰 경계 밖이며 링크 시 재검증하지 않는다. 프로시저 매크로 모듈에서는 영역 선언을 차단한다.
 - `src/absolute_memory.cpp`에서 영역과 포인터 수명을 검사하고 `src/type_checker.cpp`에서 연산별 인자 타입을 검사한다. 효과 검사는 함수 이름을 보수적으로 추적하므로 동명 함수가 있으면 제한될 수 있다. 템플릿, 람다, 비동기 함수 안의 직접 접근은 허용하지 않는다.
 - 리터럴 주소는 컴파일 시 판정한다. 일반 식은 동적 검사를 생성하고 중복 제거와 루프 최적화는 LLVM의 최적화 파이프라인에 맡긴다. 위 루프 분기 방식은 최적화 시 지켜야 할 조건이며 모든 루프의 검사 제거를 보장하지 않는다.
-- 통합 시험은 `python tests/absolute_memory.py <tess 경로> --selfhost <tess-selfhost 경로> --benchmark`로 실행한다. 같은 LLVM 버전의 llc가 있는 디렉터리를 LLVM_BIN으로 지정한다. C++ 비교에는 clang++, 기계어 검사에는 llvm-objdump가 필요하다.
+- 통합 시험은 `python tests/absolute_memory.py <tess 경로> --selfhost <tess-selfhost 경로> --benchmark`로 실행한다. 객체 파일은 컴파일러에 연결한 LLVM이 생성한다. C++ 비교에는 clang++, 기계어 검사에는 llvm-objdump가 필요하다.
 
 | 검증 단위 | 통과 기준 |
 |---|---|

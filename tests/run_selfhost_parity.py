@@ -156,6 +156,9 @@ def compare_cli(native, selfhost, run, static):
         check("--run", source, "--", *arguments, status=17)
         for level in ("-O0", "-O1", "-O", "-O2"):
             check(level, "--run", source, "--", *arguments, status=17)
+        protected = [source.with_suffix(suffix) for suffix in (".tmp.ll", ".tmp.tmp.ll", ".tmp.o", ".tmp.obj")]
+        for path in protected:
+            path.write_bytes(b"existing file")
         check("--emit-obj", source, output=source.with_suffix(".o"))
         check("-c", source, output=source.with_suffix(".o"))
         check("--emit-exe", source, output=source.with_suffix(".exe"))
@@ -164,7 +167,16 @@ def compare_cli(native, selfhost, run, static):
         if static:
             standalone = source.parent / "static" / "standalone.exe"
             standalone.parent.mkdir()
+            for suffix in (".runtime.o", ".runtime.obj"):
+                path = standalone.with_suffix(suffix)
+                path.write_bytes(b"existing file")
+                protected.append(path)
             check("--static", "--emit-exe", source, marker=b"(static runtime)", output=standalone)
+        for path in protected:
+            if not path.is_file() or path.read_bytes() != b"existing file":
+                raise AssertionError(f"linking modified a neighboring file: {path}")
+        check("--emit-obj", source, "-o", source.parent / "missing" / "output.o",
+              status=1, marker=b"Failed to open object file")
         check("-g", "--emit-ir", source, output=source.with_suffix(".ll"))
         check("-g", "-S", source, output=source.with_suffix(".ll"))
         check("--expand", source, marker=b"def main")

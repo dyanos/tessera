@@ -100,7 +100,8 @@ Common requirements:
 - LLVM development files and CMake package files. LLVM 18 through 23 are
   supported. `src/llvm_compat.h` picks the right API for each release, and the
   code builds without deprecation warnings against LLVM 23.
-- LLVM command line tools, especially `llc`, for `--emit-obj` and `--emit-exe`.
+- LLVM's native target backend. Install the matching command line tools
+  for IR validation and tests that call `llvm-as`, `llc` or `llvm-objdump`.
 - A native C++ linker driver, usually `c++`, `clang++`, or `g++`.
 
 Optional requirements:
@@ -135,7 +136,7 @@ sudo pacman -S base-devel cmake ninja llvm clang lld openmp libedit
 ```
 
 Package names vary by distribution. The important pieces are the LLVM CMake
-package (`LLVMConfig.cmake`), LLVM libraries/headers, and the `llc` executable.
+package (`LLVMConfig.cmake`), LLVM libraries and headers, and the native backend.
 
 ### macOS Packages
 
@@ -145,9 +146,8 @@ Homebrew example:
 brew install cmake ninja llvm libomp libedit
 ```
 
-Homebrew LLVM is not always on the default compiler/linker search path. Use
-`LLVM_DIR`, `LLVM_BIN`, and `PATH` as shown below if CMake or `--emit-exe` cannot
-find LLVM.
+Homebrew LLVM may be outside the default search path. Set `LLVM_DIR` for
+CMake and add the matching LLVM bin directory to `PATH` for the tests.
 
 ## Build
 
@@ -410,17 +410,15 @@ standard-library roots: directories given with `--lib-path <dir>`, entries of
 directories, so a build in `x64/Debug` finds the repository `lib/`). See
 `LANGUAGE_SPEC.md`.
 
-`--emit-obj` and `--emit-exe` call `llc`. The compiler searches for `llc` in:
-
-1. `LLVM_BIN`
-2. `../llvm-project/build/bin`
-3. `PATH`
-
-Examples:
+`--emit-obj` and `--emit-exe` use the native target in the LLVM library
+linked into Tessera. They no longer run `llc` or `clang` to create object
+files. To choose an external LLVM toolchain, emit IR and run the tool
+explicitly. For example, on macOS with Homebrew:
 
 ```sh
-export LLVM_BIN="$(brew --prefix llvm)/bin"
-export PATH="$LLVM_BIN:$PATH"
+export PATH="$(brew --prefix llvm)/bin:$PATH"
+Debug/tess --emit-ir tests/positive/00_smoke/002_basic_functions.csec -o example.ll
+llc -relocation-model=pic -filetype=obj example.ll -o example.o
 ```
 
 Standard runtime APIs are provided through a C#-style native system assembly.

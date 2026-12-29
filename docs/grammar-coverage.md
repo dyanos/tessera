@@ -71,8 +71,8 @@ All paths in this table are relative to [tests](../tests).
 ## Extended validation
 
 Run the suite with the native compiler and its CMake stage 2 driver.
-Use a matching LLVM toolchain for linking. On Windows, set LLVM_BIN to its
-bin directory and put that directory on PATH.
+Put the matching LLVM tools on PATH so the suite can validate emitted IR.
+The compiler uses the linked LLVM backend for object output.
 
 ```sh
 python tests/run_full_validation.py x64/Release/tess.exe x64/Release/tess-selfhost-stage2.exe
