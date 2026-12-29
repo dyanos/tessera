@@ -34,10 +34,33 @@ static std::string csec_closure_destructor(int cursor, const std::vector<int>& m
     return output + "  ret void\n}\n\n";
 }
 
-static std::string csec_closure_scoped(const std::string& definition, bool managedReturn) {
-    if (definition.find("%tess.managed.scope") == std::string::npos && !managedReturn) return definition;
-    char* scoped = csec_llvm_selfhost_scope(definition.c_str(), managedReturn);
-    std::string output = scoped ? scoped : "";
-    csecFree(scoped);
+static std::string csec_llvm_scope_text(const std::string& input, bool managedReturn) {
+    std::string output;
+    for (size_t pos = 0; pos < input.size();) {
+        size_t end = input.find('\n', pos);
+        if (end == std::string::npos) end = input.size();
+        const std::string line = input.substr(pos, end - pos);
+        if (line.rfind("  ret ", 0) == 0) {
+            const std::string result = managedReturn && line.rfind("  ret ptr ", 0) == 0 ? line.substr(10) : "null";
+            output += "  call void @csec_selfhost_scope_end(ptr %tess.managed.scope, ptr " + result + ")\n";
+        } else if (line.rfind("  br ", 0) == 0) {
+            output += "  call void @csec_selfhost_scope_collect(ptr %tess.managed.scope)\n";
+        }
+        output += line;
+        if (end < input.size()) output += '\n';
+        if (line == "entry:") {
+            output += "  %tess.managed.scope = call ptr @csec_selfhost_scope_begin()\n";
+        }
+        pos = end + 1;
+    }
     return output;
+}
+
+char* csec_llvm_selfhost_scope(const char* definition, int managedReturn) {
+    return csecCopyText(csec_llvm_scope_text(definition ? definition : "", managedReturn != 0));
+}
+
+static std::string csec_closure_scoped(std::string definition, bool managedReturn) {
+    if (!managedReturn && definition.find("%tess.managed.scope") == std::string::npos) return definition;
+    return csec_llvm_scope_text(definition, managedReturn);
 }

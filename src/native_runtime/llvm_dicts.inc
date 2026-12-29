@@ -143,10 +143,8 @@ static std::string csec_dict_expression_type(const char* tokens, int start, int 
             case 'C': return "Char";
             case 'B': return "Boolean";
             case 'I': {
-                char* type = csec_lookup_visible_value_type(tokens, start, csec_token_text_at(tokens, start));
-                std::string result = csec_dict_canonical_type(type && *type ? type : "Int");
-                if (type && *type) std::free(type);
-                return result;
+                const std::string type = csec_visible_value_type(tokens, start, csec_token_text_at(tokens, start));
+                return csec_dict_canonical_type(type.empty() ? "Int" : type);
             }
             default: break;
         }
@@ -224,7 +222,7 @@ static bool csec_dict_named_types(const char* tokens, int at, CsecDictTypes& typ
         }
         return false;
     }
-    const int function = csec_enclosing_function_declaration(tokens, at);
+    const int function = csec_enclosing_function_decl_start(tokens, at);
     if (function < 0) return false;
     for (int cursor = function; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
         if (csec_native_token_is(tokens, cursor, 'O', "{") || csec_native_token_is(tokens, cursor, 'O', "=")) break;

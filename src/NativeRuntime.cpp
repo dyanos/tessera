@@ -51,6 +51,7 @@
 
 #include "native_runtime/leak_check.inc"
 #include "native_runtime/runtime_support.inc"
+#include "native_runtime/selfhost_scope.inc"
 #include "native_runtime/llvm_helper_calls.inc"
 #include "native_runtime/llvm_helper_control.inc"
 #include "native_runtime/lexer_runtime.inc"

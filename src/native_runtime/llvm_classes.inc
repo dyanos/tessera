@@ -494,12 +494,32 @@ static std::string csec_class_field_llvm_type(const char* tokens, int ordinal, c
 
 static bool csec_is_string_class_constructor_param(const char* tokens, int ordinal, const char* name);
 
-static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit);
+static std::string csec_receiver_storage(const std::vector<std::pair<std::string, std::string>>& parameters,
+                                         const std::string& field) {
+    for (const auto& parameter : parameters)
+        if (parameter.first == field) return "this.field." + field;
+    return field;
+}
+
+static std::string csec_receiver_storage(const char* tokens, int use, const std::string& field) {
+    const int method = csec_enclosing_function_decl_start(tokens, use);
+    return method < 0 ? field : csec_receiver_storage(csec_function_params(tokens, method), field);
+}
+
+struct CsecLlvmFunction {
+    std::string text;
+    bool helper;
+};
+
+static CsecLlvmFunction csec_generate_llvm_function_until(const char* tokens, int declStart, int limit);
 
 static std::string csec_class_method_definition(const char* tokens, int classStart, int methodStart) {
     const std::string className = csec_top_level_decl_name(tokens, classStart);
     const std::string methodName = csec_top_level_decl_name(tokens, methodStart);
     const int limit = csec_find_decl_body_end(tokens, csec_find_decl_body_start(tokens, classStart));
+    const auto fields = csec_class_constructor_params(tokens, classStart);
+    const auto parameters = csec_function_params(tokens, methodStart);
+    const auto resultType = csec_function_return_type(tokens, methodStart);
     const int methodEnd = (std::min)(limit, csec_advance_top_level_decl(tokens, methodStart));
     const int expression = csec_find_top_level_operator(tokens, methodStart, methodEnd, 1);
     const int valueStart = expression >= methodStart ? expression + 1 : -1;
@@ -510,14 +530,14 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
     bool classStringValue = false;
     if (valueStart >= 0) {
         const char* valueName = csec_token_text_at(tokens, valueStart);
-        for (const auto& parameter : csec_class_constructor_params(tokens, classStart)) {
+        for (const auto& parameter : fields) {
             if (parameter.first == valueName && parameter.second == "String") classStringValue = true;
         }
         for (const auto& field : csec_class_ptr_fields(tokens, classStart)) {
             if (field.first.rfind(std::string(valueName) + ".addr.", 0) == 0) classStringValue = true;
         }
     }
-    if (lengthProperty && std::strcmp(csec_function_return_type_at(tokens, methodStart), "Int") == 0 &&
+    if (parameters.empty() && lengthProperty && resultType == "Int" &&
         classStringValue) {
         const int fieldIndex = csec_class_field_index(tokens, classStart, csec_token_text_at(tokens, valueStart));
         if (fieldIndex >= 0) {
@@ -529,17 +549,15 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
                 "  ret i32 %ret\n}\n\n";
         }
     }
-    char* raw = csec_generate_llvm_function_until(tokens, methodStart, limit);
-    if (!raw) return "";
-    std::string definition(raw);
+    std::string definition = csec_generate_llvm_function_until(tokens, methodStart, limit).text;
     // These String fast-paths emit a `(ptr %arg.this)` field-accessor signature, so they are only
     // valid for parameter-less getters (`def name(): String = prefix`). A method with its own
     // parameters (`def greet(who): String = prefix + who`) must fall through to the general
     // generation below, which keeps the method parameters — otherwise `who` is dropped and only the
     // field is returned.
-    if (std::strcmp(csec_function_return_type_at(tokens, methodStart), "String") == 0 &&
-        csec_function_params(tokens, methodStart).empty()) {
-        for (const auto& parameter : csec_class_constructor_params(tokens, classStart)) {
+    if (resultType == "String" &&
+        parameters.empty()) {
+        for (const auto& parameter : fields) {
             if (parameter.second != "String") continue;
             if (definition.find("ret ptr %ret") == std::string::npos) continue;
             const int fieldIndex = csec_class_field_index(tokens, classStart, parameter.first.c_str());
@@ -570,8 +588,8 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
                 "  ret ptr %ret\n}\n\n";
         }
     }
-    if (std::strcmp(csec_function_return_type_at(tokens, methodStart), "Int") == 0 && methodName == "length") {
-        for (const auto& parameter : csec_class_constructor_params(tokens, classStart)) {
+    if (parameters.empty() && resultType == "Int" && methodName == "length") {
+        for (const auto& parameter : fields) {
             if (parameter.second != "String") continue;
             const std::string integerLoad = "%ret = load i32, ptr %" + parameter.first;
             if (definition.find(integerLoad) == std::string::npos) continue;
@@ -593,7 +611,6 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
         position += replacement.size();
     }
 
-    const auto fields = csec_class_constructor_params(tokens, classStart);
     const auto declaredFields = csec_class_i32_fields(tokens, classStart);
     const auto declaredBooleanFields = csec_class_i1_fields(tokens, classStart);
     const auto declaredPointerFields = csec_class_ptr_fields(tokens, classStart);
@@ -605,49 +622,35 @@ static std::string csec_class_method_definition(const char* tokens, int classSta
     const bool pointerReceiver = csec_class_uses_pointer_receiver(tokens, classStart);
     std::string receiverParams;
     std::string receiverAllocas;
-    int fieldIndex = 0;
     if (pointerReceiver) {
+        int fieldIndex = 0;
         receiverParams = "ptr %arg.this";
-        // Every constructor parameter occupies a layout slot, so emit a pointer for each one.
-        // Skipping the wider types here would misalign the indices of the fields that follow.
-        for (const auto& field : fields) {
-            receiverAllocas += "  %" + field.first + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-        }
+        auto bindField = [&](const std::string& name, int index) {
+            receiverAllocas += "  %" + csec_receiver_storage(parameters, name) +
+                " = getelementptr inbounds %class." + className +
+                ", ptr %arg.this, i32 0, i32 " + std::to_string(index) + "\n";
+        };
+        for (const auto& field : fields) bindField(field.first, fieldIndex++);
         fieldIndex += csec_class_inherited_field_count(tokens, classStart);
-        for (const auto& field : declaredFields) {
-            receiverAllocas += "  %" + field.first + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-            const size_t suffix = field.first.find(".addr.");
-            if (suffix != std::string::npos) {
-                receiverAllocas += "  %" + field.first.substr(0, suffix) + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex - 1) + "\n";
+        auto bindDeclared = [&](const auto& group) {
+            for (const auto& field : group) {
+                bindField(field.first, fieldIndex);
+                const size_t suffix = field.first.find(".addr.");
+                if (suffix != std::string::npos) bindField(field.first.substr(0, suffix), fieldIndex);
+                ++fieldIndex;
             }
-        }
-        for (const auto& field : declaredBooleanFields) {
-            receiverAllocas += "  %" + field.first + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-            const size_t suffix = field.first.find(".addr.");
-            if (suffix != std::string::npos) {
-                receiverAllocas += "  %" + field.first.substr(0, suffix) + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex - 1) + "\n";
-            }
-        }
-        for (const auto& field : declaredPointerFields) {
-            receiverAllocas += "  %" + field.first + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-            const size_t suffix = field.first.find(".addr.");
-            if (suffix != std::string::npos) {
-                receiverAllocas += "  %" + field.first.substr(0, suffix) + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex - 1) + "\n";
-            }
-        }
-        for (const auto& field : csec_class_wide_fields(tokens, classStart)) {
-            receiverAllocas += "  %" + field.first + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex++) + "\n";
-            const size_t suffix = field.first.find(".addr.");
-            if (suffix != std::string::npos) {
-                receiverAllocas += "  %" + field.first.substr(0, suffix) + " = getelementptr inbounds %class." + className + ", ptr %arg.this, i32 0, i32 " + std::to_string(fieldIndex - 1) + "\n";
-            }
-        }
+        };
+        bindDeclared(declaredFields);
+        bindDeclared(declaredBooleanFields);
+        bindDeclared(declaredPointerFields);
+        bindDeclared(csec_class_wide_fields(tokens, classStart));
     } else for (const auto& field : fields) {
         if (std::strcmp(csec_llvm_type_for_name(field.second.c_str()), "i32") != 0) return definition;
         if (!receiverParams.empty()) receiverParams += ", ";
         receiverParams += "i32 %arg.this." + field.first;
-        receiverAllocas += "  %" + field.first + " = alloca i32\n";
-        receiverAllocas += "  store i32 %arg.this." + field.first + ", ptr %" + field.first + "\n";
+        const auto slot = csec_receiver_storage(parameters, field.first);
+        receiverAllocas += "  %" + slot + " = alloca i32\n";
+        receiverAllocas += "  store i32 %arg.this." + field.first + ", ptr %" + slot + "\n";
     }
     if (paramsEnd > paramsStart) receiverParams += ", ";
     definition.insert(paramsStart, receiverParams);
@@ -669,9 +672,7 @@ static std::string csec_object_method_definition(const char* tokens, int objectS
     const std::string objectName = csec_top_level_decl_name(tokens, objectStart);
     const std::string methodName = csec_top_level_decl_name(tokens, methodStart);
     const int limit = csec_find_decl_body_end(tokens, csec_find_decl_body_start(tokens, objectStart));
-    char* raw = csec_generate_llvm_function_until(tokens, methodStart, limit);
-    if (!raw) return "";
-    std::string definition(raw);
+    std::string definition = csec_generate_llvm_function_until(tokens, methodStart, limit).text;
     const std::string original = "@" + methodName + "(";
     const std::string replacement = "@" + objectName + "_" + methodName + "(";
     size_t position = 0;
@@ -682,11 +683,16 @@ static std::string csec_object_method_definition(const char* tokens, int objectS
     const size_t entry = definition.find("entry:\n");
     if (entry == std::string::npos) return definition;
     std::string initializers;
+    const auto parameters = csec_function_params(tokens, methodStart);
     for (const auto& field : csec_class_i32_fields(tokens, objectStart)) {
         const std::string value = "%object." + field.first;
         initializers += "  %" + field.first + " = alloca i32\n";
         initializers += csec_emit_i32_expression(tokens, field.second.first, field.second.second, value);
         initializers += "  store i32 " + value + ", ptr %" + field.first + "\n";
+        const std::string name = field.first.substr(0, field.first.find(".addr."));
+        if (name != field.first)
+            initializers += "  %" + csec_receiver_storage(parameters, name) +
+                " = getelementptr i32, ptr %" + field.first + ", i32 0\n";
     }
     definition.insert(entry + 7, initializers);
     return definition;
@@ -735,6 +741,23 @@ static std::string csec_lambda_function_name(int declaration) {
 }
 
 #include "llvm_lambda_types.inc"
+
+static std::string csec_visible_storage_name(const char* tokens, int limit, const char* name) {
+    const int id = name ? csec_lambda_symbol(tokens,limit,name) : -1;
+    if (id > 0 && !csec_native_token_is(tokens,id-1,'K',"val") && !csec_native_token_is(tokens,id-1,'K',"var"))
+        return name;
+    const int declaration = id > 0 ? id - 1 : csec_find_visible_local(tokens, limit, name);
+    if (declaration < 0) return name ? name : "";
+    return std::string(name ? name : "") + ".addr." + std::to_string(declaration);
+}
+
+static std::string csec_visible_value_type(const char* tokens, int limit, const char* name) {
+    const int declaration = csec_find_visible_local(tokens, limit, name);
+    if (declaration < 0) return "Int";
+    const int end = limit < declaration ? declaration : limit;
+    const int initializer = csec_find_top_level_operator(tokens, declaration, end, 1);
+    return csec_c_local_type(tokens, declaration, end, initializer);
+}
 
 static std::vector<std::string> csec_lambda_capture_names(const char* tokens, int declaration, int declarationEnd) {
     std::vector<std::string> captures;
@@ -800,7 +823,7 @@ static std::vector<int> csec_managed_captures(const char* tokens, int declaratio
     return managed;
 }
 
-static std::string csec_generate_llvm_flat_body_typed(const char*, int, int, const char*);
+static std::string csec_llvm_function_body(const char*, int, int, const char*);
 
 static std::string csec_lambda_type_definitions(const char* tokens) {
     std::string output;
@@ -841,7 +864,7 @@ static std::string csec_lambda_definition(const char* tokens, int declaration, i
     const bool byReference = csec_lambda_captures_by_reference(tokens, declaration, declarationEnd);
     int captureIndex = 0;
     for (const std::string& capture : csec_lambda_capture_names(tokens, declaration, declarationEnd)) {
-        const std::string storage = csec_lookup_visible_storage_name(tokens, declaration, capture.c_str());
+        const std::string storage = csec_visible_storage_name(tokens, declaration, capture.c_str());
         const std::string width = csec_llvm_type_for_name(csec_binding_type(tokens,declaration,capture));
         const std::string environmentField = "%capture.env." + std::to_string(captureIndex++);
         allocas += "  " + environmentField + " = getelementptr inbounds " + csec_lambda_environment_type_name(declaration) +
@@ -871,11 +894,11 @@ static std::string csec_lambda_definition(const char* tokens, int declaration, i
     std::string definition = "define " + std::string(resultType) + " @" +
         csec_lambda_function_name(declaration) + "(" + parameters + ") {\nentry:\n" + allocas;
     CsecLambdaScope::active->emittingLambda = true;
-    definition += csec_generate_llvm_flat_body_typed(tokens, bodyStart, bodyEnd, resultType);
+    definition += csec_llvm_function_body(tokens, bodyStart, bodyEnd, resultType);
     CsecLambdaScope::active->emittingLambda = false;
     definition += "}\n\n";
     return csec_closure_destructor(declaration,csec_managed_captures(tokens,declaration,declarationEnd)) +
-        csec_closure_scoped(definition, csec_managed_capture(signature.result));
+        csec_closure_scoped(std::move(definition), csec_managed_capture(signature.result));
 }
 
 static std::string csec_lambda_definitions(const char* tokens) {
@@ -890,18 +913,8 @@ static std::string csec_lambda_definitions(const char* tokens) {
     return output;
 }
 
-static int csec_enclosing_function_declaration(const char* tokens, int ordinal) {
-    for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (!csec_native_token_is(tokens, cursor, 'K', "def")) continue;
-        const int bodyStart = csec_find_decl_body_start(tokens, cursor);
-        const int bodyEnd = csec_find_decl_body_end(tokens, bodyStart);
-        if (bodyStart >= 0 && ordinal >= bodyStart && ordinal < bodyEnd) return cursor;
-    }
-    return -1;
-}
-
 static bool csec_is_function_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "(";
@@ -910,7 +923,7 @@ static bool csec_is_function_parameter(const char* tokens, int ordinal, const ch
 }
 
 static bool csec_is_i32_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "Vector" || parameter.second == "Array";
@@ -919,7 +932,7 @@ static bool csec_is_i32_array_parameter(const char* tokens, int ordinal, const c
 }
 
 static bool csec_is_i1_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -934,7 +947,7 @@ static bool csec_is_i1_array_parameter(const char* tokens, int ordinal, const ch
 }
 
 static bool csec_is_i8_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -949,7 +962,7 @@ static bool csec_is_i8_array_parameter(const char* tokens, int ordinal, const ch
 }
 
 static bool csec_is_i16_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -964,7 +977,7 @@ static bool csec_is_i16_array_parameter(const char* tokens, int ordinal, const c
 }
 
 static bool csec_is_i64_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -981,7 +994,7 @@ static bool csec_is_i64_array_parameter(const char* tokens, int ordinal, const c
 }
 
 static bool csec_is_f32_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -996,7 +1009,7 @@ static bool csec_is_f32_array_parameter(const char* tokens, int ordinal, const c
 }
 
 static bool csec_is_f64_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -1011,7 +1024,7 @@ static bool csec_is_f64_array_parameter(const char* tokens, int ordinal, const c
 }
 
 static bool csec_is_ptr_array_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -1027,7 +1040,7 @@ static bool csec_is_ptr_array_parameter(const char* tokens, int ordinal, const c
 
 static bool csec_is_pointer_parameter(const char* tokens, int ordinal, const char* name) {
     if (!name) return false;
-    int function = csec_enclosing_function_declaration(tokens, ordinal);
+    int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0) {
         for (int cursor = 0; csec_token_kind_at(tokens, cursor) != 'E';) {
             const int next = csec_advance_top_level_decl(tokens, cursor);
@@ -1055,7 +1068,7 @@ static bool csec_is_pointer_local(const char* tokens, int ordinal, const char* n
 }
 
 static bool csec_is_boolean_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "Boolean";
@@ -1073,7 +1086,7 @@ static bool csec_is_boolean_local(const char* tokens, int ordinal, const char* n
 }
 
 static bool csec_is_float_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "Float";
@@ -1091,7 +1104,7 @@ static bool csec_is_float_local(const char* tokens, int ordinal, const char* nam
 }
 
 static bool csec_is_double_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "Double";
@@ -1109,7 +1122,7 @@ static bool csec_is_double_local(const char* tokens, int ordinal, const char* na
 }
 
 static bool csec_is_string_parameter(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     if (function < 0 || !name) return false;
     for (const auto& parameter : csec_function_params(tokens, function)) {
         if (parameter.first == name) return parameter.second == "String";
@@ -1163,7 +1176,7 @@ static bool csec_is_string_expression(const char* tokens, int start, int end) {
         csec_native_token_is(tokens, start + 1, 'O', "(") &&
         csec_find_closing_token(tokens, start + 1, end, "(", ")") == end - 1) {
         const int callee = csec_top_level_function_declaration(tokens, csec_token_text_at(tokens, start));
-        if (callee >= 0 && std::strcmp(csec_function_return_type_at(tokens, callee), "String") == 0) return true;
+        if (callee >= 0 && csec_function_return_type(tokens, callee) == "String") return true;
     }
     // A class instance method call `obj.method(args)` is a String expression when the overload
     // selected by the argument types returns String. This lets untyped contexts (such as
@@ -1176,7 +1189,7 @@ static bool csec_is_string_expression(const char* tokens, int start, int end) {
         if (classStart >= 0) {
             const int method = csec_resolve_class_method_by_args(tokens, classStart,
                 csec_token_text_at(tokens, start + 2), start + 4, end - 1);
-            if (method >= 0 && std::strcmp(csec_function_return_type_at(tokens, method), "String") == 0) {
+            if (method >= 0 && csec_function_return_type(tokens, method) == "String") {
                 return true;
             }
         }
@@ -1198,14 +1211,14 @@ static bool csec_is_string_expression(const char* tokens, int start, int end) {
         if (classStart >= 0) {
             const std::string operatorMethod = std::string("operator") + csec_token_text_at(tokens, operation);
             const int method = csec_resolve_class_method_by_args(tokens, classStart, operatorMethod.c_str(), operation + 1, end);
-            if (method >= 0 && std::strcmp(csec_function_return_type_at(tokens, method), "String") == 0) return true;
+            if (method >= 0 && csec_function_return_type(tokens, method) == "String") return true;
         }
     }
     return false;
 }
 
 static bool csec_function_parameter_returns_boolean(const char* tokens, int ordinal, const char* name) {
-    const int function = csec_enclosing_function_declaration(tokens, ordinal);
+    const int function = csec_enclosing_function_decl_start(tokens, ordinal);
     const int paramEnd = function >= 0 ? csec_function_param_end(tokens, function) : -1;
     if (paramEnd < 0 || !name) return false;
     for (int cursor = function; cursor < paramEnd; ++cursor) {
@@ -1263,7 +1276,7 @@ static bool csec_expression_is_boolean(const char* tokens, int start, int end) {
     if (csec_token_kind_at(tokens, start) == 'I' && start + 1 < end && csec_native_token_is(tokens, start + 1, 'O', "(")) {
         if (csec_function_parameter_returns_boolean(tokens, start, csec_token_text_at(tokens, start))) return true;
         const int function = csec_top_level_function_declaration(tokens, csec_token_text_at(tokens, start));
-        return function >= 0 && std::strcmp(csec_function_return_type_at(tokens, function), "Boolean") == 0;
+        return function >= 0 && csec_function_return_type(tokens, function) == "Boolean";
     }
     return false;
 }
@@ -1312,7 +1325,7 @@ static int csec_operator_result_class(const char* tokens, int function);
 static int csec_local_instance_class(const char* tokens, int ordinal, const char* name) {
     const int declaration = csec_find_visible_local(tokens, ordinal, name);
     if (declaration < 0) {
-        int function = csec_enclosing_function_declaration(tokens, ordinal);
+        int function = csec_enclosing_function_decl_start(tokens, ordinal);
         if (function < 0) {
             for (int pos = ordinal - 1; pos >= 0; --pos) {
                 if (csec_native_token_is(tokens, pos, 'K', "def")) {
@@ -1392,7 +1405,7 @@ int csec_instance_call_returns_string(const char* tokens, int receiverOrdinal, i
     const int method = csec_resolve_class_method_by_args(tokens, classStart,
         csec_token_text_at(tokens, receiverOrdinal + 2), receiverOrdinal + 4, methodClose);
     if (method < 0) return 0;
-    return std::strcmp(csec_function_return_type_at(tokens, method), "String") == 0 ? 1 : 0;
+    return csec_function_return_type(tokens, method) == "String" ? 1 : 0;
 }
 
 static bool csec_expression_is_float(const char* tokens, int start, int end) {
@@ -1420,7 +1433,7 @@ static bool csec_expression_is_float(const char* tokens, int start, int end) {
     }
     if (csec_native_token_is(tokens, start + 1, 'O', "(")) {
         const int function = csec_top_level_function_declaration(tokens, csec_token_text_at(tokens, start));
-        return function >= 0 && std::strcmp(csec_function_return_type_at(tokens, function), "Float") == 0;
+        return function >= 0 && csec_function_return_type(tokens, function) == "Float";
     }
     if (start + 3 < end && csec_native_token_is(tokens, start + 1, 'O', ".") &&
         csec_token_kind_at(tokens, start + 2) == 'I' && csec_native_token_is(tokens, start + 3, 'O', "(")) {
@@ -1431,7 +1444,7 @@ static bool csec_expression_is_float(const char* tokens, int start, int end) {
             csec_token_kind_at(tokens, initializer + 2) == 'I') {
             const int classStart = csec_find_class_declaration(tokens, csec_token_text_at(tokens, initializer + 2));
             const int method = classStart >= 0 ? csec_find_class_method_declaration(tokens, classStart, csec_token_text_at(tokens, start + 2)) : -1;
-            return method >= 0 && std::strcmp(csec_function_return_type_at(tokens, method), "Float") == 0;
+            return method >= 0 && csec_function_return_type(tokens, method) == "Float";
         }
     }
     return false;
@@ -1454,7 +1467,7 @@ static bool csec_expression_is_double(const char* tokens, int start, int end) {
         return csec_is_double_local(tokens, start, csec_token_text_at(tokens, start)) || csec_is_double_parameter(tokens, start, csec_token_text_at(tokens, start));
     if (csec_native_token_is(tokens, start + 1, 'O', "(")) {
         const int function = csec_top_level_function_declaration(tokens, csec_token_text_at(tokens, start));
-        return function >= 0 && std::strcmp(csec_function_return_type_at(tokens, function), "Double") == 0;
+        return function >= 0 && csec_function_return_type(tokens, function) == "Double";
     }
     return false;
 }
@@ -1500,8 +1513,8 @@ static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, 
         csec_resolve_class_method_by_args(tokens, classStart, csec_token_text_at(tokens, start + 2), start + 4, callClose) : -1;
     if (classStart >= 0 && csec_class_uses_pointer_receiver(tokens, classStart)) {
         const std::string receiver = resultName + ".this";
-        const char* storage = csec_lookup_visible_storage_name(tokens, start, csec_token_text_at(tokens, start));
-        output += "  " + receiver + " = load ptr, ptr %" + std::string(storage) + "\n";
+        const std::string storage = csec_visible_storage_name(tokens, start, csec_token_text_at(tokens, start));
+        output += "  " + receiver + " = load ptr, ptr %" + storage + "\n";
         arguments = "ptr " + receiver;
     } else appendArguments(instanceStart + 3, constructorClose);
     // Method arguments, lowered by the resolved overload's parameter types so a String argument
@@ -1529,7 +1542,7 @@ static bool csec_emit_i32_instance_call(const char* tokens, int start, int end, 
     }
     const std::string methodSymbol = methodStart >= 0 ? csec_class_method_symbol(tokens, classStart, methodStart)
         : std::string(className) + "_" + csec_mangle_method_name(csec_token_text_at(tokens, start + 2));
-    if (methodStart >= 0 && std::strcmp(csec_function_return_type_at(tokens, methodStart), "Boolean") == 0) {
+    if (methodStart >= 0 && csec_function_return_type(tokens, methodStart) == "Boolean") {
         const std::string booleanResult = resultName + ".i1";
         output += "  " + booleanResult + " = call i1 @" + methodSymbol + "(" + arguments + ")\n";
         output += "  " + resultName + " = zext i1 " + booleanResult + " to i32\n";
@@ -1547,9 +1560,9 @@ static bool csec_emit_ptr_instance_call(const char* tokens, int start, int end, 
     const int methodStart = classStart >= 0 ?
         csec_resolve_class_method_by_args(tokens, classStart, csec_token_text_at(tokens, start + 2), start + 4, callClose) : -1;
     if (methodStart < 0) return false;
-    const char* resultType = csec_function_return_type_at(tokens, methodStart);
-    const int resultClass = csec_find_class_declaration(tokens, resultType);
-    if (std::strcmp(resultType, "String") != 0 &&
+    const std::string resultType = csec_function_return_type(tokens, methodStart);
+    const int resultClass = csec_find_class_declaration(tokens, resultType.c_str());
+    if (resultType != "String" &&
         (resultClass < 0 || !csec_class_uses_pointer_receiver(tokens, resultClass))) return false;
 
     const bool pointerReceiver = csec_class_uses_pointer_receiver(tokens, classStart);
@@ -1560,9 +1573,9 @@ static bool csec_emit_ptr_instance_call(const char* tokens, int start, int end, 
     std::string body;
     std::string arguments;
     if (pointerReceiver) {
-        const char* storage = csec_lookup_visible_storage_name(tokens, start, csec_token_text_at(tokens, start));
+        const std::string storage = csec_visible_storage_name(tokens, start, csec_token_text_at(tokens, start));
         const std::string receiver = resultName + ".this";
-        body += "  " + receiver + " = load ptr, ptr %" + std::string(storage) + "\n";
+        body += "  " + receiver + " = load ptr, ptr %" + storage + "\n";
         arguments = "ptr " + receiver;
     }
     const auto parameters = csec_function_params(tokens, methodStart);

@@ -63,7 +63,7 @@ jobs:
           python tests/check_build_sources.py --compile-commands build/compile_commands.json
           ext=so
           if [ "$RUNNER_OS" = macOS ]; then ext=dylib; fi
-          python tests/runtime_api.py --library "Debug/libSystem.Native.$ext"
+          python tests/runtime_api.py --library "Debug/libSystem.Native.$ext" --compiler Debug/tess
 
       - name: Check ScriptEngine
         run: cmake --build build --target check-script-engine --parallel 2
@@ -129,7 +129,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/check_build_sources.py --compile-commands build/compile_commands.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tests/runtime_api.py --library x64/Release/System.Native.dll
+          python tests/runtime_api.py --library x64/Release/System.Native.dll --compiler x64/Release/tess.exe
       - name: Check nested runs and UTF-8 macro cache paths
         run: |
           foreach ($driver in "tess", "tess-selfhost-stage2") {

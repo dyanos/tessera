@@ -461,6 +461,40 @@ int csec_find_lambda_arrow(const char* tokens, int start, int end) {
     return arrow < end && csec_token_is(tokens, arrow, 'O', "->") ? arrow : -1;
 }
 
+static std::string csec_function_return_type(const char* tokens, int declStart) {
+    int declEnd = csec_advance_top_level_decl(tokens, declStart);
+    int paramStart = -1;
+    for (int cursor = declStart; cursor < declEnd && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
+        if (csec_native_token_is(tokens, cursor, 'O', "(")) {
+            paramStart = cursor;
+            break;
+        }
+        if (csec_native_token_is(tokens, cursor, 'O', "{") || csec_native_token_is(tokens, cursor, 'O', ";")) {
+            break;
+        }
+    }
+    if (paramStart < 0) return "Unit";
+
+    int paramEnd = csec_native_find_closing_token(tokens, paramStart, declEnd, "(", ")");
+    if (paramEnd < 0) return "Unit";
+    if (!csec_native_token_is(tokens, paramEnd + 1, 'O', ":")) return "Unit";
+
+    std::string typeName;
+    int depth = 0;
+    for (int cursor = paramEnd + 2; cursor < declEnd && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
+        const std::string text = csec_token_text_at(tokens, cursor);
+        if (depth == 0 && (text == "{" || text == "=" || text == ";" || text == ",")) break;
+        if (text == "(" || text == "[" || text == "<") ++depth;
+        if (text == ")" || text == "]" || text == ">") --depth;
+        typeName += text;
+    }
+    return typeName.empty() ? "Unit" : typeName;
+}
+
+char* csec_function_return_type_at(const char* tokens, int declStart) {
+    return csecCopyText(csec_function_return_type(tokens, declStart));
+}
+
 char* csec_generate_symbol_table(const char* tokens) {
     std::string output;
     if (!csec_validate_top_level(tokens)) {
@@ -478,7 +512,7 @@ char* csec_generate_symbol_table(const char* tokens) {
                 output += name;
                 output += " params=" + std::to_string(csec_count_function_params(tokens, cursor));
                 output += " returns=";
-                output += csec_function_return_type_at(tokens, cursor);
+                output += csec_function_return_type(tokens, cursor);
                 output += "\n";
                 if (std::strcmp(kind, "external-function") == 0) {
                     output += "  External function ";
@@ -513,22 +547,20 @@ char* csec_generate_symbol_table(const char* tokens) {
             while (csec_token_kind_at(tokens, cursor) == 'M') ++cursor;
         }
     }
-    char* result = static_cast<char*>(csecAlloc(output.size() + 1));
-    if (!result) return nullptr;
-    std::memcpy(result, output.c_str(), output.size() + 1);
-    return result;
+    return csecCopyText(output);
 }
 
-char* csec_append_expression_until(const char* tokens, int start, int end) {
+static std::string csec_expression_text(const char* tokens, int start, int end) {
     std::string output;
     for (int cursor = start; cursor < end && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
         output += csec_token_text_at(tokens, cursor);
         if (cursor + 1 < end) output += " ";
     }
-    char* result = static_cast<char*>(csecAlloc(output.size() + 1));
-    if (!result) return nullptr;
-    std::memcpy(result, output.c_str(), output.size() + 1);
-    return result;
+    return output;
+}
+
+char* csec_append_expression_until(const char* tokens, int start, int end) {
+    return csecCopyText(csec_expression_text(tokens, start, end));
 }
 
 char* csec_ir_operator_name(const char* text) {
@@ -587,6 +619,7 @@ int csec_advance_top_level_decl(const char* tokens, int ordinal) {
             if (std::strcmp(text, ")") == 0) --paren;
             if (std::strcmp(text, "{") == 0) ++brace;
             if (std::strcmp(text, "}") == 0) {
+                if (cursor > ordinal && brace == 0 && paren == 0 && bracket == 0) return cursor;
                 --brace;
                 if (brace == 0 && paren == 0 && bracket == 0) return cursor + 1;
             }
@@ -807,13 +840,6 @@ static const char* csec_llvm_type_for_name(const std::string& typeName) {
     return "ptr";
 }
 
-static char* csec_owned_string(const std::string& text) {
-    char* result = static_cast<char*>(csecAlloc(text.size() + 1));
-    if (!result) return const_cast<char*>("");
-    std::memcpy(result, text.c_str(), text.size() + 1);
-    return result;
-}
-
 static int csec_expression_ast_skip_trivia(const char* tokens, int ordinal) {
     while (csec_token_kind_at(tokens, ordinal) == 'M') ++ordinal;
     return ordinal;
@@ -849,17 +875,17 @@ static std::string csec_expression_ast_postfix(const char* tokens, int start, in
     if (end <= start) return "";
     if (csec_native_token_is(tokens, end - 1, 'O', ")")) {
         const int open = csec_find_last_top_level_token(tokens, start, end, "(");
-        if (open > start) return "Expr call target=" + std::string(csec_append_expression_until(tokens, start, open)) +
+        if (open > start) return "Expr call target=" + csec_expression_text(tokens, start, open) +
             " argc=" + std::to_string(csec_count_comma_separated(tokens, open + 1, end - 1));
     }
     if (csec_native_token_is(tokens, end - 1, 'O', "]")) {
         const int open = csec_find_last_top_level_token(tokens, start, end, "[");
-        if (open > start) return "Expr index target=" + std::string(csec_append_expression_until(tokens, start, open)) +
+        if (open > start) return "Expr index target=" + csec_expression_text(tokens, start, open) +
             " argc=" + std::to_string(csec_count_comma_separated(tokens, open + 1, end - 1));
     }
     const int dot = csec_find_last_top_level_token(tokens, start, end, ".");
-    if (dot > start) return "Expr member " + std::string(csec_append_expression_until(tokens, start, dot)) + "." +
-        csec_append_expression_until(tokens, dot + 1, end);
+    if (dot > start) return "Expr member " + csec_expression_text(tokens, start, dot) + "." +
+        csec_expression_text(tokens, dot + 1, end);
     return "";
 }
 
@@ -867,14 +893,14 @@ static std::string csec_generate_expression_ast_impl(const char* tokens, int raw
     const int start = csec_expression_ast_skip_trivia(tokens, rawStart);
     const int end = csec_expression_ast_trim_end(tokens, start, rawEnd);
     if (end <= start) return "Expr empty";
-    const auto expressionText = [&] { return std::string(csec_append_expression_until(tokens, start, end)); };
+    const auto expressionText = [&] { return csec_expression_text(tokens, start, end); };
     if (end - start > 32) return "Expr " + csec_expression_ast_leaf_kind(tokens, start, end) + " " + expressionText();
 
     if (csec_native_token_is(tokens, start, 'O', "[")) {
         const int arrow = csec_find_lambda_arrow(tokens, start, end);
         if (arrow >= 0) {
             const int captureClose = csec_find_closing_token(tokens, start, end, "[", "]");
-            const std::string capture = captureClose <= start + 1 ? "none" : csec_append_expression_until(tokens, start + 1, captureClose);
+            const std::string capture = captureClose <= start + 1 ? "none" : csec_expression_text(tokens, start + 1, captureClose);
             const int paramOpen = csec_expression_ast_skip_trivia(tokens, captureClose + 1);
             const int paramClose = csec_find_closing_token(tokens, paramOpen, end, "(", ")");
             return "Expr lambda capture=" + capture + " params=" + std::to_string(csec_count_comma_separated(tokens, paramOpen + 1, paramClose));
@@ -926,10 +952,10 @@ static std::string csec_generate_expression_ast_impl(const char* tokens, int raw
     if (!postfix.empty()) return postfix;
     if (csec_token_kind_at(tokens, start) == 'I' && start + 1 < end && csec_native_token_is(tokens, start + 1, 'O', "(") &&
         csec_find_closing_token(tokens, start + 1, end, "(", ")") == end - 1) {
-        return "Expr call " + std::string(csec_token_text_at(tokens, start)) + "(" + csec_append_expression_until(tokens, start + 2, end - 1) + ")";
+        return "Expr call " + std::string(csec_token_text_at(tokens, start)) + "(" + csec_expression_text(tokens, start + 2, end - 1) + ")";
     }
     if (csec_native_token_is(tokens, start, 'O', "[")) return "Expr array count=" +
-        std::to_string(csec_count_comma_separated(tokens, start + 1, end - 1)) + " [" + csec_append_expression_until(tokens, start + 1, end - 1) + "]";
+        std::to_string(csec_count_comma_separated(tokens, start + 1, end - 1)) + " [" + csec_expression_text(tokens, start + 1, end - 1) + "]";
     if (csec_native_token_is(tokens, start, 'K', "new")) return "Expr new " + expressionText();
     if (csec_native_token_is(tokens, start, 'K', "match")) return "Expr match";
     return "Expr " + csec_expression_ast_leaf_kind(tokens, start, end) + " " + expressionText();
@@ -948,7 +974,7 @@ static std::string csec_generate_statement_ast_impl(const char* tokens, int star
     if (kind == "if" || kind == "for" || kind == "while" || kind == "map" || kind == "pmap" || kind == "reduce" || kind == "preduce" || kind == "filter") {
         const int open = csec_find_statement_paren_start(tokens, start, end);
         const int close = csec_find_statement_paren_end(tokens, start, end);
-        return "  Stmt " + kind + " (" + (open >= 0 && close > open ? csec_append_expression_until(tokens, open + 1, close) : "") + ")\n";
+        return "  Stmt " + kind + " (" + (open >= 0 && close > open ? csec_expression_text(tokens, open + 1, close) : "") + ")\n";
     }
     if (kind == "unsafe" || kind == "unatomic" || kind == "constexpr") return "  Stmt " + kind + "\n";
     if (kind == "def" || kind == "object") return "  Stmt " + std::string(kind == "def" ? "function" : "object") + " " + csec_token_text_at(tokens, start + 1) + "\n";
@@ -1225,23 +1251,23 @@ static int csec_find_visible_local(const char* tokens, int limit, const char* na
 }
 
 char* csec_generate_expression_ast(const char* tokens, int start, int end) {
-    return csec_owned_string(csec_generate_expression_ast_impl(tokens, start, end));
+    return csecCopyText(csec_generate_expression_ast_impl(tokens, start, end));
 }
 
 char* csec_generate_statement_ast(const char* tokens, int start, int end) {
-    return csec_owned_string(csec_generate_statement_ast_impl(tokens, start, end));
+    return csecCopyText(csec_generate_statement_ast_impl(tokens, start, end));
 }
 
 char* csec_generate_body_ast(const char* tokens, int bodyStart, int bodyEnd) {
-    return csec_owned_string(csec_generate_body_ast_impl(tokens, bodyStart, bodyEnd));
+    return csecCopyText(csec_generate_body_ast_impl(tokens, bodyStart, bodyEnd));
 }
 
 char* csec_generate_c_body(const char* tokens, int bodyStart, int bodyEnd, const char* indent) {
-    return csec_owned_string(csec_generate_c_body_impl(tokens, bodyStart, bodyEnd, indent ? indent : ""));
+    return csecCopyText(csec_generate_c_body_impl(tokens, bodyStart, bodyEnd, indent ? indent : ""));
 }
 
 char* csec_generate_c_expression(const char* tokens, int start, int end) {
-    return csec_owned_string(csec_c_expression(tokens, start, end));
+    return csecCopyText(csec_c_expression(tokens, start, end));
 }
 
 static int csec_i32_expression_end(const char* tokens, int start, int end) {

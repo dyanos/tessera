@@ -22,7 +22,8 @@ struct CsecLambdaScope {
     CsecLambdaScope() { active = this; }
     ~CsecLambdaScope() { active = previous; }
 
-    void index(const char* input) {
+    bool index(const char* input) {
+        if (!input || (!std::strstr(input, "O:->") && !std::strstr(input, "O:)\nO:=>"))) return false;
         tokens = input;
         int scope = -1;
         for (int i = 0; csec_token_kind_at(tokens, i) != 'E'; ++i) {
@@ -35,31 +36,46 @@ struct CsecLambdaScope {
             if (!csec_native_token_is(tokens, i, 'O', "(")) continue;
             int close = csec_find_closing_token(tokens, i, tokenCountCached(tokens), "(", ")");
             if (close < 0) continue;
-            int body = -1;
-            if (csec_native_token_is(tokens, close+1, 'O', "->")) body = close+2;
-            else if (i >= 2 && csec_native_token_is(tokens, i-2, 'K', "def"))
-                body = csec_find_decl_body_start(tokens, i-2) - 1;
-            if (body < 0 || !csec_native_token_is(tokens, body, 'O', "{")) continue;
+            const bool lambda = csec_native_token_is(tokens, close + 1, 'O', "->");
+            const int body = lambda ? close + 2 : i - 2;
+            if (body < 0 || !(lambda ? csec_native_token_is(tokens, body, 'O', "{")
+                                    : csec_native_token_is(tokens, body, 'K', "def"))) continue;
             for (int j = i+1; j < close; ++j) {
                 if (!csec_lambda_identifier(tokens,j)) continue;
                 if (csec_native_token_is(tokens,j+1,'O',":")) {
                     bindings[body][csec_token_text_at(tokens,j)] = j;
-                } else if (csec_native_token_is(tokens,close+1,'O',"->") &&
+                } else if (lambda &&
                            (j == i+1 || csec_native_token_is(tokens,j-1,'O',","))) {
                     bindings[body][csec_token_text_at(tokens,j)] = j;
                     types[j] = "Int";
                 }
             }
         }
+        return true;
+    }
+
+    int binding(int scope, const std::string& name) const {
+        const auto frame = bindings.find(scope);
+        if (frame == bindings.end()) return -1;
+        const auto found = frame->second.find(name);
+        return found == frame->second.end() ? -1 : found->second;
     }
 
     int resolve(int use, const std::string& name) const {
         if (use < 0 || use >= static_cast<int>(parent.size())) return -1;
-        for (int scope = parent[use]; scope >= 0; scope = parent[scope]) {
-            auto frame = bindings.find(scope);
-            if (frame == bindings.end()) continue;
-            auto found = frame->second.find(name);
-            if (found != frame->second.end() && found->second <= use) return found->second;
+        const int function = csec_enclosing_function_decl_start(tokens, use);
+        int scope = parent[use];
+        for (; scope > function; scope = parent[scope]) {
+            const int local = binding(scope, name);
+            if (local >= 0 && local <= use) return local;
+        }
+        if (function >= 0) {
+            const int parameter = binding(function, name);
+            if (parameter >= 0) return parameter;
+        }
+        for (; scope >= 0; scope = parent[scope]) {
+            const int outer = binding(scope, name);
+            if (outer >= 0 && outer <= use) return outer;
         }
         return -1;
     }

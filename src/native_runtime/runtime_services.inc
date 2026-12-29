@@ -1,152 +1,9 @@
-char* csec_generate_llvm_function_definition(const char* tokens, int declStart) {
-    return csec_generate_llvm_function_until(tokens, declStart, -1);
-}
-
-static char* csec_generate_llvm_function_until(const char* tokens, int declStart, int limit) {
-    const std::string functionName = csec_top_level_decl_name(tokens, declStart);
-    const char* name = functionName.c_str();
-    char* direct = std::strcmp(name, "main") == 0 ? nullptr : csec_llvm_lexer_helper_definition(name);
-    if (direct && direct[0] != '\0') return direct;
-
-    const char* resultType = csec_llvm_type_for_name(csec_function_return_type_at(tokens, declStart));
-    const char* symbolName = std::strcmp(name, "main") == 0 ? "csec_user_main" : name;
-    const int bodyStart = csec_find_decl_body_start(tokens, declStart);
-    const int bodyEnd = csec_find_decl_body_end(tokens, bodyStart);
-    int declEnd = csec_advance_top_level_decl(tokens, declStart);
-    if (limit >= 0 && declEnd > limit) declEnd = limit;
-    const int expressionStart = csec_find_top_level_operator(tokens, declStart, declEnd, 1);
-    std::string output = "define ";
-    output += resultType;
-    output += " @";
-    output += symbolName;
-    output += "(";
-    output += csec_function_llvm_param_list(tokens, declStart);
-    if (csec_operator_result_class(tokens, declStart) >= 0 || csec_method_result_class(tokens, declStart) >= 0)
-        output += output.back() == '(' ? "ptr %op.result" : ", ptr %op.result";
-    output += ") {\nentry:\n";
-    output += csec_function_llvm_param_allocas(tokens, declStart);
-
-    if (std::strcmp(resultType, "i32") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_i32_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret i32 %ret\n";
-    } else if (std::strcmp(resultType, "i32") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_i32(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret i32") == std::string::npos) output += "  ret i32 0\n";
-    } else if (std::strcmp(resultType, "i1") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_i1_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret i1 %ret\n";
-    } else if (std::strcmp(resultType, "i1") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_i1(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret i1") == std::string::npos) output += "  ret i1 false\n";
-    } else if (std::strcmp(resultType, "i64") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_i64_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret i64 %ret\n";
-    } else if (std::strcmp(resultType, "i64") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_i64(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret i64") == std::string::npos) output += "  ret i64 0\n";
-    } else if (std::strcmp(resultType, "i16") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_i16_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret i16 %ret\n";
-    } else if (std::strcmp(resultType, "i16") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_i16(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret i16") == std::string::npos) output += "  ret i16 0\n";
-    } else if (std::strcmp(resultType, "i8") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_i8_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret i8 %ret\n";
-    } else if (std::strcmp(resultType, "i8") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_i8(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret i8") == std::string::npos) output += "  ret i8 0\n";
-    } else if (std::strcmp(resultType, "float") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_f32_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret float %ret\n";
-    } else if (std::strcmp(resultType, "float") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_float(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret float") == std::string::npos) output += "  ret float 0.000000e+00\n";
-    } else if (std::strcmp(resultType, "double") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_f64_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret double %ret\n";
-    } else if (std::strcmp(resultType, "double") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_double(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("ret double") == std::string::npos) output += "  ret double 0.000000e+00\n";
-    } else if (std::strcmp(resultType, "ptr") == 0 && expressionStart >= declStart && expressionStart + 1 < declEnd) {
-        output += csec_emit_ptr_expression(tokens, expressionStart + 1, declEnd, "%ret");
-        output += "  ret ptr %ret\n";
-    } else if (std::strcmp(resultType, "ptr") == 0 && bodyStart >= 0 && bodyEnd > bodyStart) {
-        const std::string body = csec_generate_llvm_flat_body_ptr(tokens, bodyStart, bodyEnd);
-        output += body;
-        if (body.find("  ret ptr ") == std::string::npos) output += "  ret ptr null\n";
-    } else {
-        int value = -1;
-        for (int cursor = bodyStart; cursor >= 0 && cursor < bodyEnd;) {
-            const int next = csec_advance_statement(tokens, cursor, bodyEnd);
-            if (csec_native_token_is(tokens, cursor, 'K', "return")) {
-                value = cursor + 1;
-                break;
-            }
-            if (next <= cursor) break;
-            cursor = next;
-        }
-        const char* text = value >= 0 ? csec_token_text_at(tokens, value) : "0";
-        const char kind = value >= 0 ? csec_token_kind_at(tokens, value) : 'N';
-        if (std::strcmp(resultType, "void") == 0) output += "  ret void\n";
-        else if (std::strcmp(resultType, "i1") == 0 && value >= 0) {
-            const int returnEnd = csec_advance_statement(tokens, value - 1, bodyEnd);
-            output += csec_emit_i1_expression(tokens, value, returnEnd, "%ret");
-            output += "  ret i1 %ret\n";
-        } else if (std::strcmp(resultType, "i1") == 0) output += "  ret i1 false\n";
-        else if (std::strcmp(resultType, "i64") == 0) output += std::string("  ret i64 ") + (kind == 'N' ? text : "0") + "\n";
-        else if (std::strcmp(resultType, "double") == 0) output += std::string("  ret double ") + ((kind == 'N' || kind == 'F') ? text : "0.0") + "\n";
-        else if (std::strcmp(resultType, "ptr") == 0 && kind == 'S') {
-            output += "  %ret = getelementptr inbounds [" + std::to_string(csec_llvm_string_literal_byte_length(text)) + " x i8], ptr @.str." + std::to_string(value) + ", i32 0, i32 0\n  ret ptr %ret\n";
-        } else if (std::strcmp(resultType, "ptr") == 0) output += "  ret ptr null\n";
-        else if (std::strcmp(resultType, "i8") == 0 && value >= 0) {
-            const int returnEnd = csec_advance_statement(tokens, value - 1, bodyEnd);
-            output += csec_emit_i8_expression(tokens, value, returnEnd, "%ret");
-            output += "  ret i8 %ret\n";
-        } else if (std::strcmp(resultType, "i8") == 0) output += "  ret i8 0\n";
-        else output += "  ret i32 0\n";
-    }
-    output += "}\n\n";
-    return csec_owned_string(output);
-}
-
 char* csec_llvm_name_with_number(const char* prefix, int number) {
-    return csec_owned_string(std::string(prefix ? prefix : "") + std::to_string(number));
+    return csecCopyText(std::string(prefix ? prefix : "") + std::to_string(number));
 }
 
 char* csec_llvm_string_literal_bytes(const char* text) {
-    const std::string input = text ? text : "";
-    std::string output;
-    output.reserve(input.size() * 3 + 3);
-    for (size_t index = 0; index < input.size(); ++index) {
-        char value = input[index];
-        if (value == '\\' && index + 1 < input.size()) {
-            const char escaped = input[++index];
-            switch (escaped) {
-            case 'n': output += "\\0A"; break;
-            case 'r': output += "\\0D"; break;
-            case 't': output += "\\09"; break;
-            case '"': output += "\\22"; break;
-            case '\\': output += "\\5C"; break;
-            default: output += escaped; break;
-            }
-        } else if (value == '"') {
-            output += "\\22";
-        } else if (value == '\\') {
-            output += "\\5C";
-        } else {
-            output += value;
-        }
-    }
-    output += "\\00";
-    return csec_owned_string(output);
+    return csecCopyText(csec_llvm_literal_bytes(text));
 }
 
 int csec_llvm_string_literal_byte_length(const char* text) {
@@ -157,41 +14,6 @@ int csec_llvm_string_literal_byte_length(const char* text) {
         ++length;
     }
     return length;
-}
-
-char* csec_function_return_type_at(const char* tokens, int declStart) {
-    int declEnd = csec_advance_top_level_decl(tokens, declStart);
-    int paramStart = -1;
-    for (int cursor = declStart; cursor < declEnd && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        if (csec_native_token_is(tokens, cursor, 'O', "(")) {
-            paramStart = cursor;
-            break;
-        }
-        if (csec_native_token_is(tokens, cursor, 'O', "{") || csec_native_token_is(tokens, cursor, 'O', ";")) {
-            break;
-        }
-    }
-    if (paramStart < 0) return const_cast<char*>("Unit");
-
-    int paramEnd = csec_native_find_closing_token(tokens, paramStart, declEnd, "(", ")");
-    if (paramEnd < 0) return const_cast<char*>("Unit");
-    if (!csec_native_token_is(tokens, paramEnd + 1, 'O', ":")) return const_cast<char*>("Unit");
-
-    std::string typeName;
-    int depth = 0;
-    for (int cursor = paramEnd + 2; cursor < declEnd && csec_token_kind_at(tokens, cursor) != 'E'; ++cursor) {
-        const std::string text = csec_token_text_at(tokens, cursor);
-        if (depth == 0 && (text == "{" || text == "=" || text == ";" || text == ",")) break;
-        if (text == "(" || text == "[" || text == "<") ++depth;
-        if (text == ")" || text == "]" || text == ">") --depth;
-        typeName += text;
-    }
-    if (typeName.empty()) return const_cast<char*>("Unit");
-
-    char* result = static_cast<char*>(csecAlloc(typeName.size() + 1));
-    if (!result) return const_cast<char*>("Unit");
-    std::memcpy(result, typeName.c_str(), typeName.size() + 1);
-    return result;
 }
 
 int csec_enclosing_function_decl_start(const char* tokens, int limit) {
@@ -335,12 +157,6 @@ char* csec_string_to_lower(const char* value) {
     }
     result[len] = '\0';
     return result;
-}
-
-static char* csecCopyText(const std::string& text) {
-    auto* copy = static_cast<char*>(csecAlloc(text.size() + 1));
-    if (copy) std::memcpy(copy, text.c_str(), text.size() + 1);
-    return copy;
 }
 
 static char** csecStringArray(const std::vector<std::string>& parts) {
@@ -767,26 +583,26 @@ char* csec_replace_dots_with_slash(const char* value) {
     for (char& ch : result) {
         if (ch == '.') ch = '/';
     }
-    return csec_owned_string(result);
+    return csecCopyText(result);
 }
 
 char* csec_import_target_from_line(const char* line) {
     std::string value = line ? line : "";
     const auto first = value.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return csec_owned_string("");
+    if (first == std::string::npos) return csecCopyText("");
     value.erase(0, first);
     const auto last = value.find_last_not_of(" \t\r\n");
     value.erase(last + 1);
-    if (value.rfind("//", 0) == 0 || value.rfind("import", 0) != 0) return csec_owned_string("");
-    if (value.size() > 6 && value[6] != ' ' && value[6] != '\t' && value[6] != '\"' && value[6] != '\'') return csec_owned_string("");
+    if (value.rfind("//", 0) == 0 || value.rfind("import", 0) != 0) return csecCopyText("");
+    if (value.size() > 6 && value[6] != ' ' && value[6] != '\t' && value[6] != '\"' && value[6] != '\'') return csecCopyText("");
     // The target without an optional alias (`import a.b = name;`).
-    return csec_owned_string(csec_imports::splitImport(value.substr(6)).target);
+    return csecCopyText(csec_imports::splitImport(value.substr(6)).target);
 }
 
 char* csec_import_candidate(const char* target) {
     std::string value = target ? target : "";
     if (value.size() < 5 || value.compare(value.size() - 5, 5, ".csec") != 0) value += ".csec";
-    return csec_owned_string(value);
+    return csecCopyText(value);
 }
 
 void csec_set_command_line_args(int argc, char** argv) {
@@ -1117,7 +933,7 @@ char* csec_expand_imports(const char* path) {
     std::string partialError;
     if (!csec_imports::mergePartialTypes(expanded, partialError)) {
         std::fprintf(stderr, "Error: %s\n", partialError.c_str());
-        return csec_owned_string("__tess_partial_error !\n");
+        return csecCopyText("__tess_partial_error !\n");
     }
     char* result = static_cast<char*>(csecAlloc(expanded.size() + 1));
     if (!result) return nullptr;
@@ -1129,7 +945,7 @@ char* csec_expand_imports(const char* path) {
 // Library lookup shared by both compilers: the path of the std-library module for a dotted import
 // target, or "" when no library root provides it.
 char* csec_find_library_module(const char* target) {
-    return csec_owned_string(csecFindLibraryModule(target ? target : "").u8string());
+    return csecCopyText(csecFindLibraryModule(target ? target : "").u8string());
 }
 
 void csec_add_library_root(const char* path) {
@@ -1139,7 +955,7 @@ void csec_add_library_root(const char* path) {
 char* csec_resolve_import_path(const char* currentPath, const char* target) {
     const std::filesystem::path resolved = csecResolveImportPath(
         std::filesystem::path(currentPath ? currentPath : ""), target ? target : "");
-    return csec_owned_string(resolved.string());
+    return csecCopyText(resolved.string());
 }
 
 double csec_math_sin(double value) { return std::sin(value); }

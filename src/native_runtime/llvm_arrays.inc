@@ -307,7 +307,7 @@ static std::string csec_emit_i1_array_index(const char* tokens, int start, int e
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -323,7 +323,7 @@ static std::string csec_emit_i32_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -339,7 +339,7 @@ static std::string csec_emit_i8_array_index(const char* tokens, int start, int e
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -355,7 +355,7 @@ static std::string csec_emit_i16_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -371,7 +371,7 @@ static std::string csec_emit_i64_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -387,7 +387,7 @@ static std::string csec_emit_f32_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -403,7 +403,7 @@ static std::string csec_emit_f64_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";
@@ -419,7 +419,7 @@ static std::string csec_emit_ptr_array_index(const char* tokens, int start, int 
     const int close = csec_find_closing_token(tokens, start + 1, end, "[", "]");
     if (close < 0 || close + 1 != end) return "";
     const std::string name = csec_token_text_at(tokens, start);
-    const std::string storage = csec_lookup_visible_storage_name(tokens, start, name.c_str());
+    const std::string storage = csec_visible_storage_name(tokens, start, name.c_str());
     const std::string index = resultName + ".index";
     const std::string data = resultName + ".data";
     const std::string element = resultName + ".element";

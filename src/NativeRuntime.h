@@ -209,9 +209,7 @@ CSEC_NATIVE_API double csec_bigint_to_double(void* a);
 CSEC_NATIVE_API int csec_bigint_digit_count(void* a);
 CSEC_NATIVE_API int csec_bigint_is_prime(void* a);
 
-// Tensor operations callable from the self-host compiler (tess inlines these instead).
-CSEC_NATIVE_API void*  csec_tensor_new(long long count, double fill);
-CSEC_NATIVE_API void*  csec_selfhost_scope_begin();
+CSEC_NATIVE_API void*  csec_selfhost_scope_begin(void);
 CSEC_NATIVE_API void   csec_selfhost_scope_track(void* frame, void* value);
 CSEC_NATIVE_API void   csec_selfhost_range_track(void* frame, void* value);
 CSEC_NATIVE_API void   csec_selfhost_tensor_track(void* frame, void* value);
@@ -220,6 +218,9 @@ CSEC_NATIVE_API void   csec_selfhost_scope_store(void** slot, void* value);
 CSEC_NATIVE_API void   csec_selfhost_scope_collect(void* frame);
 CSEC_NATIVE_API void   csec_selfhost_scope_end(void* frame, void* result);
 CSEC_NATIVE_API char*  csec_llvm_selfhost_scope(const char* definition, int managedReturn);
+
+// Tensor operations callable from the self-host compiler (tess inlines these instead).
+CSEC_NATIVE_API void*  csec_tensor_new(long long count, double fill);
 CSEC_NATIVE_API double csec_tensor_get(void* t, long long i);
 CSEC_NATIVE_API void   csec_tensor_set(void* t, long long i, double v);
 CSEC_NATIVE_API void*  csec_tensor_new2(long long rows, long long cols, double fill);

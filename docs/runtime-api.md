@@ -29,6 +29,26 @@ CSV의 `binding`은 심벌을 제공하는 위치, `std_declarations`는 표준 
 
 이전 779개 심벌과 AOT 프로그램의 `csec_set_command_line_args` 호출은 그대로 지원한다. 새 드라이버의 `--run`과 `--run-ir`에는 추가 심벌이 필요하다. 누락 진단이 나오면 `tess-selfhost-stage2` 대상을 다시 빌드해 실행 파일과 System.Compiler, System.Native를 함께 교체한다. 복구할 때도 세 파일을 같은 빌드에서 가져온다.
 
+## 셀프호스트 IR 생성과 메모리
+
+`NativeRuntime.h`의 C 선언이 내보낼 이름을 결정한다. 문자열을 조립하는 C++ 함수는 내부에서 `std::string`을 주고받고 C 호출자에게 넘길 때 결과 버퍼를 만든다. MSVC와 Clang에서는 C 연결 함수가 C++ 객체를 값으로 반환하면 런타임 빌드가 실패한다. `csec_llvm_lexer_helper_definition`은 작업 폴더에 추적 파일을 쓰지 않는다.
+
+| 호출 결과 | 수명과 해제 |
+|---|---|
+| `csec_tokenize_source` | 토큰을 사용하는 연산이 끝나면 `csec_token_buffer_release`를 호출한다. 관련 캐시도 이때 정리된다. |
+| `csec_token_text_at`, `csec_lookup_function_return_type` | 토큰이나 캐시가 소유하는 값을 참조한다. 별도로 해제하지 않는다. 토큰 해제 후에도 필요하면 먼저 복사한다. |
+| `csec_function_return_type_at` | 반환형을 생략한 선언의 `Unit`도 새 버퍼로 반환한다. 새 런타임에서는 성공한 호출의 결과를 `csec_free`로 해제한다. 구형 런타임의 기본값은 정적 문자열일 수 있다. |
+| `csec_llvm_lexer_helper_definition`, `csec_generate_llvm_function_definition`, `csec_llvm_selfhost_scope` | 비어 있는 결과를 포함해 반환 버퍼를 `csec_free`로 해제한다. |
+| `csec_generate_llvm_module_into` | 호출자가 만든 문자열 빌더에 IR을 추가한다. `csec_string_builder_finish`가 빌더를 소모하며 반환한 버퍼는 `csec_free`로 해제한다. |
+
+다음 명령은 공개 심벌을 대조하고 별도 프로세스에서 셀프호스트의 독립 IR 생성 경로를 검사한다. `--compiler`를 지정하면 같은 빌드로 생성된 각 모듈의 실행 결과도 확인한다.
+
+```sh
+python tests/runtime_api.py --library x64/Release/System.Native.dll --compiler x64/Release/tess.exe
+```
+
+[회귀 검사](../tests/runtime_llvm.py)에는 필드와 인자의 이름 충돌, `this`·`super` 호출, 식 본문과 블록 본문의 함수 인자, 클로저, 분기 후 반환, 8개 반환형의 빈 본문이 포함된다. 생성 중에 원래 작업 파일이 바뀌거나 종료 시 `CSEC_LEAK_CHECK`에 미해제 버퍼가 남으면 실패한다. 이 검사는 System.Native가 추적하는 할당을 대상으로 한다.
+
 ## 문자열 치환 검증
 
 단일 바이트 두 개를 서로 치환할 때는 길이가 변하지 않는다. `csec_string_replace`는 결과 버퍼를 한 번 할당하고 바로 채운다. 입력과 결과의 수명은 독립적이다. 여러 바이트, 삭제, 빈 패턴의 처리 규칙은 유지한다. C 호출자는 반환된 버퍼를 `csec_free`로 해제한다.

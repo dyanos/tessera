@@ -7,6 +7,12 @@ std::string csecShortest(T value) {
     return std::string(buffer, end.ptr);
 }
 
+char* csecCopyText(const std::string& text) {
+    auto* copy = static_cast<char*>(csecAlloc(text.size() + 1));
+    if (copy) std::memcpy(copy, text.c_str(), text.size() + 1);
+    return copy;
+}
+
 int g_argc = 0;
 char** g_argv = nullptr;
 
@@ -190,22 +196,18 @@ bool findFunctionAroundLimit(const char* tokens, int limit, int* declStart, int*
                 continue;
             }
 
-            int openBrace = -1;
-            for (int probe = cursor + 1; probe < tokenCount; ++probe) {
-                if (tokenKindCached(value, probe) != 'O') continue;
-                const auto& text = tokenTextCached(value, probe);
-                if (text == "{") {
-                    openBrace = probe;
-                    break;
-                }
-                if (text == ";") break;
+            const int end = csec_advance_top_level_decl(value, cursor);
+            if (end <= cursor) continue;
+            const int expression = csec_find_top_level_operator(value, cursor, end, 1);
+            if (expression >= cursor) {
+                ranges.push_back({cursor, expression + 1, end});
+            } else {
+                const int first = csec_find_decl_body_start(value, cursor);
+                const int last = csec_find_decl_body_end(value, first);
+                if (first >= 0 && first < end && last >= first && last <= end)
+                    ranges.push_back({cursor, first, last});
             }
-            if (openBrace < 0) continue;
-
-            int closeBrace = findMatchingBraceToken(value, openBrace, tokenCount);
-            if (closeBrace < 0) continue;
-            ranges.push_back(FunctionRange{cursor, openBrace + 1, closeBrace});
-            if (cursor < closeBrace) cursor = closeBrace;
+            cursor = end - 1;
         }
         found = cache.emplace(value, std::move(ranges)).first;
     }

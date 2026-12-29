@@ -1,4 +1,4 @@
-char* csec_llvm_lexer_helper_definition(const char* name) {
+static std::string csec_llvm_helper_text(const char* name) {
     const char* definition = "";
     char tokenKind = '\0';
     if (name && std::strcmp(name, "kindIdentifier") == 0) tokenKind = 'I';
@@ -14,10 +14,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     else if (name && std::strcmp(name, "kindEof") == 0) tokenKind = 'E';
     if (tokenKind != '\0') {
         std::string generated = "define i8 @" + std::string(name) + "() {\nentry:\n  ret i8 " + std::to_string(static_cast<unsigned char>(tokenKind)) + "\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     }
     if (name && std::strcmp(name, "tokenIs") == 0) {
         definition = "define i1 @tokenIs(ptr %arg.tokens, i32 %arg.ordinal, i8 %arg.kind, ptr %arg.text) {\nentry:\n  %token.is = call i32 @csec_token_is(ptr %arg.tokens, i32 %arg.ordinal, i8 %arg.kind, ptr %arg.text)\n  %token.is.bool = icmp ne i32 %token.is, 0\n  ret i1 %token.is.bool\n}\n\n";
@@ -84,10 +81,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && (std::strcmp(name, "tokenize") == 0 || std::strcmp(name, "tokenizeSlow") == 0)) {
         const char* functionName = std::strcmp(name, "tokenize") == 0 ? "tokenize" : "tokenizeSlow";
         std::string generated = "define ptr @" + std::string(functionName) + "(ptr %arg.source) {\nentry:\n  %ret = call ptr @csec_tokenize_source(ptr %arg.source)\n  ret ptr %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "countCommaSeparated") == 0) {
         definition = "define i32 @countCommaSeparated(ptr %arg.tokens, i32 %arg.start, i32 %arg.end) {\nentry:\n  %ret = call i32 @csec_count_comma_separated(ptr %arg.tokens, i32 %arg.start, i32 %arg.end)\n  ret i32 %ret\n}\n\n";
     } else if (name && std::strcmp(name, "findLastTopLevelToken") == 0) {
@@ -95,10 +89,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && (std::strcmp(name, "advanceStatement") == 0 || std::strcmp(name, "advanceStatementSlow") == 0)) {
         const char* functionName = std::strcmp(name, "advanceStatement") == 0 ? "advanceStatement" : "advanceStatementSlow";
         std::string generated = "define i32 @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.ordinal, i32 %arg.bodyEnd) {\nentry:\n  %ret = call i32 @csec_advance_statement(ptr %arg.tokens, i32 %arg.ordinal, i32 %arg.bodyEnd)\n  ret i32 %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "countMatchCases") == 0) {
         definition = "@.str.count.match.case = private unnamed_addr constant [5 x i8] c\"case\\00\"\n\ndefine i32 @countMatchCases(ptr %arg.tokens, i32 %arg.matchOrdinal, i32 %arg.end) {\nentry:\n  %open = call i32 @findTokenTextInRange(ptr %arg.tokens, i32 %arg.matchOrdinal, i32 %arg.end, ptr @.str.open.brace)\n  %has.open = icmp sge i32 %open, 0\n  br i1 %has.open, label %find.close, label %empty\nfind.close:\n  %close = call i32 @findClosingToken(ptr %arg.tokens, i32 %open, i32 %arg.end, ptr @.str.open.brace, ptr @.str.close.brace)\n  %first = add i32 %open, 1\n  br label %loop\nloop:\n  %cursor = phi i32 [ %first, %find.close ], [ %next, %body ]\n  %count = phi i32 [ 0, %find.close ], [ %updated, %body ]\n  %before.close = icmp slt i32 %cursor, %close\n  br i1 %before.close, label %inspect, label %done\ninspect:\n  %kind = call i8 @csec_token_kind_at(ptr %arg.tokens, i32 %cursor)\n  %is.eof = icmp eq i8 %kind, 69\n  br i1 %is.eof, label %done, label %body\nbody:\n  %case.raw = call i32 @csec_token_is(ptr %arg.tokens, i32 %cursor, i8 75, ptr @.str.count.match.case)\n  %is.case = icmp ne i32 %case.raw, 0\n  %increment = zext i1 %is.case to i32\n  %updated = add i32 %count, %increment\n  %next = add i32 %cursor, 1\n  br label %loop\ndone:\n  ret i32 %count\nempty:\n  ret i32 0\n}\n\n@.str.open.brace = private unnamed_addr constant [2 x i8] c\"{\\00\"\n@.str.close.brace = private unnamed_addr constant [2 x i8] c\"}\\00\"\n\n";
     } else if (name && std::strcmp(name, "digitValue") == 0) {
@@ -130,10 +121,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && (std::strcmp(name, "functionReturnType") == 0 || std::strcmp(name, "functionReturnTypeSlow") == 0)) {
         const char* functionName = std::strcmp(name, "functionReturnType") == 0 ? "functionReturnType" : "functionReturnTypeSlow";
         std::string generated = "define ptr @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.declStart) {\nentry:\n  %ret = call ptr @csec_function_return_type_at(ptr %arg.tokens, i32 %arg.declStart)\n  ret ptr %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "countFunctionParams") == 0) {
         definition = "define i32 @countFunctionParams(ptr %arg.tokens, i32 %arg.declStart) {\nentry:\n  %ret = call i32 @csec_count_function_params(ptr %arg.tokens, i32 %arg.declStart)\n  ret i32 %ret\n}\n\n";
     } else if (name && std::strcmp(name, "tokenIsTopLevelOperator") == 0) {
@@ -143,17 +131,11 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && (std::strcmp(name, "generateLLVMParamList") == 0 || std::strcmp(name, "generateLLVMParamListSlow") == 0)) {
         const char* functionName = std::strcmp(name, "generateLLVMParamList") == 0 ? "generateLLVMParamList" : "generateLLVMParamListSlow";
         std::string generated = "define ptr @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.declStart) {\nentry:\n  %ret = call ptr @csec_function_llvm_param_list(ptr %arg.tokens, i32 %arg.declStart)\n  ret ptr %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && (std::strcmp(name, "generateLLVMParamAllocas") == 0 || std::strcmp(name, "generateLLVMParamAllocasSlow") == 0)) {
         const char* functionName = std::strcmp(name, "generateLLVMParamAllocas") == 0 ? "generateLLVMParamAllocas" : "generateLLVMParamAllocasSlow";
         std::string generated = "define ptr @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.declStart) {\nentry:\n  %ret = call ptr @csec_function_llvm_param_allocas(ptr %arg.tokens, i32 %arg.declStart)\n  ret ptr %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && (std::strcmp(name, "generateLLVMModule") == 0 || std::strcmp(name, "generateLLVMModuleInto") == 0)) {
         definition = std::strcmp(name, "generateLLVMModuleInto") == 0
             ? "declare i32 @csec_generate_llvm_module_into(ptr, i64)\n\ndefine i32 @generateLLVMModuleInto(ptr %arg.tokens, i64 %arg.builder) {\nentry:\n  %ret = call i32 @csec_generate_llvm_module_into(ptr %arg.tokens, i64 %arg.builder)\n  ret i32 %ret\n}\n\n"
@@ -169,10 +151,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
         const char* callArguments = resolve ? "ptr %arg.currentPath, ptr %arg.target" : (expand ? "ptr %arg.path" : (std::strcmp(name, "replaceDotsWithSlash") == 0 ? "ptr %arg.text" : (std::strcmp(name, "importTargetFromLine") == 0 ? "ptr %arg.line" : "ptr %arg.target")));
         const std::string declaration = expand ? "" : "declare ptr @" + std::string(nativeName) + nativeSignature + "\n\n";
         std::string generated = declaration + "define ptr @" + std::string(name) + "(ptr %arg." + argumentName + ") {\nentry:\n  %ret = call ptr @" + nativeName + "(" + callArguments + ")\n  ret ptr %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "findTopLevelMatch") == 0) {
         definition = "define i32 @findTopLevelMatch(ptr %arg.tokens, i32 %arg.start, i32 %arg.end) {\nentry:\n  %ret = call i32 @csec_find_top_level_match(ptr %arg.tokens, i32 %arg.start, i32 %arg.end)\n  ret i32 %ret\n}\n\n";
     } else if (name && std::strcmp(name, "findLambdaArrow") == 0) {
@@ -234,10 +213,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
         const std::string functionName(name);
         const std::string globalName = ".str.summary." + functionName + ".empty";
         const std::string generated = "@" + globalName + " = private unnamed_addr constant [1 x i8] c\"\\00\"\n\ndefine ptr @" + functionName + "(ptr %arg.tokens, i32 %arg.ordinal) {\nentry:\n  ret ptr @" + globalName + "\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "generateAST") == 0) {
         definition = "@.str.ast.empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n\ndefine ptr @generateAST(ptr %arg.tokens) {\nentry:\n  ret ptr @.str.ast.empty\n}\n\n";
     } else if (name && std::strcmp(name, "generateLLVMMainBody") == 0) {
@@ -247,161 +223,58 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && std::strcmp(name, "generateIRDeclarations") == 0) {
         definition = "@.str.ir.declarations.empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n\ndefine ptr @generateIRDeclarations(ptr %arg.tokens) {\nentry:\n  ret ptr @.str.ir.declarations.empty\n}\n\n";
     } else if (name && std::strcmp(name, "generateIRFor") == 0) {
-        const std::string generated = llvmGenerateIRForDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateIRForDefinition();
     } else if (name && std::strcmp(name, "llvmLoadForValueType") == 0) {
-        const std::string generated = llvmLoadForValueTypeDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmLoadForValueTypeDefinition();
     } else if (name && std::strcmp(name, "generateLLVMCallArgumentListI32") == 0) {
-        const std::string generated = llvmGenerateCallArgumentListI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateCallArgumentListI32Definition();
     } else if (name && std::strcmp(name, "llvmI32CallArgumentValue") == 0) {
-        const std::string generated = llvmI32CallArgumentValueDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmI32CallArgumentValueDefinition();
     } else if (name && std::strcmp(name, "llvmCallArgumentValue") == 0) {
-        const std::string generated = llvmCallArgumentValueDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmCallArgumentValueDefinition();
     } else if (name && std::strcmp(name, "generateLLVMCallArgumentLoadI32") == 0) {
-        const std::string generated = llvmGenerateCallArgumentLoadI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateCallArgumentLoadI32Definition();
     } else if (name && std::strcmp(name, "generateLLVMCallArgumentLoadsI32") == 0) {
-        const std::string generated = llvmGenerateCallArgumentLoadsI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateCallArgumentLoadsI32Definition();
     } else if (name && std::strcmp(name, "generateLLVMAssignmentI32") == 0) {
-        const std::string generated = llvmGenerateAssignmentI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateAssignmentI32Definition();
     } else if (name && std::strcmp(name, "generateLLVMAssignmentI64") == 0) {
-        const std::string generated = llvmGenerateAssignmentI64Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateAssignmentI64Definition();
     } else if (name && std::strcmp(name, "llvmRuntimeCallName") == 0) {
-        const std::string generated = llvmRuntimeCallNameDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmRuntimeCallNameDefinition();
     } else if (name && std::strcmp(name, "generateLLVMLocalI32") == 0) {
-        const std::string generated = llvmGenerateLocalI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalI32Definition();
     } else if (name && std::strcmp(name, "generateLLVMLocalI64") == 0) {
-        const std::string generated = llvmGenerateLocalI64Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalI64Definition();
     } else if (name && std::strcmp(name, "generateLLVMLocalF64") == 0) {
-        const std::string generated = llvmGenerateLocalF64Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalF64Definition();
     } else if (name && std::strcmp(name, "generateLLVMLocalI8") == 0) {
-        const std::string generated = llvmGenerateLocalI8Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalI8Definition();
     } else if (name && std::strcmp(name, "generateLLVMLocalI1") == 0) {
-        const std::string generated = llvmGenerateLocalI1Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalI1Definition();
     } else if (name && std::strcmp(name, "generateLLVMLocalPtr") == 0) {
-        const std::string generated = llvmGenerateLocalPtrDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateLocalPtrDefinition();
     } else if (name && (std::strcmp(name, "generateLLVMIfI32") == 0 || std::strcmp(name, "generateLLVMWhileI32") == 0 || std::strcmp(name, "generateLLVMForI32") == 0)) {
         const std::string generated = llvmControlFlowDefinition(name);
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "generateLLVMExpressionI32") == 0) {
-        const std::string generated = llvmGenerateExpressionI32Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateExpressionI32Definition();
     } else if (name && std::strcmp(name, "generateLLVMExpressionI64") == 0) {
-        const std::string generated = llvmGenerateExpressionI64Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateExpressionI64Definition();
     } else if (name && std::strcmp(name, "llvmBlockEndsWithTopLevelReturn") == 0) {
-        const std::string generated = llvmBlockEndsWithTopLevelReturnDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmBlockEndsWithTopLevelReturnDefinition();
     } else if (name && std::strcmp(name, "generateLLVMExpressionF64") == 0) {
-        const std::string generated = llvmGenerateExpressionF64Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateExpressionF64Definition();
     } else if (name && std::strcmp(name, "generateLLVMConditionI1") == 0) {
-        const std::string generated = llvmGenerateConditionI1Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateConditionI1Definition();
     } else if (name && std::strcmp(name, "generateLLVMExpressionI1") == 0) {
-        const std::string generated = llvmGenerateExpressionI1Definition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateExpressionI1Definition();
     } else if (name && std::strcmp(name, "generateLLVMExpressionPtr") == 0) {
-        const std::string generated = llvmGenerateExpressionPtrDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateExpressionPtrDefinition();
     } else if (name && std::strcmp(name, "generateIRWhile") == 0) {
-        const std::string generated = llvmGenerateIRWhileDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateIRWhileDefinition();
     } else if (name && std::strcmp(name, "generateIRIf") == 0) {
-        const std::string generated = llvmGenerateIRIfDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateIRIfDefinition();
     } else if (name && std::strcmp(name, "generateIRElseFlatBody") == 0) {
         definition = "define ptr @generateIRElseFlatBody(ptr %arg.tokens, i32 %arg.possibleElse, i32 %arg.end, i1 %arg.hasElse) {\nentry:\n  br i1 %arg.hasElse, label %else.entry, label %no.else\nno.else:\n  ret ptr @.str.ir.else.none\nelse.entry:\n  %after.else = add i32 %arg.possibleElse, 1\n  %else.body.start = call i32 @skipTrivia(ptr %arg.tokens, i32 %after.else)\n  %brace.raw = call i32 @csec_token_is(ptr %arg.tokens, i32 %else.body.start, i8 79, ptr @.str.ir.else.open)\n  %brace = icmp ne i32 %brace.raw, 0\n  br i1 %brace, label %brace.body, label %if.check\nbrace.body:\n  %else.end = call i32 @findClosingToken(ptr %arg.tokens, i32 %else.body.start, i32 %arg.end, ptr @.str.ir.else.open, ptr @.str.ir.else.close)\n  %valid = icmp sgt i32 %else.end, %else.body.start\n  br i1 %valid, label %flat, label %malformed\nflat:\n  %body.start = add i32 %else.body.start, 1\n  %ret.flat = call ptr @generateIRFlatBody(ptr %arg.tokens, i32 %body.start, i32 %else.end)\n  ret ptr %ret.flat\nif.check:\n  %if.raw = call i32 @csec_token_is(ptr %arg.tokens, i32 %else.body.start, i8 75, ptr @.str.ir.else.if)\n  %is.if = icmp ne i32 %if.raw, 0\n  br i1 %is.if, label %else.if, label %malformed\nelse.if:\n  ret ptr @.str.ir.else.if.body\nmalformed:\n  ret ptr @.str.ir.else.malformed\n}\n\n@.str.ir.else.none = private unnamed_addr constant [20 x i8] c\"    ; no else body\\0A\\00\"\n@.str.ir.else.open = private unnamed_addr constant [2 x i8] c\"{\\00\"\n@.str.ir.else.close = private unnamed_addr constant [2 x i8] c\"}\\00\"\n@.str.ir.else.if = private unnamed_addr constant [3 x i8] c\"if\\00\"\n@.str.ir.else.if.body = private unnamed_addr constant [20 x i8] c\"    ; else-if body\\0A\\00\"\n@.str.ir.else.malformed = private unnamed_addr constant [27 x i8] c\"    ; malformed else body\\0A\\00\"\n\n";
     } else if (name && std::strcmp(name, "generateIRElseFlatBody") == 0) {
@@ -435,11 +308,7 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
                         ? "@.str.postfix.summary.empty = private unnamed_addr constant [1 x i8] c\"\\00\"\n\ndefine ptr @summarizePostfixExpression(ptr %arg.tokens, i32 %arg.start, i32 %arg.end) {\nentry:\n  ret ptr @.str.postfix.summary.empty\n}\n\n"
                         : "define ptr @appendExpressionUntil(ptr %arg.tokens, i32 %arg.start, i32 %arg.end) {\nentry:\n  %ret = call ptr @csec_append_expression_until(ptr %arg.tokens, i32 %arg.start, i32 %arg.end)\n  ret ptr %ret\n}\n\n";
     } else if (name && std::strcmp(name, "generateIRAssignment") == 0) {
-        const std::string generated = llvmGenerateIRAssignmentDefinition();
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return llvmGenerateIRAssignmentDefinition();
     } else if (name && std::strcmp(name, "generateIRExpression") == 0) {
         definition = "define ptr @generateIRExpression(ptr %arg.tokens, i32 %arg.rawStart, i32 %arg.rawEnd) {\nentry:\n  %start = call i32 @skipTrivia(ptr %arg.tokens, i32 %arg.rawStart)\n  %end = call i32 @trimExpressionEnd(ptr %arg.tokens, i32 %start, i32 %arg.rawEnd)\n  %nonempty = icmp sgt i32 %end, %start\n  br i1 %nonempty, label %classify, label %empty\nempty:\n  %empty.value = getelementptr inbounds [5 x i8], ptr @.str.ir.expr.void, i32 0, i32 0\n  ret ptr %empty.value\nclassify:\n  %type.name = call ptr @inferExpressionType(ptr %arg.tokens, i32 %start, i32 %end)\n  %ir.type = call ptr @irTypeName(ptr %type.name)\n  %op = call i32 @expressionTopLevelOperator(ptr %arg.tokens, i32 %start, i32 %end)\n  %has.op = icmp sgt i32 %op, %start\n  br i1 %has.op, label %binary, label %identifier.check\nbinary:\n  %op.text = call ptr @csec_token_text_at(ptr %arg.tokens, i32 %op)\n  %op.name = call ptr @irOperatorName(ptr %op.text)\n  %b1 = call ptr @csec_string_concat(ptr %op.name, ptr @.str.ir.expr.space)\n  %b2 = call ptr @csec_string_concat(ptr %b1, ptr %ir.type)\n  %b3 = call ptr @csec_string_concat(ptr %b2, ptr @.str.ir.expr.open)\n  %left = call ptr @appendExpressionUntil(ptr %arg.tokens, i32 %start, i32 %op)\n  %b4 = call ptr @csec_string_concat(ptr %b3, ptr %left)\n  %b5 = call ptr @csec_string_concat(ptr %b4, ptr @.str.ir.expr.middle)\n  %right.start = add i32 %op, 1\n  %right = call ptr @appendExpressionUntil(ptr %arg.tokens, i32 %right.start, i32 %end)\n  %b6 = call ptr @csec_string_concat(ptr %b5, ptr %right)\n  %b7 = call ptr @csec_string_concat(ptr %b6, ptr @.str.ir.expr.close)\n  ret ptr %b7\nidentifier.check:\n  %kind = call i8 @csec_token_kind_at(ptr %arg.tokens, i32 %start)\n  %is.identifier = icmp eq i8 %kind, 73\n  br i1 %is.identifier, label %call.check, label %fallback\ncall.check:\n  %next = add i32 %start, 1\n  %before.end = icmp slt i32 %next, %end\n  br i1 %before.end, label %open.check, label %single.check\nopen.check:\n  %is.open.raw = call i32 @csec_token_is(ptr %arg.tokens, i32 %next, i8 79, ptr @.str.ir.expr.paren.open)\n  %is.open = icmp ne i32 %is.open.raw, 0\n  br i1 %is.open, label %close.check, label %single.check\nclose.check:\n  %close = call i32 @findClosingToken(ptr %arg.tokens, i32 %next, i32 %end, ptr @.str.ir.expr.paren.open, ptr @.str.ir.expr.paren.close)\n  %last = sub i32 %end, 1\n  %is.call = icmp eq i32 %close, %last\n  br i1 %is.call, label %call, label %single.check\ncall:\n  %c1 = call ptr @csec_string_concat(ptr @.str.ir.expr.call, ptr %ir.type)\n  %c2 = call ptr @csec_string_concat(ptr %c1, ptr @.str.ir.expr.at)\n  %name = call ptr @csec_token_text_at(ptr %arg.tokens, i32 %start)\n  %c3 = call ptr @csec_string_concat(ptr %c2, ptr %name)\n  %c4 = call ptr @csec_string_concat(ptr %c3, ptr @.str.ir.expr.paren.open)\n  %args.start = add i32 %start, 2\n  %args = call ptr @appendExpressionUntil(ptr %arg.tokens, i32 %args.start, i32 %last)\n  %c5 = call ptr @csec_string_concat(ptr %c4, ptr %args)\n  %c6 = call ptr @csec_string_concat(ptr %c5, ptr @.str.ir.expr.paren.close)\n  ret ptr %c6\nsingle.check:\n  %single.end = add i32 %start, 1\n  %is.single = icmp eq i32 %end, %single.end\n  br i1 %is.single, label %single, label %fallback\nsingle:\n  %s1 = call ptr @csec_string_concat(ptr @.str.ir.expr.load, ptr %ir.type)\n  %s2 = call ptr @csec_string_concat(ptr %s1, ptr @.str.ir.expr.load.middle)\n  %single.name = call ptr @csec_token_text_at(ptr %arg.tokens, i32 %start)\n  %s3 = call ptr @csec_string_concat(ptr %s2, ptr %single.name)\n  ret ptr %s3\nfallback:\n  %f1 = call ptr @csec_string_concat(ptr %ir.type, ptr @.str.ir.expr.space)\n  %f2 = call ptr @appendExpressionUntil(ptr %arg.tokens, i32 %start, i32 %end)\n  %f3 = call ptr @csec_string_concat(ptr %f1, ptr %f2)\n  ret ptr %f3\n}\n\n@.str.ir.expr.void = private unnamed_addr constant [5 x i8] c\"void\\00\"\n@.str.ir.expr.space = private unnamed_addr constant [2 x i8] c\" \\00\"\n@.str.ir.expr.open = private unnamed_addr constant [3 x i8] c\" (\\00\"\n@.str.ir.expr.middle = private unnamed_addr constant [5 x i8] c\"), (\\00\"\n@.str.ir.expr.close = private unnamed_addr constant [2 x i8] c\")\\00\"\n@.str.ir.expr.paren.open = private unnamed_addr constant [2 x i8] c\"(\\00\"\n@.str.ir.expr.paren.close = private unnamed_addr constant [2 x i8] c\")\\00\"\n@.str.ir.expr.call = private unnamed_addr constant [6 x i8] c\"call \\00\"\n@.str.ir.expr.at = private unnamed_addr constant [2 x i8] c\"@\\00\"\n@.str.ir.expr.load = private unnamed_addr constant [6 x i8] c\"load \\00\"\n@.str.ir.expr.load.middle = private unnamed_addr constant [8 x i8] c\", ptr %\\00\"\n\n";
     } else if (name && std::strcmp(name, "irOperatorName") == 0) {
@@ -463,24 +332,15 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && (std::strcmp(name, "advanceTopLevelDecl") == 0 || std::strcmp(name, "advanceTopLevelDeclSlow") == 0)) {
         const char* functionName = std::strcmp(name, "advanceTopLevelDecl") == 0 ? "advanceTopLevelDecl" : "advanceTopLevelDeclSlow";
         std::string generated = "define i32 @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.ordinal) {\nentry:\n  %ret = call i32 @csec_advance_top_level_decl(ptr %arg.tokens, i32 %arg.ordinal)\n  ret i32 %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && (std::strcmp(name, "findDeclBodyStart") == 0 || std::strcmp(name, "findDeclBodyStartSlow") == 0)) {
         const char* functionName = std::strcmp(name, "findDeclBodyStart") == 0 ? "findDeclBodyStart" : "findDeclBodyStartSlow";
         std::string generated = "define i32 @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.ordinal) {\nentry:\n  %ret = call i32 @csec_find_decl_body_start(ptr %arg.tokens, i32 %arg.ordinal)\n  ret i32 %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && (std::strcmp(name, "findDeclBodyEnd") == 0 || std::strcmp(name, "findDeclBodyEndSlow") == 0)) {
         const char* functionName = std::strcmp(name, "findDeclBodyEnd") == 0 ? "findDeclBodyEnd" : "findDeclBodyEndSlow";
         std::string generated = "define i32 @" + std::string(functionName) + "(ptr %arg.tokens, i32 %arg.bodyStart) {\nentry:\n  %ret = call i32 @csec_find_decl_body_end(ptr %arg.tokens, i32 %arg.bodyStart)\n  ret i32 %ret\n}\n\n";
-        char* result = static_cast<char*>(std::malloc(generated.size() + 1));
-        if (!result) return nullptr;
-        std::memcpy(result, generated.c_str(), generated.size() + 1);
-        return result;
+        return generated;
     } else if (name && std::strcmp(name, "isAlpha") == 0) {
         definition = "define i1 @isAlpha(i8 %arg.ch) {\nentry:\n  %lower = icmp sge i8 %arg.ch, 97\n  %lower.end = icmp sle i8 %arg.ch, 122\n  %lower.match = and i1 %lower, %lower.end\n  %upper = icmp sge i8 %arg.ch, 65\n  %upper.end = icmp sle i8 %arg.ch, 90\n  %upper.match = and i1 %upper, %upper.end\n  %ret = or i1 %lower.match, %upper.match\n  ret i1 %ret\n}\n\n";
     } else if (name && std::strcmp(name, "isIdentifierStart") == 0) {
@@ -488,11 +348,11 @@ char* csec_llvm_lexer_helper_definition(const char* name) {
     } else if (name && std::strcmp(name, "isIdentifierPart") == 0) {
         definition = "define i1 @isIdentifierPart(i8 %arg.ch) {\nentry:\n  %start = call i1 @isIdentifierStart(i8 %arg.ch)\n  %digit = call i1 @isDigit(i8 %arg.ch)\n  %ret = or i1 %start, %digit\n  ret i1 %ret\n}\n\n";
     }
-    const size_t length = std::strlen(definition);
-    char* result = static_cast<char*>(std::malloc(length + 1));
-    if (!result) return nullptr;
-    std::memcpy(result, definition, length + 1);
-    return result;
+    return definition;
+}
+
+char* csec_llvm_lexer_helper_definition(const char* name) {
+    return csecCopyText(csec_llvm_helper_text(name));
 }
 
 int csec_lex_line_comment(const char* source, int index) {
