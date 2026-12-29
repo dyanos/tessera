@@ -17,6 +17,7 @@
 #include "parser.h"
 #include "source_map.h"
 #include "utils.h"
+#include <cstdint>
 #include <iostream>
 #include <sstream>
 #include <streambuf>
@@ -275,7 +276,7 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
     std::ostringstream driver;
     auto identify = [&](const std::filesystem::path& path) {
         driver << '|' << path.string() << ':' << std::filesystem::file_size(path, ec)
-               << ':' << std::filesystem::last_write_time(path, ec).time_since_epoch().count();
+               << ':' << static_cast<std::uint64_t>(std::filesystem::last_write_time(path, ec).time_since_epoch().count());
     };
     identify(compiler);
     if (!driverPrefix.empty()) identify(utf8Path(programName));
