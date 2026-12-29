@@ -56,24 +56,35 @@ def benchmark(compilers, source, output, args, cache=None):
         result["median_peak_rss_bytes"] = {name: median(values) for name, values in peaks.items()}
     if cache:
         return result
-    for enabled, label, extra in [
-        (args.profile, "single_pass_profile_ms", []),
-        (args.batch, "batch", [str(args.repeats)]),
-    ]:
-        if not enabled:
-            continue
-        stages = {}
+
+    def shared_run(name, repeats=None):
         report = output.with_suffix(".json")
-        for name, compiler in compilers.items():
-            output.unlink()
-            report.unlink(missing_ok=True)
-            subprocess.run([sys.executable, ROOT / "tests/compiler_session.py", compiler, source, output, report, *extra],
-                           cwd=ROOT, check=True, timeout=120 * (args.repeats + 1) if extra else 120,
-                           stdout=subprocess.DEVNULL)
-            if digest(output) != expected:
-                raise RuntimeError(f"{name}: shared passes differ from CLI for {source}")
-            stages[name] = json.loads(report.read_text(encoding="utf-8"))
-        result[label] = stages
+        output.unlink()
+        report.unlink(missing_ok=True)
+        command = [sys.executable, ROOT / "tests/compiler_session.py", compilers[name], source, output, report]
+        if repeats is not None:
+            command.append(str(repeats))
+        subprocess.run(command, cwd=ROOT, check=True, timeout=120 * ((repeats or 0) + 1),
+                       stdout=subprocess.DEVNULL)
+        if digest(output) != expected:
+            raise RuntimeError(f"{name}: shared passes differ from CLI for {source}")
+        return json.loads(report.read_text(encoding="utf-8"))
+
+    if args.profile:
+        result["single_pass_profile_ms"] = {name: shared_run(name) for name in compilers}
+    if args.batch:
+        sizes = [args.repeats]
+        if len(compilers) > 1 and args.repeats > 1:
+            half = args.repeats // 2
+            sizes = [args.repeats - half, half]
+        batch_samples = {name: [] for name in compilers}
+        for index, name in alternating_runs(compilers, len(sizes) - 1):
+            batch = shared_run(name, sizes[index])
+            batch_samples[name].extend(batch["samples_ms"])
+        result["batch"] = {
+            name: {"session_sizes": sizes, "samples_ms": times, "median_ms": median(times), "ir_sha256": expected}
+            for name, times in batch_samples.items()
+        }
     return result
 
 

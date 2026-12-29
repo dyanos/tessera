@@ -99,11 +99,14 @@ def benchmark(compilers, folder, case, args):
     for i, (command, exe, env, row) in alternating_runs(jobs, args.build_repeats):
         exe.unlink(missing_ok=True)
         elapsed, _ = measure(command, env, False)
+        runtime = checked_runtime(compilers[row["variant"]], exe.parent)
+        if row.setdefault("runtime_sha256", runtime) != runtime:
+            raise RuntimeError(f"Runtime changed between builds of {exe}")
+        measure([exe], env, False, cwd=exe.parent)
         if i:
             row["compile_ms"].append(elapsed)
     for _, exe, _, row in jobs:
         row["exe_bytes"] = exe.stat().st_size
-        row["runtime_sha256"] = checked_runtime(compilers[row["variant"]], exe.parent)
     for i, (_, exe, env, row) in alternating_runs(jobs, args.repeats):
         elapsed, peak = measure([exe], env, True, cwd=exe.parent)
         if i:
