@@ -233,6 +233,9 @@ private:
     std::unordered_map<const ASTNode*, const ASTNode*> tensorLifetimeUses;
     std::unordered_map<const ASTNode*, const FunctionSymbol*> tensorBorrowCalls;
     std::unordered_map<const FunctionSymbol*, const FunctionDeclarationNode*> tensorBorrowTargets;
+    std::unordered_map<const FunctionSymbol*, std::shared_ptr<const FunctionType>> checkedSignatures;
+    int callDepth = 0;
+    bool callNestingExceeded = false;
     std::set<const ASTNode*> tensorLifetimeOperators;
     std::set<const ASTNode*> unsafeTensorLifetimes;
     const ClassInstanceCreationNode* allowedStackTensor = nullptr;

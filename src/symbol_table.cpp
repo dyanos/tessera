@@ -1,6 +1,7 @@
 // symbol_table.cpp
 
 #include "symbol_table.h"
+#include "call_resolution.h"
 #include "codegen.h"
 #include "ast.h"
 #include "type_utils.h"
@@ -13,6 +14,20 @@
 #include <memory>
 
 namespace {
+std::string overloadKey(const std::string& name, size_t suffix) {
+    return name + "#" + std::to_string(suffix);
+}
+
+template<class Visit>
+void forEachOverload(const Scope& scope, const std::string& name, Visit visit) {
+    auto found = scope.symbols.find(name);
+    for (size_t suffix = 1; found != scope.symbols.end(); ++suffix) {
+        auto* candidate = dynamic_cast<FunctionSymbol*>(found->second.get());
+        if (candidate && candidate->name == name && visit(candidate)) return;
+        found = scope.symbols.find(overloadKey(name, suffix));
+    }
+}
+
 std::string makeUniqueKey(const std::unordered_map<std::string, std::unique_ptr<Symbol>>& table, const std::string& base) {
     if (table.count(base) == 0) {
         return base;
@@ -21,7 +36,7 @@ std::string makeUniqueKey(const std::unordered_map<std::string, std::unique_ptr<
     int suffix = 1;
     std::string candidate;
     do {
-        candidate = base + "#" + std::to_string(suffix++);
+        candidate = overloadKey(base, suffix++);
     } while (table.count(candidate) != 0);
     return candidate;
 }
@@ -29,7 +44,8 @@ std::string makeUniqueKey(const std::unordered_map<std::string, std::unique_ptr<
 // How well `argTypes` fit the function `symbol`: -1 = no match, 0 = exact, higher = needs more
 // conversion. Type::equals is loose on numeric types, so same-named types score 0, a numeric
 // widening (Int -> Long -> Double) scores its widening cost, and other loose matches score 3.
-int functionArgumentCost(const Symbol* symbol, const std::string& name, const std::vector<std::unique_ptr<Type>>& argTypes) {
+int functionArgumentCost(const Symbol* symbol, const std::string& name, const call_resolution::Types& argTypes,
+                         call_resolution::Conversions mode = call_resolution::Conversions::Implicit) {
     if (!symbol || symbol->symbolType != SymbolType::FUNCTION || symbol->name != name) {
         return -1;
     }
@@ -45,22 +61,9 @@ int functionArgumentCost(const Symbol* symbol, const std::string& name, const st
 
     int cost = 0;
     for (size_t i = 0; i < argTypes.size(); ++i) {
-        if (!argTypes[i] || !funcType->parameterTypes[i]) {
-            return -1;
-        }
-        if (argTypes[i]->getName() == funcType->parameterTypes[i]->getName()) {
-            continue;
-        }
-        const int widen = numericWideningCost(*argTypes[i], *funcType->parameterTypes[i]);
-        if (widen > 0) {
-            cost += widen;
-            continue;
-        }
-        if (!argTypes[i]->equals(funcType->parameterTypes[i]) &&
-            !argTypes[i]->isSubtypeOf(funcType->parameterTypes[i])) {
-            return -1;
-        }
-        cost += 3;
+        const int conversion = call_resolution::conversionCost(funcType->parameterTypes[i], argTypes[i], mode);
+        if (conversion < 0) return -1;
+        cost += conversion;
     }
     return cost;
 }
@@ -537,35 +540,20 @@ FunctionSymbol* SymbolTable::lookupOperator(const std::string& op, Type& lhs, Ty
 }
 
 FunctionSymbol* SymbolTable::lookupFunction(const std::string& name, const std::vector<std::unique_ptr<Type>>& argTypes) {
-    // Innermost scope first; within a scope the overload needing the least conversion wins.
-    Scope* curScope = this->currentScope;
-    while (curScope != nullptr) {
+    for (Scope* scope = currentScope; scope; scope = scope->outer) {
         FunctionSymbol* best = nullptr;
         int bestCost = 0;
-        for (const auto& pair : curScope->symbols) {
-            Symbol* candidate = pair.second.get();
-            const int cost = functionArgumentCost(candidate, name, argTypes);
-            if (cost < 0) {
-                continue;
-            }
-
-            auto* functionSymbol = dynamic_cast<FunctionSymbol*>(candidate);
-            if (functionSymbol && (!best || cost < bestCost)) {
-                best = functionSymbol;
+        forEachOverload(*scope, name, [&](FunctionSymbol* candidate) {
+            const int cost = functionArgumentCost(candidate, name, argTypes, call_resolution::Conversions::Contextual);
+            if (cost < 0) return false;
+            if (!best || cost < bestCost) {
+                best = candidate;
                 bestCost = cost;
             }
-        }
-        if (best) {
-            return best;
-        }
-        curScope = curScope->outer;
+            return cost == 0;
+        });
+        if (best) return best;
     }
-
-    auto symbol = lookup(name);
-    if (symbol && symbol->symbolType == SymbolType::FUNCTION) {
-        return dynamic_cast<FunctionSymbol*>(symbol);
-    }
-
     return nullptr;
 }
 
@@ -586,31 +574,25 @@ bool sameParameterTypes(const Symbol* symbol, const std::vector<std::unique_ptr<
 }
 
 FunctionSymbol* SymbolTable::lookupFunctionExact(const std::string& name, const std::vector<std::unique_ptr<Type>>& parameterTypes) {
-    for (Scope* scope = this->currentScope; scope != nullptr; scope = scope->outer) {
-        for (const auto& pair : scope->symbols) {
-            Symbol* candidate = pair.second.get();
-            if (candidate && candidate->symbolType == SymbolType::FUNCTION && candidate->name == name &&
-                sameParameterTypes(candidate, parameterTypes)) {
-                if (auto* functionSymbol = dynamic_cast<FunctionSymbol*>(candidate)) {
-                    return functionSymbol;
-                }
-            }
-        }
+    for (Scope* scope = currentScope; scope; scope = scope->outer) {
+        FunctionSymbol* match = nullptr;
+        forEachOverload(*scope, name, [&](FunctionSymbol* candidate) {
+            if (!sameParameterTypes(candidate, parameterTypes)) return false;
+            match = candidate;
+            return true;
+        });
+        if (match) return match;
     }
     return nullptr;
 }
 
 std::vector<FunctionSymbol*> SymbolTable::functionOverloads(const std::string& name) {
     std::vector<FunctionSymbol*> result;
-    for (Scope* scope = this->currentScope; scope != nullptr; scope = scope->outer) {
-        for (const auto& pair : scope->symbols) {
-            Symbol* candidate = pair.second.get();
-            if (candidate && candidate->symbolType == SymbolType::FUNCTION && candidate->name == name) {
-                if (auto* functionSymbol = dynamic_cast<FunctionSymbol*>(candidate)) {
-                    result.push_back(functionSymbol);
-                }
-            }
-        }
+    for (Scope* scope = currentScope; scope; scope = scope->outer) {
+        forEachOverload(*scope, name, [&](FunctionSymbol* candidate) {
+            result.push_back(candidate);
+            return false;
+        });
     }
     return result;
 }

@@ -193,6 +193,8 @@
     <ClCompile Include="src/FilterStatementNode.cpp" />
     <ClCompile Include="src/ForStatementNode.cpp" />
     <ClCompile Include="src/FunctionCallNode.cpp" />
+    <ClCompile Include="src/call_builtins.cpp" />
+    <ClCompile Include="src/call_resolution.cpp" />
     <ClCompile Include="src/call_platform.cpp" />
     <ClCompile Include="src/FunctionDeclarationNode.cpp" />
     <ClCompile Include="src/IdentifierNode.cpp" />
@@ -286,6 +288,8 @@
     <ClInclude Include="src/FilterStatementNode.h" />
     <ClInclude Include="src/ForStatementNode.h" />
     <ClInclude Include="src/FunctionCallNode.h" />
+    <ClInclude Include="src/call_builtins.h" />
+    <ClInclude Include="src/call_resolution.h" />
     <ClInclude Include="src/FunctionDeclarationNode.h" />
     <ClInclude Include="src/IdentifierNode.h" />
     <ClInclude Include="src/IfStatementNode.h" />

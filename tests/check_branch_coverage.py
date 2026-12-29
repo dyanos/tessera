@@ -10,7 +10,7 @@ SOURCES = ("lexer number_literal identifier_utf8 interpolation parser Expression
            "macro_expander macro_proc LatexMathEqParser").split()
 
 
-BACKEND = ("type_checker", "codegen", "BlockNode", "BinaryExpressionNode", "FunctionCallNode", "call_platform",
+BACKEND = ("type_checker", "codegen", "BlockNode", "BinaryExpressionNode", "FunctionCallNode", "call_builtins", "call_resolution", "call_platform",
            "IfStatementNode", "MatchExpressionNode", "ReturnStatementNode")
 
 

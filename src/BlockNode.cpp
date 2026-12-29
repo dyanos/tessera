@@ -187,7 +187,8 @@ bool initializerOwnsResult(ASTNode* initializer) {
     if (auto* unary = dynamic_cast<UnaryExpressionNode*>(initializer)) return unary->globalOperator;
     if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(initializer)) return prefix->op == "<-";
     if (auto* call = dynamic_cast<FunctionCallNode*>(initializer)) {
-        return tessera::currentSession().codegen().symbolTable.lookupFunction(call->functionName, {}) != nullptr;
+        if (call->resolution) return call->resolution->signature != nullptr;
+        return dynamic_cast<FunctionSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(call->functionName)) != nullptr;
     }
     if (auto* call = dynamic_cast<MethodCallNode*>(initializer)) {
         auto receiverType = call->object ? call->object->getType() : nullptr;

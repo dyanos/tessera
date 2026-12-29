@@ -3516,36 +3516,6 @@ void TypeChecker::checkTypedMacro(FunctionCallNode& node) {
     }
 }
 
-static bool matchesArguments(const FunctionType& signature, const std::vector<std::unique_ptr<ASTNode>>& args) {
-    if (signature.parameterTypes.size() != args.size()) return false;
-    for (size_t i = 0; i < args.size(); ++i) {
-        const auto& parameter = signature.parameterTypes[i];
-        const auto* expected = parameter.get();
-        auto actual = args[i]->getType();
-        if (isAssignableType(expected, actual.get()) || isInterfaceType(expected) || isArrayVectorAlias(parameter, actual)) continue;
-        if ((expected->getName() == "Char" || expected->getName() == "Nat") && isIntegerTypeName(actual)) continue;
-        if (auto* borrow = dynamic_cast<const BorrowType*>(expected)) {
-            auto base = stripBorrow(actual);
-            if (isAssignableType(borrow->baseType.get(), base.get())) continue;
-        }
-        return false;
-    }
-    return true;
-}
-
-static bool matchesFunction(const FunctionSymbol& symbol, const std::string& name,
-                            const std::vector<std::unique_ptr<ASTNode>>& args) {
-    auto& table = tessera::currentSession().codegen().symbolTable;
-    auto* first = dynamic_cast<const FunctionType*>(symbol.type.get());
-    if (first && matchesArguments(*first, args)) return true;
-    for (auto* candidate : table.functionOverloads(name)) {
-        if (candidate == &symbol) continue;
-        auto* signature = dynamic_cast<FunctionType*>(candidate->type.get());
-        if (signature && matchesArguments(*signature, args)) return true;
-    }
-    return false;
-}
-
 static bool hasPipelineMethod(PipelineCallNode& stage) {
     auto receiver = stripBorrow(stage.arguments.front()->getType());
     if (!isResolvedType(receiver)) return false;
@@ -3569,6 +3539,7 @@ static bool hasPipelineMethod(PipelineCallNode& stage) {
 }
 
 void TypeChecker::visit(FunctionCallNode& node) {
+    node.resolution.reset();
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     if (const auto* state = findOwnership(node.functionName); state && state->initialization != Initialization::Complete)
         checkIdentifierUse(node.functionName);
@@ -3587,8 +3558,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
         reportError("Type error: '" + node.functionName + "' is declared in '[% ... %]', so only specifications can call it");
     }
     rememberTensor(&node, nullptr);
-    static thread_local int callDepth = 0;
-    static thread_local bool callNestingExceeded = false;
+    if (!callDepth) callNestingExceeded = false;
     if (callNestingExceeded) return;
     if (callDepth >= 256) {
         callNestingExceeded = true;
@@ -3596,12 +3566,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
                     "' nests too deeply (a default argument that calls its own function?)");
         return;
     }
-    struct DepthGuard {
-        int& depth;
-        explicit DepthGuard(int& d) : depth(d) { ++depth; }
-        ~DepthGuard() { if (--depth == 0) callNestingExceeded = false; }
-    } depthGuard(callDepth);
-    std::vector<std::unique_ptr<Type>> parameterTypes;
+    llvm::SaveAndRestore<int> depthGuard(callDepth, callDepth + 1);
     auto& cg = tessera::currentSession().codegen();
     auto* stage = dynamic_cast<PipelineCallNode*>(&node);
     if (stage && stage->method) return;
@@ -3610,13 +3575,13 @@ void TypeChecker::visit(FunctionCallNode& node) {
         if (hasPipelineMethod(*stage)) {
             auto* symbol = cg.symbolTable.lookup(node.functionName);
             bool useFunction = symbol != nullptr;
-            if (auto* function = dynamic_cast<FunctionSymbol*>(symbol)) {
+            if (dynamic_cast<FunctionSymbol*>(symbol)) {
                 std::vector<std::unique_ptr<ASTNode>> args;
                 for (auto& arg : node.arguments) args.push_back(arg->clone());
                 auto report = callReport();
                 report.error = [](const std::string&) {};
                 useFunction = expandCallArguments(args, CallTarget::Function, "", node.functionName, node.line, report) &&
-                              matchesFunction(*function, node.functionName, args);
+                              cg.symbolTable.lookupFunction(node.functionName, call_resolution::argumentTypes(args));
             }
             if (!useFunction) {
                 auto method = std::make_unique<MethodCallNode>();
@@ -3674,27 +3639,32 @@ void TypeChecker::visit(FunctionCallNode& node) {
             return;
         }
     }
-    if (auto* symbol = cg.symbolTable.lookup(node.functionName)) {
-        if (auto* funcType = dynamic_cast<FunctionType*>(symbol->type.get())) {
-            for (const auto& parameterType : funcType->parameterTypes) {
-                parameterTypes.push_back(parameterType ? parameterType->clone() : std::make_unique<UnknownType>());
-            }
-        }
-    }
+    const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
+    const auto* function = dynamic_cast<const FunctionSymbol*>(calledSymbol);
+    auto hints = call_resolution::parameterHints(cg.symbolTable, calledSymbol, node.arguments.size());
     for (size_t i = 0; i < node.arguments.size(); ++i) {
-        if (node.arguments[i]) {
-            const Type* expectedArg = parameterTypes.size() == node.arguments.size() ? parameterTypes[i].get() : nullptr;
-            if (!stage || i != 0) visitExpecting(node.arguments[i].get(), expectedArg);
-            coerceToInterface(node.arguments[i], expectedArg);
-        }
+        if (!node.arguments[i] || (stage && i == 0)) continue;
+        visitExpecting(node.arguments[i].get(), hints.empty() ? nullptr : hints[i].get());
     }
     if (frameTargets) frameTargets->erase(&node);
-    const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
-    const auto* target = dynamic_cast<const FunctionSymbol*>(calledSymbol);
-    if (target && !matchesFunction(*target, node.functionName, node.arguments)) {
-        reportError("Type error: no matching overload for '" + node.functionName + "' with " +
-                    std::to_string(node.arguments.size()) + " argument(s)");
-        return;
+    const FunctionSymbol* target = nullptr;
+    auto& resolved = node.resolution.emplace();
+    resolved.builtin = call_resolution::builtin(node.functionName);
+    if (function) {
+        target = cg.symbolTable.lookupFunction(node.functionName, call_resolution::argumentTypes(node.arguments));
+        if (!target) {
+            reportError("Type error: no matching overload for '" + node.functionName + "' with " +
+                        std::to_string(node.arguments.size()) + " argument(s)");
+            return;
+        }
+        auto& signature = checkedSignatures[target];
+        if (!signature) signature = std::make_shared<FunctionType>(static_cast<const FunctionType&>(*target->type));
+        resolved.signature = signature;
+        resolved.shaped = TensorShape::hasSignature(*signature);
+    }
+    const auto& parameterTypes = resolved.signature ? resolved.signature->parameterTypes : hints;
+    for (size_t i = 0; i < node.arguments.size() && i < parameterTypes.size(); ++i) {
+        coerceToInterface(node.arguments[i], parameterTypes[i].get());
     }
     const bool fixedTarget = fixedIntegerWidth(node.functionName) != 0;
     if (fixedTarget || node.functionName == "Int" || node.functionName == "Long") {
@@ -3747,17 +3717,12 @@ void TypeChecker::visit(FunctionCallNode& node) {
         return prefix && tensorLifetimeUses.count(prefix->expression.get());
     });
     if (target) {
-        if (const auto* signature = dynamic_cast<const FunctionType*>(target->type.get())) {
-            auto found = tensorBorrowTargets.find(target);
-            const auto* declaration = found == tensorBorrowTargets.end() ? nullptr : found->second;
-            if (TensorShape::hasSignature(*signature)) checkTensorCall(node, *signature, declaration);
-            else if (declaration) dispatch::bind(node, declaration);
-        }
+        const auto found = tensorBorrowTargets.find(target);
+        const auto* declaration = found == tensorBorrowTargets.end() ? nullptr : found->second;
+        if (resolved.shaped) checkTensorCall(node, *resolved.signature, declaration);
+        else if (declaration) dispatch::bind(node, declaration);
         if ((frameTargets || hasLifetimeArg) && cg.symbolTable.functionOverloads(node.functionName).size() == 1) {
-            if (frameTargets) {
-                auto it = tensorBorrowTargets.find(target);
-                if (it != tensorBorrowTargets.end()) (*frameTargets)[&node] = it->second;
-            }
+            if (frameTargets && declaration) (*frameTargets)[&node] = declaration;
             if (hasLifetimeArg) tensorBorrowCalls[&node] = target;
         }
     }
@@ -3787,30 +3752,16 @@ void TypeChecker::visit(FunctionCallNode& node) {
                         "must be immutable (numbers, String, struct, enum, interface) so shared values cannot form cycles");
         }
     }
-    if (auto* tmpl = dynamic_cast<TemplateSymbol*>(cg.symbolTable.lookup(node.functionName))) {
-        auto* decl = dynamic_cast<FunctionDeclarationNode*>(tmpl->declaration.get());
-        std::vector<std::unique_ptr<Type>> owned(tmpl->templateParams.size());
-        for (size_t i = 0; i < node.explicitTypeArgs.size() && i < owned.size(); ++i) {
-            if (node.explicitTypeArgs[i]) owned[i] = node.explicitTypeArgs[i]->clone();
-        }
-        // Infer the rest from parameters declared with a bare type parameter.
-        for (size_t p = 0; decl && p < decl->parameters.size() && p < node.arguments.size(); ++p) {
-            auto* param = dynamic_cast<ParameterNode*>(decl->parameters[p].get());
-            if (!param || !param->type) continue;
-            for (size_t t = 0; t < tmpl->templateParams.size(); ++t) {
-                if (!owned[t] && param->type->getName() == tmpl->templateParams[t].name && node.arguments[p]) {
-                    owned[t] = node.arguments[p]->getType();
-                }
-            }
-        }
+    if (const auto* tmpl = dynamic_cast<const TemplateSymbol*>(calledSymbol)) {
+        resolved.templateArguments = call_resolution::templateArguments(node, *tmpl, call_resolution::argumentTypes(node.arguments));
         std::vector<const Type*> arguments;
-        for (const auto& o : owned) arguments.push_back(o.get());
+        for (const auto& arg : resolved.templateArguments) arguments.push_back(arg.get());
         checkTemplateBounds(node.functionName, arguments);
     }
     // spawn(f): processes share nothing. The body must be a zero-argument lambda literal that
     // captures by value (its environment is copied into the child) or a named zero-argument function.
     if ((node.functionName == "spawn" || node.functionName == "threadStart") &&
-        isNativeMicrothreadFunction(node.functionName)) {
+        resolved.builtin.family == call_resolution::Family::Microthread) {
         const std::string fn = node.functionName;
         if (node.arguments.size() != 1) {
             reportError("Type error: " + fn + "() takes exactly one argument (a zero-argument lambda or function)");

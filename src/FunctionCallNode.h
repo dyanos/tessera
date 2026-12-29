@@ -1,9 +1,8 @@
 #pragma once
 #include "ast.h"
 #include "tensor_shape.h"
-
-// True when `name` resolves to an Erlang-style microthread builtin (spawn/send/receive/...).
-bool isNativeMicrothreadFunction(const std::string& name);
+#include "call_resolution.h"
+#include <optional>
 
 class FunctionCallNode : public ASTNode {
 public:
@@ -28,6 +27,11 @@ public:
 	}
     FunctionCallNode& operator=(const FunctionCallNode& other) {
         if (this != &other) {
+            resolution.reset();
+            type.reset();
+            mandatory = other.mandatory;
+            line = other.line;
+            column = other.column;
             viewReduction = other.viewReduction;
             this->axisChecks = other.axisChecks;
             this->nodeType = other.nodeType;
@@ -45,11 +49,16 @@ public:
         return *this;
     }
 
+    std::optional<call_resolution::Resolution> resolution;
     bool viewReduction = false;
     std::string functionName;
     std::vector<std::unique_ptr<ASTNode>> arguments;
     std::vector<std::unique_ptr<Type>> explicitTypeArgs;  // e.g. identity<Int>(42)
     std::vector<TensorShape::AxisCheck> axisChecks;
+
+    call_resolution::Builtin builtin() const {
+        return resolution ? resolution->builtin : call_resolution::builtin(functionName);
+    }
 
     void accept(ASTVisitor& visitor) override;
     llvm::Value* codegen() override;

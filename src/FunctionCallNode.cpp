@@ -14,7 +14,6 @@
 #include "ClassInstanceCreationNode.h"
 #include "IdentifierNode.h"
 #include "IfStatementNode.h"
-#include "intrinsics.h"
 #include "ReturnStatementNode.h"
 #include "VariableDeclarationNode.h"
 #include "TensorRuntime.h"
@@ -23,6 +22,7 @@
 #include "type_utils.h"
 #include "tensor_builtins.h"
 
+#include <algorithm>
 #include <iostream>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/Constants.h>
@@ -30,124 +30,6 @@
 #include <llvm/IR/DataLayout.h>
 
 namespace call_ir {
-bool isMathFallbackFunction(const std::string& name) {
-    static const char* names[] = {
-        "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
-        "sinh", "cosh", "tanh", "coth", "sqrt", "ln", "log", "lg", "exp",
-        "frac", "binom", "min", "max", "det", "dim", "gcd", "pow",
-        "abs", "sign", "floor", "ceil", "round", "lcm", "approxEq", "clamp", "between",
-        "emptySet", "singleton", "cardinality", "disjoint", "complement",
-        "transpose", "conjugate", "adjoint", "tensorProduct", "innerProduct", "outerProduct",
-        "sum", "mean", "norm", "relu", "softmax", "mse", "prod", "int", "lim", "liminf", "limsup",
-        "oint", "iint", "bigcup", "bigcap", "biguplus", "bigoplus",
-        "bigvee", "bigotimes", "bigwedge", "coprod", "bigodot", "bigsqcup"
-    };
-    for (const char* candidate : names) {
-        if (name == candidate) return true;
-    }
-    return false;
-}
-
-bool isNativeIOFunction(const std::string& name) {
-    return name == "print" || name == "println" ||
-           name == "readLine" || name == "readChar" ||
-           name == "readInt" || name == "readDouble";
-}
-
-bool isNativeProcessFunction(const std::string& name) {
-    return name == "commandLineArgCount" || name == "commandLineArg";
-}
-
-bool isNativeNetworkFunction(const std::string& name) {
-    return name == "tcpConnect" || name == "tcpListen" || name == "tcpAccept" || name == "tcpSend" ||
-           name == "tcpRecv" || name == "tcpClose";
-}
-
-bool isNativePosixFunction(const std::string& name) {
-    static const char* names[] = {
-        "posixOpen", "posixRead", "posixWrite", "posixClose", "posixLseek",
-        "posixUnlink", "posixRename", "posixMkdir", "posixRmdir", "posixChdir",
-        "posixGetcwd", "posixAccess", "posixGetenv", "posixSetenv", "posixUnsetenv",
-        "posixSleep", "posixTime", "posixErrno",
-        "posixFlagReadOnly", "posixFlagWriteOnly", "posixFlagReadWrite",
-        "posixFlagCreate", "posixFlagTruncate", "posixFlagAppend",
-        "posixSeekSet", "posixSeekCur", "posixSeekEnd",
-        "posixAccessExists", "posixAccessRead", "posixAccessWrite", "posixAccessExecute"
-    };
-    for (const char* candidate : names) {
-        if (name == candidate) return true;
-    }
-    return false;
-}
-
-bool isNativeSystemFileFunction(const std::string& name) {
-    return name == "systemFileReadAllText" ||
-           name == "systemFileWriteAllText" ||
-           name == "systemFileAppendAllText" ||
-           name == "systemFileExists" ||
-           name == "systemFileDelete";
-}
-
-bool isNativeParallelFunction(const std::string& name) {
-    return name == "parallelThreads" ||
-           name == "setParallelThreads" ||
-           name == "parallelBackendAvailable" ||
-           name == "parallelBackendImplemented";
-}
-
-// Erlang-style microthread builtins (runtime: native_runtime/process_runtime.inc). A user-declared
-// function or variable of the same name takes precedence, so these never shadow existing programs.
-bool isNativeMicrothreadName(const std::string& name) {
-    static const char* names[] = {
-        "spawn", "self", "send", "receive", "receiveTimeout", "yield",
-        "isAlive", "monitor", "mailboxSize", "processCount", "joinProcesses",
-        "threadStart"
-    };
-    for (const char* candidate : names) {
-        if (name == candidate) return true;
-    }
-    return false;
-}
-
-bool resolvesToMicrothreadBuiltin(const std::string& name) {
-    // Only active once a library module declared it `[@Intrinsic]` (e.g. `import std.microthread`).
-    return isNativeMicrothreadName(name) && isDeclaredIntrinsic(name);
-}
-
-bool isNativeDynamicLibraryFunction(const std::string& name) {
-    static const char* names[] = {
-        "loadLibrary", "getSymbol", "closeLibrary",
-        "callNative0", "callNative1", "callNative2", "callNative3",
-        "callNativeDouble0", "callNativeDouble1", "callNativeDouble2"
-    };
-    for (const char* candidate : names) {
-        if (name == candidate) return true;
-    }
-    return false;
-}
-
-bool isNativeSimulationFunction(const std::string& name) {
-    return name == "mdSimulate" || name == "cfdSimulate" || name == "proteinMcmc" || name == "blackHoleMerge";
-}
-
-bool isBuiltinOdeFunction(const std::string& name) {
-    return name == "odeEuler" || name == "numericDerivative" || name == "integral";
-}
-
-bool isNativeScalarMathFunction(const std::string& name) {
-    static const char* names[] = {
-        "sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan",
-        "sinh", "cosh", "tanh", "coth", "sqrt", "ln", "log", "lg", "exp",
-        "frac", "binom", "min", "max", "gcd", "pow",
-        "abs", "sign", "floor", "ceil", "round", "lcm", "approxEq", "clamp", "between",
-        "emptySet", "singleton", "cardinality", "disjoint", "complement"
-    };
-    for (const char* candidate : names) {
-        if (name == candidate) return true;
-    }
-    return false;
-}
-
 llvm::Function* getOrCreateRuntimeFunction(
     CodeGenerator& cg,
     const std::string& name,
@@ -994,9 +876,17 @@ llvm::Value* FunctionCallNode::codegen() {
         return literal ? literal->codegen() : nullptr;
     }
     auto& cg = tessera::currentSession().codegen();
-    auto* shapedTarget = dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
+    auto* selected = resolution && resolution->signature
+        ? cg.symbolTable.lookupFunctionExact(functionName, resolution->signature->parameterTypes)
+        : nullptr;
+    if (resolution && resolution->signature && !selected) {
+        cg.error("Missing checked overload for '", functionName, "'");
+        return nullptr;
+    }
+    const auto native = builtin();
+    auto* shapedTarget = resolution ? selected : dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
     const auto* signature = shapedTarget ? dynamic_cast<const FunctionType*>(shapedTarget->type.get()) : nullptr;
-    const bool shapedCall = signature && TensorShape::hasSignature(*signature);
+    const bool shapedCall = resolution ? resolution->shaped : signature && TensorShape::hasSignature(*signature);
     if (!shapedCall) {
         bool handled = false;
         llvm::Value* tensorResult = codegenTensorBuiltin(*this, &handled);
@@ -1005,11 +895,13 @@ llvm::Value* FunctionCallNode::codegen() {
 
     // Evaluate arguments first
     std::vector<llvm::Value*> argValues;
-    std::vector<std::unique_ptr<Type>> argTypes;
+    call_resolution::Types argTypes;
+    argValues.reserve(arguments.size());
+    argTypes.reserve(arguments.size());
     for (auto& arg : arguments) {
         llvm::Value* argValue = arg->codegen();
+        auto argType = arg->getType();
         if (!argValue) {
-            auto argType = arg->getType();
             if (argType && argType->isVoidTy()) {
                 argValue = llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), 0);
             }
@@ -1018,8 +910,7 @@ llvm::Value* FunctionCallNode::codegen() {
             }
         }
         argValues.push_back(argValue);
-        auto argType = arg->getType();
-        argTypes.push_back(argType ? argType->clone() : std::make_unique<UnknownType>());
+        argTypes.push_back(argType ? std::move(argType) : std::make_unique<UnknownType>());
     }
 
     if (argValues.size() == 1 && (fixedIntegerWidth(functionName) ||
@@ -1199,35 +1090,22 @@ llvm::Value* FunctionCallNode::codegen() {
         cg.builder.SetInsertPoint(okBB);
         return nullptr;
     }
-    if (isNativeIOFunction(functionName)) {
-        return codegenNativeIOCall(functionName, argValues, argTypes);
-    }
-    if (isNativeProcessFunction(functionName)) {
-        return codegenNativeProcessCall(functionName, argValues);
-    }
-    if (isNativeNetworkFunction(functionName)) {
-        return codegenNativeNetworkCall(functionName, argValues, argTypes);
-    }
-    if (isNativePosixFunction(functionName)) {
-        return codegenNativePosixCall(functionName, argValues);
-    }
-    if (isNativeSystemFileFunction(functionName)) {
-        return codegenNativeSystemFileCall(functionName, argValues);
-    }
-    if (resolvesToMicrothreadBuiltin(functionName)) {
-        return codegenNativeMicrothreadCall(functionName, arguments, argValues);
-    }
-    if (isNativeParallelFunction(functionName)) {
-        return codegenNativeParallelCall(functionName, argValues);
-    }
-    if (isNativeDynamicLibraryFunction(functionName)) {
-        return codegenNativeDynamicLibraryCall(functionName, argValues, argTypes);
-    }
-    if (isNativeSimulationFunction(functionName)) {
-        return codegenNativeSimulationCall(functionName, argValues);
-    }
-    if (isBuiltinOdeFunction(functionName)) {
-        return codegenBuiltinOdeCall(functionName, argValues);
+    using call_resolution::Family;
+    switch (native.family) {
+    case Family::IO: return codegenNativeIOCall(functionName, argValues, argTypes);
+    case Family::Process: return codegenNativeProcessCall(functionName, argValues);
+    case Family::Network: return codegenNativeNetworkCall(functionName, argValues, argTypes);
+    case Family::Posix: return codegenNativePosixCall(functionName, argValues);
+    case Family::SystemFile: return codegenNativeSystemFileCall(functionName, argValues);
+    case Family::Microthread: return codegenNativeMicrothreadCall(functionName, arguments, argValues);
+    case Family::Parallel: return codegenNativeParallelCall(functionName, argValues);
+    case Family::DynamicLibrary: return codegenNativeDynamicLibraryCall(functionName, argValues, argTypes);
+    case Family::Simulation: return codegenNativeSimulationCall(functionName, argValues);
+    case Family::Ode: return codegenBuiltinOdeCall(functionName, argValues);
+    case Family::None:
+    case Family::ScalarMath:
+    case Family::MathFallback:
+        break;
     }
 
     // Check if the function name refers to a template symbol
@@ -1246,36 +1124,18 @@ llvm::Value* FunctionCallNode::codegen() {
         }
 
         const bool hasFullTemplateParams = !tmplSymbol->templateParams.empty();
-        const size_t templateParamCount = hasFullTemplateParams
-            ? tmplSymbol->templateParams.size()
-            : tmplSymbol->typeParameters.size();
-
-        // Use explicit template arguments if provided, otherwise infer
-        std::vector<std::unique_ptr<Type>> concreteTypes(templateParamCount);
-        if (!explicitTypeArgs.empty()) {
-            // Explicit template arguments: identity<Int>(42)
-            for (size_t i = 0; i < explicitTypeArgs.size() && i < concreteTypes.size(); ++i) {
-                concreteTypes[i] = explicitTypeArgs[i]->clone();
+        call_resolution::Types inferred;
+        const bool incomplete = !resolution || std::any_of(resolution->templateArguments.begin(),
+            resolution->templateArguments.end(), [](const auto& arg) {
+                return !arg || arg->getKind() == Type::Kind::UNKNOWN;
+            });
+        if (incomplete) {
+            for (size_t i = 0; i < argTypes.size(); ++i) {
+                if (argTypes[i]->getKind() == Type::Kind::UNKNOWN) argTypes[i] = inferTypeFromLLVM(argValues[i]);
             }
-        } else {
-            // Infer type arguments from call argument types
-            for (size_t pi = 0; pi < funcDecl->parameters.size() && pi < argValues.size(); ++pi) {
-                auto* paramNode = dynamic_cast<ParameterNode*>(funcDecl->parameters[pi].get());
-                if (!paramNode || !paramNode->type) continue;
-                if (paramNode->type->getKind() == Type::Kind::VARIABLE) {
-                    for (size_t ti = 0; ti < tmplSymbol->typeParameters.size(); ++ti) {
-                        if (paramNode->type->getName() == tmplSymbol->typeParameters[ti] && !concreteTypes[ti]) {
-                            // Prefer AST-level type, fall back to LLVM inference
-                            if (argTypes[pi]->getKind() != Type::Kind::UNKNOWN) {
-                                concreteTypes[ti] = argTypes[pi]->clone();
-                            } else {
-                                concreteTypes[ti] = inferTypeFromLLVM(argValues[pi]);
-                            }
-                        }
-                    }
-                }
-            }
+            inferred = call_resolution::templateArguments(*this, *tmplSymbol, argTypes);
         }
+        const auto& concreteTypes = incomplete ? inferred : resolution->templateArguments;
 
         // Build mangled name
         std::string mangledName = functionName;
@@ -1287,18 +1147,10 @@ llvm::Value* FunctionCallNode::codegen() {
         auto cacheIt = tmplSymbol->instantiations.find(mangledName);
         if (cacheIt != tmplSymbol->instantiations.end()) {
             llvm::Function* function = cacheIt->second;
-            std::vector<llvm::Value*> adjustedArgs;
-            adjustedArgs.reserve(argValues.size());
-            for (size_t i = 0; i < argValues.size(); ++i) {
-                llvm::Type* paramType = i < function->getFunctionType()->getNumParams()
-                    ? function->getFunctionType()->getParamType(static_cast<unsigned>(i))
-                    : nullptr;
-                adjustedArgs.push_back(coerceArgumentToParameterType(argValues[i], paramType));
-            }
-            llvm::Value* result = createCallWithAdjustedArgs(function, adjustedArgs);
+            llvm::Value* result = createCallWithAdjustedArgs(function, argValues);
 
             // Set type from the function return
-            auto* instance = cg.symbolTable.lookupFunction(mangledName, concreteTypes);
+            auto* instance = cg.symbolTable.lookupFunction(mangledName, argTypes);
             auto* funcType = instance ? dynamic_cast<FunctionType*>(instance->type.get()) : nullptr;
             if (funcType && funcType->returnType) {
                 type = funcType->returnType->clone();
@@ -1360,16 +1212,7 @@ llvm::Value* FunctionCallNode::codegen() {
         // Cache the instantiation
         tmplSymbol->instantiations[mangledName] = function;
 
-        // Call the instantiated function
-        std::vector<llvm::Value*> adjustedArgs;
-        adjustedArgs.reserve(argValues.size());
-        for (size_t i = 0; i < argValues.size(); ++i) {
-            llvm::Type* paramType = i < function->getFunctionType()->getNumParams()
-                ? function->getFunctionType()->getParamType(static_cast<unsigned>(i))
-                : nullptr;
-            adjustedArgs.push_back(coerceArgumentToParameterType(argValues[i], paramType));
-        }
-        llvm::Value* result = createCallWithAdjustedArgs(function, adjustedArgs);
+        llvm::Value* result = createCallWithAdjustedArgs(function, argValues);
 
         // The declared return type when the template states it (a String, or a type parameter).
         if (auto declared = getType(); declared && declared->getKind() != Type::Kind::UNKNOWN) {
@@ -1392,36 +1235,15 @@ llvm::Value* FunctionCallNode::codegen() {
         return result;
     }
 
-    // Normal function lookup
-    auto functionSymbolOpt = cg.symbolTable.lookupFunction(functionName, argTypes);
-    if (functionSymbolOpt) {
-        auto* functionSymbol = functionSymbolOpt;
-        auto* funcType = dynamic_cast<FunctionType*>(functionSymbol->type.get());
-        llvm::Function* function = static_cast<llvm::Function*>(functionSymbol->value);
+    auto* functionSymbol = resolution ? selected : cg.symbolTable.lookupFunction(functionName, argTypes);
+    if (functionSymbol) {
+        const auto* funcType = dynamic_cast<const FunctionType*>(functionSymbol->type.get());
+        auto* function = functionSymbol->function;
         if (!funcType || !function) {
-            std::cerr << "Error: Invalid function '" << functionName << "'" << std::endl;
+            cg.error("Invalid function '", functionName, "'");
             return nullptr;
         }
-
-        // Constexpr function with constant args: try compile-time evaluation
-        if (function->hasFnAttribute(llvm::Attribute::AlwaysInline)) {
-            bool allConstant = true;
-            for (auto& av : argValues) {
-                if (!llvm::isa<llvm::Constant>(av)) {
-                    allConstant = false;
-                    break;
-                }
-            }
-            if (allConstant && !function->getReturnType()->isVoidTy()) {
-                // Generate the call with AlwaysInline - LLVM optimizer will constant-fold
-                llvm::Value* result = createCallWithAdjustedArgs(function, argValues, dispatch::decision(this));
-                type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
-                return result;
-            }
-        }
-
         llvm::Value* result = createCallWithAdjustedArgs(function, argValues, dispatch::decision(this));
-
         type = funcType->returnType ? funcType->returnType->clone() : std::make_unique<UnknownType>();
         return result;
     }
@@ -1498,7 +1320,7 @@ llvm::Value* FunctionCallNode::codegen() {
             return result;
         }
         else {
-            if (isMathFallbackFunction(functionName)) {
+            if (native.fallback()) {
                 auto borrowTensorArgs = [&](llvm::Value* result) { return cg.borrowTensors(argValues, result); };
                 if (functionName == "transpose" || functionName == "conjugate" || functionName == "adjoint") {
                     if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
@@ -1550,7 +1372,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     }
                     return borrowTensorArgs(TensorRuntime::outerProduct(cg, argValues[0], argValues[1]));
                 }
-                if (isNativeScalarMathFunction(functionName)) {
+                if (native.family == Family::ScalarMath) {
                     return codegenNativeScalarMathCall(functionName, argValues, argTypes);
                 }
                 return llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0);
@@ -1572,26 +1394,13 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
         return std::make_unique<BasicType>(functionName);
     if (auto tensorType = tensorBuiltinType(*this)) return tensorType;
 
-    // A template function: its declared return type, with a bare type parameter replaced by the
-    // explicit type argument or the type of the argument passed for a parameter of that type.
-    if (auto* tmpl = dynamic_cast<TemplateSymbol*>(tessera::currentSession().codegen().symbolTable.lookup(functionName))) {
-        auto* decl = dynamic_cast<FunctionDeclarationNode*>(tmpl->declaration.get());
-        if (decl && decl->returnType) {
-            const std::string returned = decl->returnType->getName();
-            for (size_t t = 0; t < tmpl->typeParameters.size(); ++t) {
-                if (returned != tmpl->typeParameters[t]) continue;
-                if (t < explicitTypeArgs.size() && explicitTypeArgs[t]) return explicitTypeArgs[t]->clone();
-                for (size_t p = 0; p < decl->parameters.size() && p < arguments.size(); ++p) {
-                    auto* param = dynamic_cast<ParameterNode*>(decl->parameters[p].get());
-                    if (param && param->type && param->type->getName() == returned && arguments[p]) {
-                        return arguments[p]->getType();
-                    }
-                }
-                return std::make_unique<UnknownType>();
-            }
-            const auto kind = decl->returnType->getKind();
-            if (kind == Type::Kind::BASIC) return decl->returnType->clone();
-        }
+    const auto native = builtin();
+    if (native.result && !native.fallback()) return std::make_unique<BasicType>(native.result);
+    auto& cg = tessera::currentSession().codegen();
+    if (auto* tmpl = dynamic_cast<TemplateSymbol*>(cg.symbolTable.lookup(functionName))) {
+        if (resolution) return call_resolution::templateResult(*tmpl, resolution->templateArguments);
+        auto inferred = call_resolution::templateArguments(*this, *tmpl, call_resolution::argumentTypes(arguments));
+        return call_resolution::templateResult(*tmpl, inferred);
     }
 
     // free(x) is a statement-like builtin that releases a heap allocation; it yields no value.
@@ -1631,101 +1440,13 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
         return std::make_unique<GenericType>(std::make_unique<BasicType>("Weak"), args);
     }
 
-    std::vector<std::unique_ptr<Type>> argTypes;
-    for (auto& arg : arguments) {
-        auto argType = arg->getType();
-        argTypes.push_back(argType ? argType->clone() : std::make_unique<UnknownType>());
+    if (resolution && resolution->signature && resolution->signature->returnType) {
+        return resolution->signature->returnType->clone();
     }
-
-    if (isNativeIOFunction(functionName)) {
-        if (functionName == "print" || functionName == "println") {
-            return std::make_unique<BasicType>("Unit");
-        }
-        if (functionName == "readLine") {
-            return std::make_unique<BasicType>("String");
-        }
-        if (functionName == "readChar") {
-            return std::make_unique<BasicType>("Char");
-        }
-        if (functionName == "readInt") {
-            return std::make_unique<BasicType>("Int");
-        }
-        return std::make_unique<BasicType>("Double");
-    }
-    if (isNativeProcessFunction(functionName)) {
-        if (functionName == "commandLineArgCount") {
-            return std::make_unique<BasicType>("Int");
-        }
-        return std::make_unique<BasicType>("String");
-    }
-    if (isNativeNetworkFunction(functionName)) {
-        if (functionName == "tcpConnect" || functionName == "tcpListen" || functionName == "tcpAccept") {
-            return std::make_unique<BasicType>("Long");
-        }
-        if (functionName == "tcpRecv") {
-            return std::make_unique<BasicType>("String");
-        }
-        return std::make_unique<BasicType>("Int");
-    }
-    if (isNativePosixFunction(functionName)) {
-        if (functionName == "posixRead" || functionName == "posixGetcwd" || functionName == "posixGetenv") {
-            return std::make_unique<BasicType>("String");
-        }
-        if (functionName == "posixLseek" || functionName == "posixTime") {
-            return std::make_unique<BasicType>("Long");
-        }
-        return std::make_unique<BasicType>("Int");
-    }
-    if (isNativeSystemFileFunction(functionName)) {
-        if (functionName == "systemFileReadAllText") {
-            return std::make_unique<BasicType>("String");
-        }
-        if (functionName == "systemFileExists") {
-            return std::make_unique<BasicType>("Boolean");
-        }
-        return std::make_unique<BasicType>("Int");
-    }
-    if (resolvesToMicrothreadBuiltin(functionName)) {
-        if (functionName == "isAlive") return std::make_unique<BasicType>("Boolean");
-        if (functionName == "threadStart") return std::make_unique<BasicType>("Long");
-        return std::make_unique<BasicType>("Int");
-    }
-    if (isNativeParallelFunction(functionName)) {
-        return std::make_unique<BasicType>("Int");
-    }
-    if (isNativeDynamicLibraryFunction(functionName)) {
-        if (functionName == "closeLibrary") {
-            return std::make_unique<BasicType>("Int");
-        }
-        if (functionName == "callNativeDouble0" || functionName == "callNativeDouble1" ||
-            functionName == "callNativeDouble2") {
-            return std::make_unique<BasicType>("Double");
-        }
-        return std::make_unique<BasicType>("Long");
-    }
-    if (isNativeSimulationFunction(functionName)) {
-        return std::make_unique<BasicType>("Double");
-    }
-    if (isBuiltinOdeFunction(functionName)) {
-        return std::make_unique<BasicType>("Double");
-    }
-
-    // Check if this is a template function - return type is unknown until instantiation
-    auto& cg = tessera::currentSession().codegen();
-    auto* symbol = cg.symbolTable.lookup(functionName);
-    if (symbol && symbol->symbolType == SymbolType::TEMPLATE) {
-        auto* tmplSymbol = dynamic_cast<TemplateSymbol*>(symbol);
-        auto* funcDecl = tmplSymbol ? dynamic_cast<FunctionDeclarationNode*>(tmplSymbol->declaration.get()) : nullptr;
-        if (!tmplSymbol || !funcDecl || !funcDecl->returnType) {
-            return std::make_unique<UnknownType>();
-        }
-
-        return funcDecl->returnType->clone();
-    }
-
-    auto functionSymbolOpt = cg.symbolTable.lookupFunction(functionName, argTypes);
+    auto argTypes = call_resolution::argumentTypes(arguments);
+    auto* functionSymbolOpt = resolution ? nullptr : cg.symbolTable.lookupFunction(functionName, argTypes);
     if (!functionSymbolOpt) {
-        if (isMathFallbackFunction(functionName)) {
+        if (native.fallback()) {
             if ((functionName == "transpose" || functionName == "conjugate" || functionName == "adjoint") &&
                 argTypes.size() == 1 &&
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
@@ -1736,20 +1457,13 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
                 return argTypes[0]->clone();
             }
-            if (functionName == "approxEq" || functionName == "between" || functionName == "disjoint") {
-                return std::make_unique<BasicType>("Boolean");
-            }
-            if (functionName == "emptySet" || functionName == "singleton" ||
-                functionName == "cardinality" || functionName == "complement") {
-                return std::make_unique<BasicType>("Long");
-            }
             if ((functionName == "outerProduct" || functionName == "tensorProduct") &&
                 argTypes.size() == 2 &&
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName()) &&
                 TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
                 return argTypes[0]->clone();
             }
-            return std::make_unique<BasicType>("Real");
+            return std::make_unique<BasicType>(native.result);
         }
         auto* fallbackSymbol = cg.symbolTable.lookup(functionName);
         if (fallbackSymbol && fallbackSymbol->type && fallbackSymbol->type->getKind() == Type::Kind::FUNCTION) {
@@ -1769,8 +1483,4 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
     }
 
     return std::make_unique<UnknownType>();
-}
-
-bool isNativeMicrothreadFunction(const std::string& name) {
-    return call_ir::resolvesToMicrothreadBuiltin(name);
 }
