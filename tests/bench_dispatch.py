@@ -1,7 +1,6 @@
 """Whole-program native timings including launch, allocations and result checks.
 
-The Windows AOT toolchain rejects LLVM target_mem emitted for optimized sorting,
-so that case uses -O0. Each build includes compiler startup and linking.
+Each build includes compiler startup and linking.
 """
 
 import argparse
