@@ -66,6 +66,7 @@ jobs:
       - name: Compare grammar and generated programs
         run: |
           cmake --build build --target tess-selfhost-stage2 --parallel
+          python tests/review_self.py Debug/tess-selfhost-stage2
           Debug/tess-selfhost-stage2 --run tests/script_engine.t
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             python tests/run_full_validation.py Debug/tess Debug/tess-selfhost-stage2 --quick

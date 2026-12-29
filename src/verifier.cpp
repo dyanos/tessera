@@ -1753,30 +1753,17 @@ private:
             unsupported("range loop bounds '" + exprText(range->startExpr.get()) + "'");
             return {s};
         }
-        // Mirrors the compiled loop: i = start; end' = end (to) or end - 1 (until);
-        // while (i <= end') { body; i = i + 1 }, with i of the start's type.
         const unsigned width = first.sort.width;
         const z3::expr start = *first.e;
         // The end bound is converted to the counter's type, as the compiled loop does.
         checkNarrowing(s, last, Sort{false, width}, "the range end '" + exprText(range->endExpr.get()) + "'");
         z3::expr bound = last.sort.width == width ? *last.e : resize(*last.e, last.sort.width, width);
-        if (!range->isInclusive) {
-            checkRange(s, ctx.bool_val(true), bound - num(1, width), width, exprText(range->endExpr.get()) + " - 1");
-            bound = bound - num(1, width);
-        }
 
         const std::string counter = loop.variable;
         State entry = s;
         entry.frames.push_back({});
         declare(entry, counter, intVal(start, width));
-        auto conditionFn = std::function<Val(State&)>([&](State& state) {
-            return boolVal(*state.env[counter].e <= bound);
-        });
-        auto stepFn = std::function<void(State&)>([&](State& state) {
-            Val current = state.env[counter];
-            state.env[counter] = intVal(*current.e + num(1, width), width);
-        });
-        auto results = execLoopWithCounter(loop, entry, counter, width, start, conditionFn, stepFn);
+        auto results = execLoopWithCounter(loop, entry, counter, width, start, bound, range->isInclusive);
         for (auto& r : results) {
             Frame frame = std::move(r.frames.back());
             r.frames.pop_back();
@@ -1788,11 +1775,8 @@ private:
         return results;
     }
 
-    // The range loop with an implicit invariant `counter >= start`, checked like the user's (so a
-    // counter that wraps around at the type's maximum is reported).
     std::vector<State> execLoopWithCounter(ForStatementNode& loop, State& entry, const std::string& counter, unsigned width,
-                                           const z3::expr& start, const std::function<Val(State&)>& conditionFn,
-                                           const std::function<void(State&)>& stepFn) {
+                                           const z3::expr& start, const z3::expr& bound, bool inclusive) {
         const int loopLine = currentLine;
         ContractClauses* contracts = loop.contracts.get();
         auto invariantsOf = [&](State& state, std::vector<Invariant>& out, bool own) {
@@ -1832,9 +1816,10 @@ private:
             for (const auto& name : modified) if (name != counter) list += (list.empty() ? "" : ", ") + name;
             if (!list.empty()) note(loopLine, "this loop has no invariant, so after it nothing is known about " + list);
         }
-        Val c = conditionFn(head);
+        const z3::expr index = *head.env[counter].e;
+        const z3::expr condition = inclusive ? index <= bound : index < bound;
         State bodyState = head;
-        bodyState.pc = head.pc && *c.e;
+        bodyState.pc = head.pc && condition;
         std::optional<z3::expr> measure;
         if (contracts && !contracts->decreases.empty()) {
             Val d = evalContract(contracts->decreases.front().expression.get(), bodyState, true);
@@ -1854,7 +1839,15 @@ private:
                     continue;
                 }
                 end.jump = 0;
-                stepFn(end);
+                const z3::expr current = *end.env[counter].e;
+                if (inclusive) {
+                    State last = end;
+                    last.pc = last.pc && current == bound;
+                    if (satisfiable(last.pc)) broken.push_back(std::move(last));
+                    end.pc = end.pc && current != bound;
+                    if (!satisfiable(end.pc)) continue;
+                }
+                end.env[counter] = intVal(current + num(1, width), width);
                 std::vector<Invariant> after;
                 invariantsOf(end, after, false);
                 for (auto& inv : after) {
@@ -1872,8 +1865,8 @@ private:
                 }
             }
         }
-        State exit = head;
-        exit.pc = head.pc && !*c.e;
+        State exit = inclusive ? entry : head;
+        exit.pc = exit.pc && (inclusive ? start > bound : !condition);
         std::vector<State> exits;
         if (satisfiable(exit.pc)) exits.push_back(exit);
         for (auto& b : broken) exits.push_back(std::move(b));

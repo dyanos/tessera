@@ -293,9 +293,11 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
             std::cerr << module << ":" << e.line << ":" << e.column << ": " << e.what() << std::endl;
             return false;
         }
-        const std::string libText = read_utf8_file(resolveImportPath(std::filesystem::u8path(module), "std.macro", nullptr).string());
+        hot_reload::SourceSnapshot dependencies;
+        const auto cwd = std::filesystem::current_path();
+        expandImports(std::filesystem::path(module), &dependencies, &cwd);
         std::ostringstream key;
-        key << std::hex << std::hash<std::string>{}(module + "|" + text + "|" + libText + driver.str());
+        key << std::hex << std::hash<std::string>{}(dependencies.imports + "|" + dependencies.contents + driver.str());
         const std::filesystem::path stem = std::filesystem::u8path(module).stem();
         const std::filesystem::path irPath = cacheDir / (stem.string() + "-" + key.str() + ".ll");
         if (!std::filesystem::is_regular_file(irPath, ec)) {

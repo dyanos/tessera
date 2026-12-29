@@ -138,7 +138,10 @@ def generateCBody(tokens: String, bodyStart: Int, bodyEnd: Int, indent: String):
                     val possibleElse: Int = skipTrivia(tokens, closeBrace + 1);
                     if (possibleElse < next and tokenIs(tokens, possibleElse, kindKeyword(), "else")) {
                         val elseStart: Int = skipTrivia(tokens, possibleElse + 1);
-                        if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
+                        if (tokenIs(tokens, elseStart, kindKeyword(), "if")) {
+                            output = output + indent + "else\n" + generateCBody(tokens, elseStart, next, indent);
+                        }
+                        else if (tokenIs(tokens, elseStart, kindOperator(), "{")) {
                             val elseEnd: Int = findClosingToken(tokens, elseStart, next, "{", "}");
                             if (elseEnd > elseStart) {
                                 output = output + indent + "else {\n" +
@@ -166,11 +169,16 @@ def generateCBody(tokens: String, bodyStart: Int, bodyEnd: Int, indent: String):
                     case _ => " < "
                 };
                 val iteratorName: String = tokenTextAt(tokens, openParen + 1);
-                output = output + indent + "for (int " + iteratorName + " = " +
-                    appendCExpression(tokens, sourceArrow + 1, rangeOp) + "; " +
-                    iteratorName + compareOp + appendCExpression(tokens, rangeOp + 1, closeParen) +
-                    "; " + iteratorName + "++) {\n" +
-                    generateCBody(tokens, blockStart + 1, blockEnd, indent + "    ") +
+                var prefix: String = "tess_range_" + cursor + "_";
+                while (tokens.contains(prefix)) { prefix = prefix + "_"; }
+                output = output + indent + "{\n" +
+                    indent + "    const int " + prefix + "start = " + appendCExpression(tokens, sourceArrow + 1, rangeOp) + ";\n" +
+                    indent + "    const int " + prefix + "end = " + appendCExpression(tokens, rangeOp + 1, closeParen) + ";\n" +
+                    indent + "    for (long long " + prefix + "index = " + prefix + "start; " +
+                    prefix + "index" + compareOp + prefix + "end; " + prefix + "index++) {\n" +
+                    indent + "        const int " + iteratorName + " = (int)" + prefix + "index;\n" +
+                    generateCBody(tokens, blockStart + 1, blockEnd, indent + "        ") +
+                    indent + "    }\n" +
                     indent + "}\n";
             }
             else {

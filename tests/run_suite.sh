@@ -35,6 +35,18 @@ run_limited() {  # seconds, command...
 work="$(mktemp -d 2>/dev/null || mktemp -d -t tessera)"
 trap 'rm -rf "$work"' EXIT
 failures=0
+python_cmd=python3
+if ! python3 --version >/dev/null 2>&1; then python_cmd=python; fi
+for test in tests/review_front.py tests/review_ownership_cache.py; do
+  "$python_cmd" "$test" "$compiler" || failures=$((failures + 1))
+done
+for selfhost in "$(dirname "$compiler")/tess-selfhost-stage2" "$(dirname "$compiler")/tess-selfhost"; do
+  if [ -x "$selfhost.exe" ]; then selfhost="$selfhost.exe"; fi
+  if [ -x "$selfhost" ]; then
+    "$python_cmd" tests/review_self.py "$selfhost" || failures=$((failures + 1))
+    break
+  fi
+done
 
 # ---- 1. fixtures ----
 results="$work/results.txt"
@@ -106,14 +118,13 @@ echo "debug info: $debug_bad failure(s)"
 
 # ---- 2. verify ----
 if "$compiler" --verify tests/verify/04_wrap_mode.csec 2>&1 | grep -q "built without Z3"; then
+  "$python_cmd" tests/review_ir.py "$compiler" --skip-verify || failures=$((failures + 1))
   echo "verify: skipped (tess was built without Z3)"
 else
-  python_cmd=python3
-  if ! python3 --version >/dev/null 2>&1; then python_cmd=python; fi
   for test in tests/test_function_metadata.py tests/metadata_behavior.py; do
     TESS="$compiler" "$python_cmd" "$test" || failures=$((failures + 1))
   done
-  for test in tests/dispatch.py tests/dispatch_domains.py; do
+  for test in tests/dispatch.py tests/dispatch_domains.py tests/review_ir.py; do
     "$python_cmd" "$test" "$compiler" || failures=$((failures + 1))
   done
   passed=0; failed=0

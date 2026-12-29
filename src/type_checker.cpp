@@ -2934,6 +2934,16 @@ void TypeChecker::visit(MatchExpressionNode& node) {
     }
     bool fallsThrough = false;
     bool exhaustive = info != nullptr;
+    struct ArmMove {
+        size_t scope;
+        std::string name;
+        bool before;
+        bool joined;
+    };
+    std::vector<ArmMove> moves;
+    for (size_t scope = 0; scope < ownershipScopes.size(); ++scope)
+        for (const auto& [name, state] : ownershipScopes[scope])
+            if (state.owned) moves.push_back({scope, name, state.moved, state.moved});
     for (size_t i = 0; i < node.cases.size(); ++i) {
         forgetMutableShapes();
         DiagnosticScope arm(currentLine, currentColumn, node.caseLocations[i]);
@@ -2975,7 +2985,10 @@ void TypeChecker::visit(MatchExpressionNode& node) {
                 reportError("a match guard must be a Boolean", &boolean, guardType.get());
             }
         }
-        if (statementDiverges(casePair.second.get())) {
+        for (auto& move : moves)
+            move.before = ownershipScopes[move.scope].at(move.name).moved;
+        const bool diverges = statementDiverges(casePair.second.get());
+        if (diverges) {
             visitExpecting(casePair.second.get(), nullptr);
         }
         else if (casePair.second) {
@@ -2999,7 +3012,14 @@ void TypeChecker::visit(MatchExpressionNode& node) {
         exitOwnershipScope();
         cg.symbolTable.exitScope();
 
-        const bool survives = !statementDiverges(casePair.second.get()) &&
+        const bool breaks = !diverges && loopDepth && statementLeavesLoop(casePair.second.get());
+        if (breaks) loopExitStates.back().push_back(ownershipScopes);
+        for (auto& move : moves) {
+            auto& moved = ownershipScopes[move.scope].at(move.name).moved;
+            if (!diverges && !breaks) move.joined |= moved;
+            moved = move.before;
+        }
+        const bool survives = !diverges &&
             !(loopDepth && statementLeavesLoop(casePair.second.get(), true));
         for (auto& binding : pending) {
             auto& status = ownershipScopes[binding.scope].at(binding.name).initialization;
@@ -3015,6 +3035,8 @@ void TypeChecker::visit(MatchExpressionNode& node) {
             for (auto& alternative : node.alternatives[i]) rows.push_back({static_cast<PatternNode*>(alternative.get())});
         }
     }
+    for (const auto& move : moves)
+        ownershipScopes[move.scope].at(move.name).moved |= move.joined;
     for (const auto& binding : pending) {
         ownershipScopes[binding.scope].at(binding.name).initialization =
             exhaustive || binding.joined == Initialization::Pending ? binding.joined : Initialization::Conditional;
@@ -4711,9 +4733,16 @@ void TypeChecker::visit(WhileStatementNode& node) {
     llvm::SaveAndRestore<size_t> boundary(initializationBoundary, ownershipScopes.size());
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     forgetMutableShapes();
+    const auto beforeCondition = ownershipScopes;
     if (node.condition) {
         node.condition->accept(*this);
         checkTypeResolved(node.condition->getType(), "while condition");
+        if (!statementLeavesLoop(node.body.get())) {
+            for (size_t i = 0; i < beforeCondition.size(); ++i)
+                for (const auto& [name, state] : beforeCondition[i])
+                    if (!state.moved && ownershipScopes[i].at(name).moved)
+                        reportError("Type error: '" + name + "' is moved inside a while condition and would be moved again on the next iteration");
+        }
     }
     visitLoopContracts(node);
     if (node.body) {

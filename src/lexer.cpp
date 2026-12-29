@@ -187,7 +187,7 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
     if (peek() != '"') return false;
     const int startLine = line;
     const int startColumn = column;
-    struct Part { bool expression; std::string text; std::string spec{}; };
+    struct Part { bool expression; std::string text; std::string spec{}; size_t offset{}; };
     std::vector<Part> parts;
     size_t i = position + 1;
     std::string segment;
@@ -202,7 +202,7 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
                 parts.push_back({ false, std::move(segment) });
                 const auto end = std::min(close, separator);
                 parts.push_back({ true, source.substr(i + 2, end - i - 2),
-                    end == close ? std::string{} : source.substr(end + 1, close - end - 1) });
+                    end == close ? std::string{} : source.substr(end + 1, close - end - 1), i + 2 });
                 i = close + 1;
                 segment.clear();
                 continue;
@@ -217,12 +217,12 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
     }
     const size_t literalEnd = i;
     parts.push_back({ false, std::move(segment) });
-    advance(static_cast<int>(literalEnd + 1 - position));
 
     auto push = [&](TokenType type, const std::string& value) {
         tokens.push_back(Token{ type, value, startLine, startColumn });
     };
     if (parts.size() == 1) {
+        advance(static_cast<int>(literalEnd + 1 - position));
         push(TokenType::STRING_LITERAL, parts[0].text);
         return true;
     }
@@ -237,7 +237,10 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
             continue;
         }
         const auto& spec = part.spec;
+        advance(static_cast<int>(part.offset - position));
         Lexer inner(part.text);
+        inner.line = line;
+        inner.column = column;
         std::vector<Token> innerTokens = inner.tokenize();
         innerTokens.pop_back();
         push(TokenType::OPERATOR, "+");
@@ -246,11 +249,7 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
             push(TokenType::OPERATOR, "(");
         }
         push(TokenType::OPERATOR, "(");
-        for (Token token : innerTokens) {
-            token.line = startLine;
-            token.column = startColumn;
-            tokens.push_back(token);
-        }
+        for (auto& token : innerTokens) tokens.push_back(std::move(token));
         push(TokenType::OPERATOR, ")");
         if (!spec.empty()) {
             push(TokenType::OPERATOR, ",");
@@ -258,6 +257,7 @@ bool Lexer::matchStringLiteral(std::vector<Token>& tokens) {
             push(TokenType::OPERATOR, ")");
         }
     }
+    advance(static_cast<int>(literalEnd + 1 - position));
     push(TokenType::OPERATOR, ")");
     return true;
 }

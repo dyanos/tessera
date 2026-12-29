@@ -147,9 +147,13 @@ std::string capturedAssignment(LambdaExpressionNode& lambda) {
         if (!id || id->value.find('.') != std::string::npos || declared.count(id->value)) return;
         if (found.empty()) found = id->value;
     };
-    ast_walk::walk(lambda.body.get(), nullptr, [&](ASTNode* node, std::unique_ptr<ASTNode>*) {
-        if (auto* declaration = dynamic_cast<VariableDeclarationNode*>(node)) declared.insert(declaration->name);
-        else if (auto* inner = dynamic_cast<LambdaExpressionNode*>(node)) {
+    auto visit = [&](auto&& self, ASTNode* node) -> void {
+        if (!node || !found.empty()) return;
+        auto* inner = dynamic_cast<LambdaExpressionNode*>(node);
+        const bool scoped = inner || dynamic_cast<BlockNode*>(node);
+        std::set<std::string> outer;
+        if (scoped) outer = declared;
+        if (inner) {
             for (auto& argument : inner->arguments) {
                 if (auto* parameter = dynamic_cast<ParameterNode*>(argument.get())) declared.insert(parameter->name);
             }
@@ -161,8 +165,11 @@ std::string capturedAssignment(LambdaExpressionNode& lambda) {
         else if (auto* prefix = dynamic_cast<PrefixExpressionNode*>(node)) {
             if (prefix->op == "++" || prefix->op == "--") assigned(prefix->expression.get());
         }
-        return true;
-    });
+        ast_walk::forEachChild(node, [&](ASTNode* child, std::unique_ptr<ASTNode>*) { self(self, child); });
+        if (auto* declaration = dynamic_cast<VariableDeclarationNode*>(node)) declared.insert(declaration->name);
+        if (scoped) declared.swap(outer);
+    };
+    visit(visit, lambda.body.get());
     return found;
 }
 
@@ -467,41 +474,36 @@ std::unique_ptr<ASTNode> Parser::parseComparisonChain(std::vector<std::unique_pt
         }
     }
     const size_t n = operands.size();
-    std::vector<bool> temporary(n, false);
-    bool anyTemporary = false;
+    std::vector<std::string> names(n);
     if (specificationParseDepth == 0) {
         for (size_t i = 1; i + 1 < n; ++i) {
-            temporary[i] = !isPure(operands[i].get());
-            anyTemporary = anyTemporary || temporary[i];
+            if (!isPure(operands[i].get())) names[i] = freshName("cmp");
         }
-        if (anyTemporary) temporary[0] = !isPure(operands[0].get());
+        if (!names[1].empty() && !dynamic_cast<ValueNode*>(operands[0].get())) names[0] = freshName("cmp");
     }
-    auto block = std::make_unique<BlockNode>();
-    std::vector<std::string> names(n);
-    for (size_t i = 0; i < n; ++i) {
-        if (!temporary[i]) continue;
-        names[i] = freshName("cmp");
+    auto bind = [&](BlockNode& block, size_t i) {
         auto type = operands[i]->getType();
-        block->statements.push_back(std::make_unique<VariableDeclarationNode>(
+        block.statements.push_back(std::make_unique<VariableDeclarationNode>(
             names[i], type ? std::move(type) : std::make_unique<UnknownType>(), std::move(operands[i]), false));
-    }
-    std::vector<int> uses(n, 0);
-    auto use = [&](size_t i) -> std::unique_ptr<ASTNode> {
-        if (temporary[i]) return std::make_unique<IdentifierNode>(names[i]);
-        const bool last = (i == 0) || (i + 1 == n) || uses[i]++ > 0;
-        return last ? std::move(operands[i]) : operands[i]->clone();
+    };
+    auto use = [&](size_t i, bool again) -> std::unique_ptr<ASTNode> {
+        if (!names[i].empty()) return std::make_unique<IdentifierNode>(names[i]);
+        return again ? operands[i]->clone() : std::move(operands[i]);
     };
     std::unique_ptr<ASTNode> chain;
-    for (size_t i = 0; i + 1 < n; ++i) {
-        auto left = use(i);
-        auto right = use(i + 1);
-        auto comparison = std::make_unique<BinaryExpressionNode>(std::move(left), ops[i], std::move(right));
-        chain = chain ? std::make_unique<BinaryExpressionNode>(std::move(chain), "and", std::move(comparison))
-                      : std::unique_ptr<ASTNode>(std::move(comparison));
+    for (size_t i = n - 1; i > 0; --i) {
+        auto comparison = std::make_unique<BinaryExpressionNode>(use(i - 1, i > 1), ops[i - 1], use(i, false));
+        if (chain) chain = std::make_unique<BinaryExpressionNode>(std::move(comparison), "and", std::move(chain));
+        else chain = std::move(comparison);
+        if (!names[i].empty()) {
+            auto block = std::make_unique<BlockNode>();
+            if (i == 1 && !names[0].empty()) bind(*block, 0);
+            bind(*block, i);
+            block->statements.push_back(std::move(chain));
+            chain = std::move(block);
+        }
     }
-    if (!anyTemporary) return chain;
-    block->statements.push_back(std::move(chain));
-    return block;
+    return chain;
 }
 
 std::unique_ptr<ASTNode> Parser::parsePatternTest(std::unique_ptr<ASTNode> value) {

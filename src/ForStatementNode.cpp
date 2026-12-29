@@ -249,7 +249,7 @@ llvm::Value* ForStatementNode::codegen() {
     }
 
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
-    llvm::BasicBlock* beforeLoopBB = cg.builder.GetInsertBlock();
+    bool inclusive = false;
 
     llvm::Value* startValue;
     llvm::Value* endValue;
@@ -265,8 +265,12 @@ llvm::Value* ForStatementNode::codegen() {
             return nullptr;
         }
         startValue = rangeExpr->startExpr->codegen();
+        if (!startValue || csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
+            cg.symbolTable.exitScope();
+            return nullptr;
+        }
         endValue = rangeExpr->endExpr->codegen();
-        if (!startValue || !endValue) {
+        if (!endValue || csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) {
             cg.symbolTable.exitScope();
             return nullptr;
         }
@@ -277,9 +281,7 @@ llvm::Value* ForStatementNode::codegen() {
         startValue = coerceRangeBound(startValue, rangeValueType);
         endValue = coerceRangeBound(endValue, rangeValueType);
 
-        if (!rangeExpr->isInclusive) {
-            endValue = cg.builder.CreateSub(endValue, llvm::ConstantInt::get(rangeValueType, 1, true), "untilEnd");
-        }
+        inclusive = rangeExpr->isInclusive;
 
         value_ptr = cg.createEntryAlloca(rangeValueType, this->variable + "_ptr");
         cg.builder.CreateStore(startValue, value_ptr);
@@ -309,11 +311,8 @@ llvm::Value* ForStatementNode::codegen() {
     llvm::BasicBlock* incrementBB = llvm::BasicBlock::Create(cg.context, tokenStream ? "token.next" : "for.inc", function);
     llvm::BasicBlock* afterBB = llvm::BasicBlock::Create(cg.context, "afterloop", function);
 
-    if (beforeLoopBB && !csec_llvm::terminatorOrNull(beforeLoopBB)) {
-        cg.builder.CreateBr(condBB);
-    }
+    cg.builder.CreateBr(condBB);
 
-    // Condition block: check i <= endValue before each iteration
     cg.builder.SetInsertPoint(condBB);
     auto* condValue = cg.builder.CreateLoad(startValue->getType(), value_ptr, this->variable.c_str());
     if (!condValue->getType()->isIntegerTy()) {
@@ -321,7 +320,8 @@ llvm::Value* ForStatementNode::codegen() {
         cg.symbolTable.exitScope();
         return nullptr;
     }
-    auto* cond = cg.builder.CreateICmpSLE(condValue, endValue, "cond");
+    auto* cond = inclusive ? cg.builder.CreateICmpSLE(condValue, endValue, "cond")
+                           : cg.builder.CreateICmpSLT(condValue, endValue, "cond");
     cg.builder.CreateCondBr(cond, loopBB, afterBB);
 
     // Loop body
@@ -364,6 +364,11 @@ llvm::Value* ForStatementNode::codegen() {
     cg.builder.SetInsertPoint(incrementBB);
     {
         auto* value = cg.builder.CreateLoad(startValue->getType(), value_ptr, this->variable.c_str());
+        if (inclusive) {
+            auto* nextBB = llvm::BasicBlock::Create(cg.context, "for.next", function);
+            cg.builder.CreateCondBr(cg.builder.CreateICmpEQ(value, endValue, "for.last"), afterBB, nextBB);
+            cg.builder.SetInsertPoint(nextBB);
+        }
         auto* one = llvm::ConstantInt::get(startValue->getType(), 1, true);
         cg.builder.CreateStore(cg.builder.CreateAdd(value, one, "next_i"), value_ptr);
         cg.builder.CreateBr(condBB);

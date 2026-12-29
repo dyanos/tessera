@@ -206,6 +206,25 @@ bool yieldsValue(ASTNode* statement) {
            dynamic_cast<MatchExpressionNode*>(statement) || dynamic_cast<BlockNode*>(statement) ||
            dynamic_cast<CastingExpressionNode*>(statement);
 }
+
+void promoteBlockResult(CodeGenerator& cg, llvm::Value* value) {
+    if (!value->getType()->isPointerTy() && !value->getType()->isStructTy()) return;
+    std::vector<llvm::Value*> pending{value};
+    std::set<llvm::Value*> visited;
+    while (!pending.empty()) {
+        auto* result = pending.back();
+        pending.pop_back();
+        if (!visited.insert(result).second) continue;
+        cg.promoteTemporaryString(result);
+        if (auto* phi = llvm::dyn_cast<llvm::PHINode>(result)) {
+            for (llvm::Value* incoming : phi->incoming_values()) pending.push_back(incoming);
+        }
+        else if (auto* select = llvm::dyn_cast<llvm::SelectInst>(result)) {
+            pending.push_back(select->getTrueValue());
+            pending.push_back(select->getFalseValue());
+        }
+    }
+}
 }  // namespace
 
 
@@ -243,7 +262,7 @@ llvm::Value* BlockNode::codegen() {
         if (stmt->line > 0) debuginfo::setLine(stmt->line);
         cg.enterTemporaryFrame();
         last = stmt->codegen();
-        if (i + 1 == statements.size() && last && yieldsValue(stmt.get())) cg.promoteTemporaryString(last);
+        if (i + 1 == statements.size() && last) promoteBlockResult(cg, last);
         cg.exitTemporaryFrame();
         if (csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) break;
     }
