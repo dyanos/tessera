@@ -30,11 +30,8 @@
 #include <iostream>
 #include <chrono>
 #include <algorithm>
-#include <llvm/Support/TargetSelect.h>
 #include <llvm/ExecutionEngine/ExecutionEngine.h>
 #include <llvm/ExecutionEngine/GenericValue.h>
-#include <llvm/ExecutionEngine/Interpreter.h>
-#include <llvm/ExecutionEngine/MCJIT.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Verifier.h>
@@ -53,10 +50,7 @@
 #endif
 
 #include <llvm/IR/PassManager.h>
-#include <llvm/MC/TargetRegistry.h>
 #include <llvm/Target/TargetMachine.h>
-#include <llvm/Target/TargetOptions.h>
-#include "llvm_compat.h"
 
 #include "ProgramNode.h"
 
@@ -228,11 +222,7 @@ int executeModule(
 }
 
 int runIRFile(const std::string& inputFile, const std::vector<std::string>& runtimeArgs, const char* programName) {
-    LLVMLinkInMCJIT();
-    LLVMLinkInInterpreter();
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();
+    initializeNativeTarget();
 
     NativeRuntimeLibrary runtime;
     if (!loadNativeRuntime(programName, runtime)) {
@@ -268,7 +258,6 @@ int Invocation::interactive() {
     auto host = createHostTarget(marchNative);
     NativeRuntimeLibrary runtime;
     if (!host.machine || !loadNativeRuntime(program.c_str(), runtime)) return 1;
-    llvm::InitializeNativeTargetAsmParser();
     loadExternalLibraries(linkLibraries, linkPaths);
     return runRepl(*host.machine, [&](const std::string& name) { return runtime.symbol(name); });
 }
@@ -392,12 +381,6 @@ int Invocation::codegen() {
 }
 
 int Invocation::entry() {
-    LLVMLinkInMCJIT();
-    LLVMLinkInInterpreter();
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();
-
     auto& codeGen = session.codegen();
     if (!finalizeEntry(codeGen, entryName)) return 1;
 

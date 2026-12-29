@@ -7,6 +7,8 @@
 #include "type_checker.h"
 #include "debug_info.h"
 #include <llvm/ADT/SmallString.h>
+#include <llvm/ExecutionEngine/Interpreter.h>
+#include <llvm/ExecutionEngine/MCJIT.h>
 #include <llvm/IR/Verifier.h>
 #include "codegen.h"
 #include "hot_reload.h"
@@ -21,6 +23,7 @@
 #include "utils.h"
 #include <cstdint>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <streambuf>
 #include <llvm/MC/TargetRegistry.h>
@@ -667,14 +670,27 @@ bool writeIRToFile(llvm::Module& module, const std::string& outputPath, bool ann
     return true;
 }
 
-HostTarget createHostTarget(bool nativeCpu) {
+void initializeNativeTarget() {
+    static std::once_flag initialized;
+    std::call_once(initialized, [] {
+        LLVMLinkInMCJIT();
+        LLVMLinkInInterpreter();
+        llvm::InitializeNativeTarget();
+        llvm::InitializeNativeTargetAsmPrinter();
+        llvm::InitializeNativeTargetAsmParser();
+    });
+}
+
+HostTarget createHostTarget(bool nativeCpu, std::string* error) {
+    initializeNativeTarget();
     HostTarget host;
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
     const llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
-    std::string error;
-    const llvm::Target* target = csec_llvm::lookupTarget(triple, error);
-    if (!target) return host;
+    std::string message;
+    const llvm::Target* target = csec_llvm::lookupTarget(triple, message);
+    if (!target) {
+        if (error) *error = std::move(message);
+        return host;
+    }
     host.cpu = "generic";
     if (nativeCpu) {
         host.cpu = llvm::sys::getHostCPUName().str();

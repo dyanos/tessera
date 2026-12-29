@@ -1,4 +1,5 @@
 #include "compiler_session.h"
+#include "compiler_services.h"
 #include "macro_proc.h"
 #include "macro_proc_internal.h"
 
@@ -7,13 +8,11 @@
 #include "macro_expander.h"
 
 #include <llvm/ExecutionEngine/ExecutionEngine.h>
-#include <llvm/ExecutionEngine/MCJIT.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IRReader/IRReader.h>
 #include <llvm/Support/DynamicLibrary.h>
 #include <llvm/Support/SourceMgr.h>
-#include <llvm/Support/TargetSelect.h>
 
 #include <cstdint>
 #include <deque>
@@ -359,10 +358,7 @@ std::vector<std::string>& procModulePaths() {
 
 bool loadProcModule(const std::string& irPath, const RuntimeSymbol& runtimeSymbol, std::string& error) {
     using namespace detail;
-    LLVMLinkInMCJIT();
-    llvm::InitializeNativeTarget();
-    llvm::InitializeNativeTargetAsmPrinter();
-    llvm::InitializeNativeTargetAsmParser();
+    tessera::passes::initializeNativeTarget();
 
     auto& st = state();
     st.contexts.push_back(std::make_unique<llvm::LLVMContext>());

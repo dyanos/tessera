@@ -1,4 +1,5 @@
 #include "compiler_session.h"
+#include "compiler_services.h"
 #include "repl.h"
 #include "script_full.h"
 #include "NativeRuntime.h"
@@ -21,8 +22,6 @@
 #include "codegen.h"
 #include "llvm_compat.h"
 #include <llvm/ExecutionEngine/ExecutionEngine.h>
-#include <llvm/ExecutionEngine/MCJIT.h>
-#include <llvm/Support/TargetSelect.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/Target/TargetMachine.h>
 #include <iostream>
@@ -377,17 +376,9 @@ struct FullSession::Impl {
         error.clear();
         try {
             if (!machine) {
-                LLVMLinkInMCJIT();
-                llvm::InitializeNativeTarget();
-                llvm::InitializeNativeTargetAsmPrinter();
-                llvm::InitializeNativeTargetAsmParser();
-                const llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
-                const auto* target = csec_llvm::lookupTarget(triple, error);
-                if (!target) return false;
-                machine.reset(csec_llvm::createTargetMachine(*target, triple, "generic", "",
-                    llvm::TargetOptions(), llvm::Reloc::PIC_));
+                machine = tessera::passes::createHostTarget(false, &error).machine;
                 if (!machine) {
-                    error = "Could not create a native JIT target";
+                    if (error.empty()) error = "Could not create a native JIT target";
                     return false;
                 }
             }

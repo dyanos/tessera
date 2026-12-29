@@ -27,7 +27,8 @@ struct HostTarget {
     std::string features;
 };
 
-HostTarget createHostTarget(bool nativeCpu);
+void initializeNativeTarget();
+HostTarget createHostTarget(bool nativeCpu, std::string* error = nullptr);
 
 struct NativeRuntimeLibrary {
     std::filesystem::path path;
