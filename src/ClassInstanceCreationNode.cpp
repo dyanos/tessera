@@ -93,20 +93,25 @@ std::unordered_map<std::string, std::unique_ptr<ASTNode>>& pendingTemplateClasse
     return tessera::currentSession().templates.get().pending;
 }
 
-void generateTemplateClass(CodeGenerator& cg, ASTNode* declaration, const std::string& mangledName) {
-    templateInstantiationsInProgress().insert(mangledName);
-    auto* savedInsertBlock = cg.builder.GetInsertBlock();
-    auto savedInsertPoint = cg.builder.GetInsertPoint();
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(nullptr);
-    declaration->codegen();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-    if (savedInsertBlock) {
-        cg.builder.SetInsertPoint(savedInsertBlock, savedInsertPoint);
+class TemplateInstantiation {
+    const std::string& name;
+    bool inserted;
+
+public:
+    explicit TemplateInstantiation(const std::string& name)
+        : name(name), inserted(templateInstantiationsInProgress().insert(name).second) {}
+    TemplateInstantiation(const TemplateInstantiation&) = delete;
+    TemplateInstantiation& operator=(const TemplateInstantiation&) = delete;
+    ~TemplateInstantiation() {
+        if (inserted) templateInstantiationsInProgress().erase(name);
     }
-    templateInstantiationsInProgress().erase(mangledName);
+};
+
+void generateTemplateClass(CodeGenerator& cg, ASTNode* declaration, const std::string& mangledName) {
+    TemplateInstantiation inProgress(mangledName);
+    llvm::IRBuilderBase::InsertPointGuard insertion(cg.builder);
+    SymbolTable::SymbolContext context(cg.symbolTable, nullptr);
+    declaration->codegen();
 }
 
 // Template instantiations being generated right now (by mangled name). A class that mentions its
@@ -439,11 +444,7 @@ ClassSymbol* ensureTemplateClassInstantiation(const std::string& className,
     clonedClass->name = mangledName;
 
     // Mark the instance as in progress before substituting: its own methods may name GF<P>.
-    templateInstantiationsInProgress().insert(mangledName);
-    struct InProgress {
-        std::string name;
-        ~InProgress() { templateInstantiationsInProgress().erase(name); }
-    } inProgress{mangledName};
+    TemplateInstantiation inProgress(mangledName);
     const TemplateBinding binding = makeTemplateBinding(*tmplSymbol, templateArgs);
     substituteClassTemplateArguments(clonedClass, binding);
 
@@ -451,13 +452,9 @@ ClassSymbol* ensureTemplateClassInstantiation(const std::string& className,
         // Type checking: register the instance's class symbol and methods (so operators and method
         // calls on it type-check) and generate its code later -- the program's external functions and
         // other declarations its methods call are not generated yet.
-        auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-        cg.symbolTable.saveCurrentSymbol();
-        cg.symbolTable.setCurrentSymbol(nullptr);
+        SymbolTable::SymbolContext context(cg.symbolTable, nullptr);
         TypeChecker checker;
         clonedClass->accept(checker);
-        cg.symbolTable.popCurrentSymbol();
-        cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
         pendingTemplateClasses()[mangledName] = std::move(clonedDecl);
     }
     else {

@@ -1437,13 +1437,13 @@ void alternateTargets() {
     module.statements.push_back(std::move(cls));
     indexCallSignatures(&module);
     ClassSymbol owner("MethodHolder", nullptr, "");
-    scope.symbols.saveCurrentSymbol();
-    scope.symbols.setCurrentSymbol(owner);
-    FunctionCallNode method;
-    method.functionName = "unqualifiedMethod";
-    method.type = basic("Unit");
-    diagnose(method, "");
-    scope.symbols.popCurrentSymbol();
+    {
+        SymbolTable::SymbolContext context(scope.symbols, &owner);
+        FunctionCallNode method;
+        method.functionName = "unqualifiedMethod";
+        method.type = basic("Unit");
+        diagnose(method, "");
+    }
     indexCallSignatures(nullptr);
 }
 

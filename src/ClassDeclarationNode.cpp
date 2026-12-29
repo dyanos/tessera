@@ -356,12 +356,8 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         return nullptr;
     }
 
-    llvm::BasicBlock* savedBlock = cg.builder.GetInsertBlock();
-    auto savedPoint = cg.builder.GetInsertPoint();
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(nullptr);
+    llvm::IRBuilderBase::InsertPointGuard insertion(cg.builder);
+    SymbolTable::SymbolContext context(cg.symbolTable, nullptr);
     cg.symbolTable.enterScope();
 
     auto* entry = llvm::BasicBlock::Create(cg.context, "entry", function);
@@ -371,12 +367,6 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
     auto argIt = function->arg_begin();
     if (argIt == function->arg_end()) {
         std::cerr << "Error: Method '" << method->name << "' is missing this parameter" << std::endl;
-        cg.symbolTable.exitScope();
-        cg.symbolTable.popCurrentSymbol();
-        cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-        if (savedBlock) {
-            cg.builder.SetInsertPoint(savedBlock, savedPoint);
-        }
         return nullptr;
     }
 
@@ -482,13 +472,6 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
         else {
             cg.builder.CreateRet(llvm::Constant::getNullValue(returnType));
         }
-    }
-
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-    if (savedBlock) {
-        cg.builder.SetInsertPoint(savedBlock, savedPoint);
     }
 
     return function;

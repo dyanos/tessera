@@ -15,9 +15,7 @@ void ObjectDeclarationNode::accept(ASTVisitor& visitor) {
 llvm::Value* ObjectDeclarationNode::codegen() {
     auto& cg = tessera::currentSession().codegen();
     auto* symbol = cg.symbolTable.lookup(name);
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(symbol);
+    SymbolTable::SymbolContext context(cg.symbolTable, symbol);
     cg.symbolTable.enterScope();
     cg.scopes.push_back(name);
 
@@ -50,8 +48,5 @@ llvm::Value* ObjectDeclarationNode::codegen() {
     if (!cg.scopes.empty()) {
         cg.scopes.pop_back();
     }
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
     return last;
 }

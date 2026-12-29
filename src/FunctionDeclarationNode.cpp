@@ -242,9 +242,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
     if (!functionSymbolRaw) {
         return nullptr;
     }
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(functionSymbolRaw);
+    SymbolTable::SymbolContext context(cg.symbolTable, functionSymbolRaw);
     cg.symbolTable.enterScope();
 
     llvm::IRBuilderBase::InsertPointGuard insertion(cg.builder);
@@ -309,10 +307,6 @@ llvm::Value* FunctionDeclarationNode::codegen() {
             cg.builder.CreateRet(llvm::Constant::getNullValue(returnType));
         }
     }
-
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
 
     return function;
 }

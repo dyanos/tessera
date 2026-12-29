@@ -72,13 +72,7 @@ bool matchesFunctionArguments(const Symbol* symbol, const std::string& name, con
 
 
 SymbolTable::SymbolTable() {
-    //enterScope();
-    auto rootScope = std::make_unique<Scope>();
-    rootScope->outer = nullptr;
-    rootScope->count = 0;
-    this->currentScope = rootScope.get();
-    this->ownedScopes.push_back(std::move(rootScope));
-    this->currentScopeLevel = 1;
+    enterScope();
 }
 
 void SymbolTable::initializeBuiltInTypes(llvm::LLVMContext& context) {
@@ -180,26 +174,22 @@ SymbolTable::~SymbolTable() {
 
 SymbolTable::SymbolTable(SymbolTable&& other) noexcept
     : currentScope(other.currentScope),
-      currentScopeLevel(other.currentScopeLevel),
       currentSymbol(other.currentSymbol),
       ownedScopes(std::move(other.ownedScopes)),
       symbolStack(std::move(other.symbolStack)),
       rejectedSymbols(std::move(other.rejectedSymbols)) {
     other.currentScope = nullptr;
-    other.currentScopeLevel = 0;
     other.currentSymbol = nullptr;
 }
 
 SymbolTable& SymbolTable::operator=(SymbolTable&& other) noexcept {
     if (this != &other) {
         currentScope = other.currentScope;
-        currentScopeLevel = other.currentScopeLevel;
         currentSymbol = other.currentSymbol;
         ownedScopes = std::move(other.ownedScopes);
         symbolStack = std::move(other.symbolStack);
         rejectedSymbols = std::move(other.rejectedSymbols);
         other.currentScope = nullptr;
-        other.currentScopeLevel = 0;
         other.currentSymbol = nullptr;
     }
     return *this;
@@ -716,12 +706,23 @@ void SymbolTable::merge(const SymbolTable& other) {
     return;
 }
 
+SymbolTable::SymbolContext::SymbolContext(SymbolTable& table, Symbol* symbol)
+    : table(table), previousScope(table.currentScope) {
+    table.symbolStack.push_back(table.currentSymbol);
+    table.currentSymbol = symbol;
+}
+
+SymbolTable::SymbolContext::~SymbolContext() {
+    table.currentScope = previousScope;
+    table.currentSymbol = table.symbolStack.back();
+    table.symbolStack.pop_back();
+}
+
 void SymbolTable::enterScope() {
-    auto newScope = std::make_unique<Scope>();
-    newScope->outer = this->currentScope;
-    this->currentScope = newScope.get();
-    this->ownedScopes.push_back(std::move(newScope));
-    this->currentScopeLevel += 1;
+    auto scope = std::make_unique<Scope>();
+    scope->outer = currentScope;
+    ownedScopes.push_back(std::move(scope));
+    currentScope = ownedScopes.back().get();
 }
 
 void SymbolTable::exitScope() {
@@ -729,5 +730,4 @@ void SymbolTable::exitScope() {
         return;
     }
     this->currentScope = this->currentScope->outer;
-    this->currentScopeLevel -= 1;
 }

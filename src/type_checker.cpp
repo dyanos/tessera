@@ -1345,7 +1345,6 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
     std::set<std::string> savedGhostVariables = std::move(ghostVariables);
     ghostVariables.clear();
     auto* functionSymbol = ensureFunctionSymbol(node);
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
     const auto declaredType = node.getType();
     const auto& signature = static_cast<const FunctionType&>(*declaredType);
     const bool shapeSignature = TensorShape::hasSignature(signature);
@@ -1357,7 +1356,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
     checkShapePosition(signature.returnType.get());
     for (const auto& parameter : signature.parameterTypes) checkShapePosition(parameter.get());
     if (shapeSignature) {
-        if (savedCurrentSymbol || node.name == "main" || node.isExternal || node.isIntrinsic || node.isAsync || !node.body) {
+        if (cg.symbolTable.getCurrentSymbol() || node.name == "main" || node.isExternal || node.isIntrinsic || node.isAsync || !node.body) {
             reportError("Type error: named tensor dimensions require a directly callable function with a body");
         }
         std::set<std::string> inputAxes;
@@ -1371,12 +1370,18 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
             }
         }
     }
-    const size_t savedShapeScope = shapeScopeStart;
-    shapeScopeStart = ownershipScopes.size();
-    const Type* savedReturnShape = requiredReturnShape;
-    requiredReturnShape = shapeSignature && TensorShape::tensor(node.returnType.get()) ? node.returnType.get() : nullptr;
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(functionSymbol);
+    checkFunctionBody(node, functionSymbol, shapeSignature);
+    ghostVariables = std::move(savedGhostVariables);
+    if (node.isSpecification) --specificationDepth;
+    if (!checkingProgram) checkTensorLifetimes(node);
+}
+
+void TypeChecker::checkFunctionBody(FunctionDeclarationNode& node, FunctionSymbol* symbol, bool shapeSignature) {
+    auto& cg = tessera::currentSession().codegen();
+    llvm::SaveAndRestore<size_t> shapes(shapeScopeStart, ownershipScopes.size());
+    llvm::SaveAndRestore<const Type*> resultShape(requiredReturnShape,
+        shapeSignature && TensorShape::tensor(node.returnType.get()) ? node.returnType.get() : nullptr);
+    SymbolTable::SymbolContext context(cg.symbolTable, symbol);
     cg.symbolTable.enterScope();
     enterOwnershipScope();
 
@@ -1418,15 +1423,10 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
         cg.symbolTable.exitScope();
     }
 
-    if (node.isUnsafe) {
-        ++unsafeContextDepth;
-    }
-    const bool savedAsync = inAsyncFunction;
-    inAsyncFunction = node.isAsync;
-    const int savedLoopDepth = loopDepth;
-    loopDepth = 0;
-    const Type* savedReturnType = currentReturnType;
-    currentReturnType = node.returnType.get();
+    llvm::SaveAndRestore<int> unsafeDepth(unsafeContextDepth, unsafeContextDepth + int(node.isUnsafe));
+    llvm::SaveAndRestore<bool> async(inAsyncFunction, node.isAsync);
+    llvm::SaveAndRestore<int> loops(loopDepth, 0);
+    llvm::SaveAndRestore<const Type*> resultType(currentReturnType, node.returnType.get());
 
     if (node.body) {
         inferPendingEnumDeclarations(*node.body, node.returnType.get());
@@ -1457,22 +1457,7 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
         }
     }
 
-    if (node.isUnsafe) {
-        --unsafeContextDepth;
-    }
-    inAsyncFunction = savedAsync;
-    loopDepth = savedLoopDepth;
-    currentReturnType = savedReturnType;
-    requiredReturnShape = savedReturnShape;
-    shapeScopeStart = savedShapeScope;
-
     exitOwnershipScope();
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-    ghostVariables = std::move(savedGhostVariables);
-    if (node.isSpecification) --specificationDepth;
-    if (!checkingProgram) checkTensorLifetimes(node);
 }
 
 void TypeChecker::visit(ExpressionNode& node) {
@@ -1971,9 +1956,7 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
     DiagnosticScope diagnostic(currentLine, currentColumn, node);
     auto& cg = tessera::currentSession().codegen();
     auto* classSymbol = ensureClassSymbol(node);
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(classSymbol);
+    SymbolTable::SymbolContext context(cg.symbolTable, classSymbol);
     cg.symbolTable.enterScope();
     enterOwnershipScope();
 
@@ -2033,9 +2016,6 @@ void TypeChecker::visit(ClassDeclarationNode& node) {
     }
 
     exitOwnershipScope();
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
 }
 
 void TypeChecker::visit(ObjectDeclarationNode& node) {
@@ -2047,9 +2027,7 @@ void TypeChecker::visit(ObjectDeclarationNode& node) {
         symbol = cg.symbolTable.lookup(node.name);
     }
 
-    auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-    cg.symbolTable.saveCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(symbol);
+    SymbolTable::SymbolContext context(cg.symbolTable, symbol);
     cg.symbolTable.enterScope();
     enterOwnershipScope();
 
@@ -2058,9 +2036,6 @@ void TypeChecker::visit(ObjectDeclarationNode& node) {
     }
 
     exitOwnershipScope();
-    cg.symbolTable.exitScope();
-    cg.symbolTable.popCurrentSymbol();
-    cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
 }
 
 void TypeChecker::mergeMovedFrom(

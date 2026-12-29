@@ -1184,27 +1184,16 @@ llvm::Value* FunctionCallNode::codegen() {
             substituteTemplateConstants(clonedFunc->body.get(), constantValues);
         }
 
-        // Save codegen state
-        auto* savedBlock = cg.builder.GetInsertBlock();
-        auto savedPoint = cg.builder.GetInsertPoint();
-        auto* savedCurrentSymbol = cg.symbolTable.getCurrentSymbol();
-        cg.symbolTable.saveCurrentSymbol();
-
-        // Codegen the instantiated function (at top level)
-        cg.symbolTable.setCurrentSymbol(nullptr);
-        llvm::Value* funcVal = clonedFunc->codegen();
+        llvm::Value* funcVal;
+        {
+            llvm::IRBuilderBase::InsertPointGuard insertion(cg.builder);
+            SymbolTable::SymbolContext context(cg.symbolTable, nullptr);
+            funcVal = clonedFunc->codegen();
+        }
         if (!funcVal) {
             std::cerr << "Error: Failed to instantiate template function '" << mangledName << "'" << std::endl;
-            cg.symbolTable.popCurrentSymbol();
-            cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-            cg.builder.SetInsertPoint(savedBlock, savedPoint);
             return nullptr;
         }
-
-        // Restore codegen state
-        cg.symbolTable.popCurrentSymbol();
-        cg.symbolTable.setCurrentSymbol(savedCurrentSymbol);
-        cg.builder.SetInsertPoint(savedBlock, savedPoint);
 
         llvm::Function* function = llvm::dyn_cast<llvm::Function>(funcVal);
         if (!function) {

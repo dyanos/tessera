@@ -631,6 +631,50 @@ void checkInstantiation(CodeGenerator& cg) {
     symbols.exitScope();
 }
 
+void interruptedInstantiation(CodeGenerator& cg) {
+    struct Interrupted {};
+    struct FailingTemplate final : FunctionDeclarationNode {
+        std::unique_ptr<ASTNode> clone() override { return std::make_unique<FailingTemplate>(); }
+        llvm::Value* codegen() override {
+            auto& cg = tessera::currentSession().codegen();
+            cg.symbolTable.enterScope();
+            require(cg.symbolTable.addSymbol("failedLocal", std::make_unique<NamespaceSymbol>("failedLocal")),
+                    "insert template-local symbol");
+            cg.builder.ClearInsertionPoint();
+            throw Interrupted{};
+        }
+    };
+    auto& symbols = cg.symbolTable;
+    ClassSymbol owner("Enclosing", nullptr, "");
+    FunctionSymbol method;
+    auto* initial = symbols.getCurrentSymbol();
+    {
+        SymbolTable::SymbolContext registration(symbols, nullptr);
+        symbols.enterScope();
+        FunctionCallNode call;
+        call.functionName = "failedInstantiation";
+        auto symbol = std::make_unique<TemplateSymbol>();
+        symbol->name = call.functionName;
+        symbol->declaration = std::make_unique<FailingTemplate>();
+        require(symbols.addSymbol(call.functionName, std::move(symbol)), "register throwing template");
+        SymbolTable::SymbolContext enclosing(symbols, &owner);
+        SymbolTable::SymbolContext current(symbols, &method);
+        auto ip = cg.builder.saveIP();
+        bool interrupted = false;
+        try {
+            call.codegen();
+        } catch (const Interrupted&) {
+            interrupted = true;
+        }
+        require(interrupted && symbols.getCurrentSymbol() == &method && symbols.getEnclosingClassSymbol() == &owner,
+                "restore nested symbols after a failed instantiation");
+        require(!symbols.lookup("failedLocal") && symbols.lookup(call.functionName), "restore lexical scope");
+        require(cg.builder.GetInsertBlock() == ip.getBlock() && cg.builder.GetInsertPoint() == ip.getPoint(),
+                "restore insertion point");
+    }
+    require(symbols.getCurrentSymbol() == initial && !symbols.lookup("failedInstantiation"), "leave enclosing scope");
+}
+
 void checkCallableFields(CodeGenerator& cg) {
     auto& b = cg.builder;
     auto& symbols = cg.symbolTable;
@@ -869,6 +913,7 @@ void testCalls() {
     malformedCalls(cg);
     incompleteCalls(cg);
     checkInstantiation(cg);
+    interruptedInstantiation(cg);
     checkCallableFields(cg);
     checkMetadata(cg);
     checkDeclarations(cg);

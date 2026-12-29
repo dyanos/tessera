@@ -240,6 +240,7 @@ private:
     std::set<const ASTNode*> unsafeTensorLifetimes;
     const ClassInstanceCreationNode* allowedStackTensor = nullptr;
     bool checkingProgram = false;
+    void checkFunctionBody(FunctionDeclarationNode& node, FunctionSymbol* symbol, bool shapeSignature);
     void checkTensorLifetimes(ASTNode& root);
     size_t nextIntegerValue = 0;
     size_t shapeScopeStart = 0;

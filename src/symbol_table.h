@@ -57,20 +57,22 @@ public:
 
 private:
     Scope* currentScope = nullptr; // non-owning, owned by ownedScopes
-    int currentScopeLevel = 0;
     Symbol* currentSymbol = nullptr; // non-owning, points into scope symbols
     std::vector<std::unique_ptr<Scope>> ownedScopes;
     std::vector<Symbol*> symbolStack; // non-owning snapshot stack
     std::vector<std::unique_ptr<Symbol>> rejectedSymbols;
 
 public:
-    void setCurrentSymbol(Symbol& symbol) {
-        this->currentSymbol = &symbol;
-    }
+    class [[nodiscard]] SymbolContext {
+        SymbolTable& table;
+        Scope* previousScope;
 
-    void setCurrentSymbol(Symbol* symbol) {
-        this->currentSymbol = symbol;
-    }
+    public:
+        SymbolContext(SymbolTable& table, Symbol* symbol);
+        SymbolContext(const SymbolContext&) = delete;
+        SymbolContext& operator=(const SymbolContext&) = delete;
+        ~SymbolContext();
+    };
 
     Symbol* getCurrentSymbol() const {
         return currentSymbol;
@@ -89,16 +91,5 @@ public:
             }
         }
         return nullptr;
-    }
-
-    void saveCurrentSymbol() {
-        symbolStack.push_back(currentSymbol);
-    }
-
-    void popCurrentSymbol() {
-        if (!symbolStack.empty()) {
-            this->currentSymbol = symbolStack.back();
-            symbolStack.pop_back();
-        }
     }
 };
