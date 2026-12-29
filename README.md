@@ -188,6 +188,8 @@ with the C++ build tools installed and CMake and Ninja on PATH, or run
 `LLVM_BIN` or the active conda environment to locate LLVM. Set the MSBuild
 properties `TesseraLLVMRoot`, `TesseraCMakeArgs`, or `TesseraBuildDir` to
 override the prefix, pass additional CMake options, or select a build tree.
+MSVC builds precompile the shared LLVM headers for `tess_passes`. Configure
+with `-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON` to build without them.
 Use `x64/Release/tess.exe` in place of the old solution's `csec++.exe`.
 Keep System.Native and System.Compiler from the same build beside the driver.
 The JIT needs the new `csec_swap_command_line_args` export to restore the

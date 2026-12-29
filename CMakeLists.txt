@@ -133,6 +133,17 @@ add_executable(${PROJECT_NAME} src/cli.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE tess_compiler)
 target_compile_features(tess_passes PRIVATE cxx_std_17)
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    target_precompile_headers(tess_passes PRIVATE
+        <llvm/IR/IRBuilder.h>
+        <llvm/IR/Module.h>
+        <llvm/IR/ValueHandle.h>
+        <filesystem>
+        <sstream>
+        <unordered_set>
+    )
+endif()
+
 function(stage_windows_dlls target import_library)
     if(NOT WIN32 OR NOT import_library)
         return()
