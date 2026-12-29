@@ -133,6 +133,23 @@ add_executable(${PROJECT_NAME} src/cli.cpp)
 target_link_libraries(${PROJECT_NAME} PRIVATE tess_compiler)
 target_compile_features(tess_passes PRIVATE cxx_std_17)
 
+function(stage_windows_dlls target import_library)
+    if(NOT WIN32 OR NOT import_library)
+        return()
+    endif()
+    get_filename_component(lib_dir "${import_library}" DIRECTORY)
+    foreach(dll IN LISTS ARGN)
+        foreach(dir "${lib_dir}" "${lib_dir}/../bin")
+            if(EXISTS "${dir}/${dll}")
+                add_custom_command(TARGET ${target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dir}/${dll}" "$<TARGET_FILE_DIR:${target}>"
+                    VERBATIM)
+                break()
+            endif()
+        endforeach()
+    endforeach()
+endfunction()
+
 add_library(csec_native_runtime SHARED
     "src/NativeRuntime.cpp"
     "src/NativeRuntime.h"
@@ -167,6 +184,7 @@ if(NOT CSEC_WITH_ZSTD STREQUAL "OFF")
         target_include_directories(csec_native_runtime PRIVATE "${CSEC_ZSTD_INCLUDE_DIR}")
         target_compile_definitions(csec_native_runtime PRIVATE CSEC_HAVE_ZSTD)
         target_link_libraries(csec_native_runtime PRIVATE "${CSEC_ZSTD_LIBRARY}")
+        stage_windows_dlls(csec_native_runtime "${CSEC_ZSTD_LIBRARY}" zstd.dll libzstd.dll)
     elseif(CSEC_WITH_ZSTD STREQUAL "ON")
         message(FATAL_ERROR "CSEC_WITH_ZSTD=ON but zstd.h / libzstd were not found")
     else()
@@ -261,14 +279,7 @@ elseif(NOT CSEC_WITH_Z3 STREQUAL "OFF")
         target_include_directories(tess_passes PRIVATE "${CSEC_Z3_INCLUDE_DIR}")
         target_compile_definitions(tess_passes PRIVATE CSEC_HAVE_Z3)
         target_link_libraries(tess_passes PRIVATE "${CSEC_Z3_LIBRARY}")
-        if(WIN32)
-            # The import library sits next to libz3.dll; copy the DLL beside tess.exe.
-            get_filename_component(_csec_z3_dir "${CSEC_Z3_LIBRARY}" DIRECTORY)
-            if(EXISTS "${_csec_z3_dir}/libz3.dll")
-                add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_csec_z3_dir}/libz3.dll" $<TARGET_FILE_DIR:${PROJECT_NAME}>)
-            endif()
-        endif()
+        stage_windows_dlls(csec_native_runtime "${CSEC_Z3_LIBRARY}" libz3.dll)
     elseif(CSEC_WITH_Z3 STREQUAL "ON")
         message(FATAL_ERROR "CSEC_WITH_Z3=ON but z3++.h / libz3 were not found (run scripts/fetch_z3.ps1)")
     else()
@@ -495,14 +506,7 @@ if(WIN32)
     )
 endif()
 
-if(WIN32 AND ZLIB_LIBRARY_RELEASE)
-    get_filename_component(_zlib_dir "${ZLIB_LIBRARY_RELEASE}" DIRECTORY)
-    if(EXISTS "${_zlib_dir}/../bin/zlib.dll")
-        add_custom_command(TARGET tess POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_zlib_dir}/../bin/zlib.dll" $<TARGET_FILE_DIR:tess>)
-    endif()
-endif()
+stage_windows_dlls(csec_native_runtime "${ZLIB_LIBRARY_RELEASE}" zlib.dll zlib1.dll)
 
 if(WIN32 AND LLVM_LIBRARY_DIRS)
     target_link_directories(tess_passes INTERFACE

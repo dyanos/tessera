@@ -121,3 +121,8 @@ python tests/compiler_session.py x64/Release/tess.exe
 - 파일·POSIX·명령행·네트워크·병렬 처리 48개 함수의 결과형, 기호 이름, 인자 변환, IR 이름을 한 표에 옮겼다. 요청의 해석 결과가 읽기 전용 항목을 가리키므로 AST에 전체 호출 서명을 복사하지 않는다.
 - 48개 호출을 포함하는 검사 입력의 통합 전·후 네이티브 및 stage2 IR SHA-256이 모두 579979c51c3046551c7dc429de725b8afdf85c94d1ef2401382dd26be472eecf였다. 테스트 코드가 예전 개별 호출 함수를 참조하는 문제를 바로잡고 인자 개수 오류와 호스트 문자열 변환을 확인했다.
 - check-components·check-script-engine, 호출 해석·세션·IR·디스패치 검사를 통과했다. Windows CI에도 부모 인자 복원 및 한글 캐시 경로 검사를 연결했다. 이 커밋으로 전체 검증을 요청한다.
+
+## Windows 배포 의존성
+
+- 1046255의 Windows CI에서 새 단위 검사와 소스 구성 검사는 통과했지만 Python의 System.Native 로드가 실패했다. 기존 로컬 빌드는 DLL이 남아 있어 통과했다. 새 디렉터리에서 같은 실패를 재현하고 dumpbin으로 zstd.dll 의존성을 확인했다. 별도 폴더에 zstd.dll만 추가하니 780개 심벌 검사가 통과했다.
+- CMake가 Windows import 라이브러리 주변에서 동적 의존성을 찾아 런타임과 함께 배치하도록 통일했다. LLVM 23을 사용해 별도 구성의 빌드 명령에 Zstd, Z3, zlib 복사가 들어간 것을 확인했다. Windows CI를 포함한 검증을 재요청한다.
