@@ -417,41 +417,67 @@ std::string resolvedWindowsLinkLibraryArg(
     return quoteCommandArg(systemLinkLibraryFileName(library));
 }
 
+#ifdef _WIN32
+std::filesystem::path msvcLinkerIn(const std::filesystem::path& bin) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(bin / "cl.exe", ec) ||
+        !std::filesystem::is_regular_file(bin / "link.exe", ec)) {
+        return {};
+    }
+    auto linker = std::filesystem::absolute(bin / "link.exe", ec);
+    return ec ? std::filesystem::path{} : linker;
 }
 
-std::filesystem::path findWindowsLinker() {
-    std::filesystem::path linkerPath = "link.exe";
-    if (std::filesystem::exists(linkerPath)) {
-        return linkerPath;
-    }
-
-#ifdef _WIN32
-    std::vector<std::filesystem::path> msvcRoots = {
-        R"(C:\Program Files\Microsoft Visual Studio\18\Community\VC\Tools\MSVC)",
-        R"(C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC)"
-    };
+std::vector<std::filesystem::path> subdirectories(const std::filesystem::path& root) {
+    std::vector<std::filesystem::path> directories;
     std::error_code ec;
-    for (const auto& msvcRoot : msvcRoots) {
-        if (std::filesystem::exists(msvcRoot, ec)) {
-            for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                     msvcRoot, std::filesystem::directory_options::skip_permission_denied, ec)) {
-                if (ec) {
-                    break;
-                }
+    for (std::filesystem::directory_iterator it(root, ec), end; it != end && !ec; it.increment(ec)) {
+        if (it->is_directory(ec)) directories.push_back(it->path());
+    }
+    return directories;
+}
 
-                auto path = entry.path();
-                std::string pathText = path.string();
-                if (entry.is_regular_file(ec) && path.filename() == "link.exe" &&
-                    pathText.find("\\bin\\Hostx64\\x64\\") != std::string::npos) {
-                    auto canonicalPath = std::filesystem::weakly_canonical(path, ec);
-                    return ec ? path : canonicalPath;
+std::filesystem::path installedMsvcLinker() {
+    std::filesystem::path bestVersion;
+    std::filesystem::path bestLinker;
+    for (auto variable : {"ProgramFiles", "ProgramFiles(x86)"}) {
+        const auto base = getEnvironmentVariable(variable);
+        if (base.empty()) continue;
+        for (const auto& release : subdirectories(std::filesystem::path(base) / "Microsoft Visual Studio")) {
+            for (const auto& edition : subdirectories(release)) {
+                for (const auto& version : subdirectories(edition / "VC" / "Tools" / "MSVC")) {
+                    if (version.filename() <= bestVersion) continue;
+                    auto linker = msvcLinkerIn(version / "bin" / "Hostx64" / "x64");
+                    if (linker.empty()) continue;
+                    bestLinker = linker;
+                    bestVersion = version.filename();
                 }
             }
         }
     }
+    return bestLinker;
+}
 #endif
+}
 
-    return linkerPath;
+std::filesystem::path findWindowsLinker() {
+#ifdef _WIN32
+    const auto toolset = getEnvironmentVariable("VCToolsInstallDir");
+    if (!toolset.empty()) {
+        auto linker = msvcLinkerIn(std::filesystem::path(toolset) / "bin" / "Hostx64" / "x64");
+        if (!linker.empty()) return linker;
+    }
+    if (auto compiler = llvm::sys::findProgramByName("cl.exe")) {
+        auto bin = std::filesystem::u8path(*compiler).parent_path();
+        if (bin.filename() == "x64") {
+            auto linker = msvcLinkerIn(bin);
+            if (!linker.empty()) return linker;
+        }
+    }
+    auto installed = installedMsvcLinker();
+    if (!installed.empty()) return installed;
+#endif
+    return "link.exe";
 }
 
 namespace {
@@ -488,24 +514,6 @@ std::filesystem::path findWindowsSdkLibRoot() {
         }
     }
     return best;
-}
-
-std::filesystem::path findNativeRuntimeObject() {
-    std::vector<std::filesystem::path> candidates = {
-        std::filesystem::absolute(std::filesystem::path("csec++") / "x64" / "Debug" / "NativeRuntime.obj"),
-        std::filesystem::absolute(std::filesystem::path("csec++") / "x64" / "Release" / "NativeRuntime.obj"),
-        std::filesystem::absolute(std::filesystem::path("x64") / "Debug" / "NativeRuntime.obj"),
-        std::filesystem::absolute(std::filesystem::path("x64") / "Release" / "NativeRuntime.obj"),
-        std::filesystem::absolute(std::filesystem::path("Debug") / "NativeRuntime.obj"),
-        std::filesystem::absolute(std::filesystem::path("Release") / "NativeRuntime.obj")
-    };
-    std::error_code ec;
-    for (const auto& candidate : candidates) {
-        if (std::filesystem::exists(candidate, ec)) {
-            return candidate;
-        }
-    }
-    return {};
 }
 
 bool compileNativeRuntimeObject(const std::filesystem::path& linkPath, const std::filesystem::path& outputObject) {

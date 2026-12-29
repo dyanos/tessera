@@ -143,3 +143,9 @@ python tests/compiler_session.py x64/Release/tess.exe
 
 - 검증 도중 저장소에서 추적하던 .ll 파일을 다시 쓰지 않도록 .worklog/validation 아래에 결과를 격리했다. 빌드 폴더와 검증 캐시의 무시 경로를 맞췄다. selfhost/src/compiler.csec의 import를 검증 기준으로 유지했다.
 - 기존 검사가 요구한 for (int 문자열은 ir_text.csec가 실제로 생성하는 for (long long과 달랐다. 너비에 맞게 기대값을 고친 뒤 verify_bootstrap.ps1이 IR 생성, 부트스트랩 실행, 선언 235건씩의 검사를 통과했다. 추적 파일에 출력이 남지 않았다. 별도 트리에서 build_runtime.bat도 성공했고 Debug DLL의 심벌 780개를 확인했다.
+
+## Windows CI 정적 링크 복구
+
+- a213f1c에서 4단계별 897개 입력 비교 후 Windows 정적 링크가 실패했다. Visual Studio Community의 고정 경로에 없으면 link.exe만 반환해 인접한 cl.exe를 찾지 못했다.
+- VCToolsInstallDir와 PATH의 x64 cl.exe를 우선하고, 일반 셸에서는 Program Files 아래의 설치 에디션과 도구 버전 경로만 확인한다. 사용하지 않던 사전 생성 개체 탐색은 제거했다.
+- 기본 설치 경로를 가린 MSVC 개발 셸에서 네이티브와 stage2의 --static 빌드와 실행, CLI·REPL, 17개 비교가 통과했다. PCH를 적용한 빌드에서 스크립트 엔진과 구성 요소, 92개 컴파일러 소스와 37개 런타임 모듈, 양쪽 드라이버의 세션·호출·IR·소유권·디스패치 등 7개 검사가 각각 통과했다. 실제 Release DLL 두 판의 문자열 792건씩을 대조해 미해제 0바이트를 확인했다.
