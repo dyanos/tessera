@@ -3645,8 +3645,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
     }
     if (frameTargets) frameTargets->erase(&node);
     const FunctionSymbol* target = nullptr;
-    auto& resolved = node.resolution.emplace();
-    resolved.builtin = call_resolution::builtin(node.functionName);
+    auto& resolved = node.resolution.emplace(node.functionName);
     if (function) {
         target = cg.symbolTable.lookupFunction(node.functionName, call_resolution::argumentTypes(node.arguments));
         if (!target) {

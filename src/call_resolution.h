@@ -13,7 +13,9 @@ namespace call_resolution {
 using Types = std::vector<std::unique_ptr<Type>>;
 
 struct Resolution {
-    Builtin builtin;
+    explicit Resolution(const std::string& name) : builtin(call_resolution::builtin(name)) {}
+
+    const Builtin& builtin;
     std::shared_ptr<const FunctionType> signature;
     Types templateArguments;
     bool shaped = false;

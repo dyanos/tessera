@@ -883,7 +883,7 @@ llvm::Value* FunctionCallNode::codegen() {
         cg.error("Missing checked overload for '", functionName, "'");
         return nullptr;
     }
-    const auto native = builtin();
+    const auto& native = builtin();
     auto* shapedTarget = resolution ? selected : dynamic_cast<FunctionSymbol*>(cg.symbolTable.lookup(functionName));
     const auto* signature = shapedTarget ? dynamic_cast<const FunctionType*>(shapedTarget->type.get()) : nullptr;
     const bool shapedCall = resolution ? resolution->shaped : signature && TensorShape::hasSignature(*signature);
@@ -1093,12 +1093,8 @@ llvm::Value* FunctionCallNode::codegen() {
     using call_resolution::Family;
     switch (native.family) {
     case Family::IO: return codegenNativeIOCall(functionName, argValues, argTypes);
-    case Family::Process: return codegenNativeProcessCall(functionName, argValues);
-    case Family::Network: return codegenNativeNetworkCall(functionName, argValues, argTypes);
-    case Family::Posix: return codegenNativePosixCall(functionName, argValues);
-    case Family::SystemFile: return codegenNativeSystemFileCall(functionName, argValues);
+    case Family::Runtime: return codegenRuntimeCall(functionName, native.runtime, argValues);
     case Family::Microthread: return codegenNativeMicrothreadCall(functionName, arguments, argValues);
-    case Family::Parallel: return codegenNativeParallelCall(functionName, argValues);
     case Family::DynamicLibrary: return codegenNativeDynamicLibraryCall(functionName, argValues, argTypes);
     case Family::Simulation: return codegenNativeSimulationCall(functionName, argValues);
     case Family::Ode: return codegenBuiltinOdeCall(functionName, argValues);
@@ -1394,7 +1390,7 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
         return std::make_unique<BasicType>(functionName);
     if (auto tensorType = tensorBuiltinType(*this)) return tensorType;
 
-    const auto native = builtin();
+    const auto& native = builtin();
     if (native.result && !native.fallback()) return std::make_unique<BasicType>(native.result);
     auto& cg = tessera::currentSession().codegen();
     if (auto* tmpl = dynamic_cast<TemplateSymbol*>(cg.symbolTable.lookup(functionName))) {

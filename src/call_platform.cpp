@@ -118,264 +118,74 @@ llvm::Value* codegenNativeIOCall(
     return nullptr;
 }
 
-llvm::Value* codegenNativeNetworkCall(
+llvm::Value* codegenRuntimeCall(
     const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues,
-    const std::vector<std::unique_ptr<Type>>& argTypes) {
-    auto& cg = tessera::currentSession().codegen();
-    auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
-    auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
-
-    if (functionName == "tcpConnect") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpConnect(host, port) requires two arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_connect", i64Ty, {i8PtrTy, i32Ty}),
-            {asCStringPointer(cg, argValues[0]), cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[1]), i32Ty, "net.port")},
-            "net.connect");
-    }
-
-    if (functionName == "tcpListen") {
-        if (argValues.size() != 3) {
-            std::cerr << "Error: tcpListen(host, port, backlog) requires three arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_listen", i64Ty, {i8PtrTy, i32Ty, i32Ty}),
-            {
-                asCStringPointer(cg, argValues[0]),
-                cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[1]), i32Ty, "net.port"),
-                cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[2]), i32Ty, "net.backlog")
-            },
-            "net.listen");
-    }
-
-    if (functionName == "tcpAccept") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: tcpAccept(socket) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_accept", i64Ty, {i64Ty}),
-            {coerceMathValueToI64(cg, argValues[0])},
-            "net.accept");
-    }
-
-    if (functionName == "tcpSend") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpSend(socket, data) requires two arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_send", i32Ty, {i64Ty, i8PtrTy}),
-            {coerceMathValueToI64(cg, argValues[0]), asCStringPointer(cg, argValues[1])},
-            "net.send");
-    }
-
-    if (functionName == "tcpRecv") {
-        if (argValues.size() != 2) {
-            std::cerr << "Error: tcpRecv(socket, maxBytes) requires two arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_recv", i8PtrTy, {i64Ty, i32Ty}),
-            {coerceMathValueToI64(cg, argValues[0]), cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[1]), i32Ty, "net.maxbytes")},
-            "net.recv");
-    }
-
-    if (functionName == "tcpClose") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: tcpClose(socket) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_tcp_close", i32Ty, {i64Ty}),
-            {coerceMathValueToI64(cg, argValues[0])},
-            "net.close");
-    }
-
-    return nullptr;
-}
-
-llvm::Value* codegenNativePosixCall(
-    const std::string& functionName,
+    const call_resolution::RuntimeCall& call,
     const std::vector<llvm::Value*>& argValues) {
+    using Kind = call_resolution::RuntimeArgument::Kind;
+    using Result = call_resolution::RuntimeCall::Result;
+    const auto count = call.parameters.size();
+    if (argValues.size() != count) {
+        std::cerr << "Error: " << functionName;
+        if (call.display) {
+            std::cerr << "(" << call.display << ") ";
+            if (count == 0) std::cerr << "does not take arguments";
+            else if (count == 1) std::cerr << "requires one argument";
+            else if (count == 2) std::cerr << "requires two arguments";
+            else if (count == 3) std::cerr << "requires three arguments";
+            else std::cerr << "requires " << count << " arguments";
+        } else {
+            std::cerr << " requires " << count << " argument(s)";
+        }
+        std::cerr << std::endl;
+        return nullptr;
+    }
+
     auto& cg = tessera::currentSession().codegen();
-    auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
-    auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
-
-    auto asI32 = [&](llvm::Value* value, const char* name = "posix.i32") -> llvm::Value* {
-        llvm::Value* i64Value = coerceMathValueToI64(cg, value);
-        return cg.builder.CreateTrunc(i64Value, i32Ty, name);
-    };
-
-    auto requireArgCount = [&](size_t expected) -> bool {
-        if (argValues.size() == expected) return true;
-        std::cerr << "Error: " << functionName << " requires " << expected << " argument(s)" << std::endl;
-        return false;
-    };
-
-    auto noArgIntConstant = [&](const std::string& runtimeName) -> llvm::Value* {
-        if (!requireArgCount(0)) return nullptr;
-        return cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, runtimeName, i32Ty, {}), {}, "posix.const");
-    };
-
-    if (functionName == "posixFlagReadOnly") return noArgIntConstant("csec_posix_flag_read_only");
-    if (functionName == "posixFlagWriteOnly") return noArgIntConstant("csec_posix_flag_write_only");
-    if (functionName == "posixFlagReadWrite") return noArgIntConstant("csec_posix_flag_read_write");
-    if (functionName == "posixFlagCreate") return noArgIntConstant("csec_posix_flag_create");
-    if (functionName == "posixFlagTruncate") return noArgIntConstant("csec_posix_flag_truncate");
-    if (functionName == "posixFlagAppend") return noArgIntConstant("csec_posix_flag_append");
-    if (functionName == "posixSeekSet") return noArgIntConstant("csec_posix_seek_set");
-    if (functionName == "posixSeekCur") return noArgIntConstant("csec_posix_seek_cur");
-    if (functionName == "posixSeekEnd") return noArgIntConstant("csec_posix_seek_end");
-    if (functionName == "posixAccessExists") return noArgIntConstant("csec_posix_access_exists");
-    if (functionName == "posixAccessRead") return noArgIntConstant("csec_posix_access_read");
-    if (functionName == "posixAccessWrite") return noArgIntConstant("csec_posix_access_write");
-    if (functionName == "posixAccessExecute") return noArgIntConstant("csec_posix_access_execute");
-
-    if (functionName == "posixOpen") {
-        if (!requireArgCount(3)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_open", i32Ty, {i8PtrTy, i32Ty, i32Ty}),
-            {asCStringPointer(cg, argValues[0]), asI32(argValues[1], "posix.open.flags"), asI32(argValues[2], "posix.open.mode")},
-            "posix.open");
+    auto* i32 = llvm::Type::getInt32Ty(cg.context);
+    auto* i64 = llvm::Type::getInt64Ty(cg.context);
+    auto* ptr = llvm::PointerType::getUnqual(cg.context);
+    std::vector<llvm::Type*> types;
+    std::vector<llvm::Value*> values;
+    types.reserve(count);
+    values.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+        const auto& parameter = call.parameters[index];
+        auto* value = argValues[index];
+        switch (parameter.kind) {
+        case Kind::String:
+            types.push_back(ptr);
+            values.push_back(asCStringPointer(cg, value));
+            break;
+        case Kind::Int:
+            types.push_back(i32);
+            values.push_back(cg.builder.CreateTrunc(coerceMathValueToI64(cg, value), i32, parameter.castName));
+            break;
+        case Kind::Long:
+            types.push_back(i64);
+            values.push_back(coerceMathValueToI64(cg, value));
+            break;
+        }
     }
 
-    if (functionName == "posixRead") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_read", i8PtrTy, {i32Ty, i32Ty}),
-            {asI32(argValues[0], "posix.read.fd"), asI32(argValues[1], "posix.read.max")},
-            "posix.read");
+    llvm::Type* output = i32;
+    switch (call.result) {
+    case Result::Long: output = i64; break;
+    case Result::String: output = ptr; break;
+    case Result::VoidToInt: output = llvm::Type::getVoidTy(cg.context); break;
+    case Result::Boolean:
+    case Result::Int: break;
     }
-
-    if (functionName == "posixWrite") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_write", i32Ty, {i32Ty, i8PtrTy}),
-            {asI32(argValues[0], "posix.write.fd"), asCStringPointer(cg, argValues[1])},
-            "posix.write");
+    auto* fn = getOrCreateRuntimeFunction(cg, call.symbol, output, types);
+    if (call.result == Result::VoidToInt) {
+        cg.builder.CreateCall(fn, values);
+        return llvm::ConstantInt::get(i32, 0);
     }
-
-    if (functionName == "posixClose") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_close", i32Ty, {i32Ty}),
-            {asI32(argValues[0], "posix.close.fd")},
-            "posix.close");
+    if (call.result == Result::Boolean) {
+        auto* raw = cg.builder.CreateCall(fn, values, llvm::Twine(call.label) + ".i32");
+        return cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32, 0), call.label);
     }
-
-    if (functionName == "posixLseek") {
-        if (!requireArgCount(3)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_lseek", i64Ty, {i32Ty, i64Ty, i32Ty}),
-            {asI32(argValues[0], "posix.lseek.fd"), coerceMathValueToI64(cg, argValues[1]), asI32(argValues[2], "posix.lseek.whence")},
-            "posix.lseek");
-    }
-
-    if (functionName == "posixUnlink") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_unlink", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "posix.unlink");
-    }
-
-    if (functionName == "posixRename") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_rename", i32Ty, {i8PtrTy, i8PtrTy}),
-            {asCStringPointer(cg, argValues[0]), asCStringPointer(cg, argValues[1])},
-            "posix.rename");
-    }
-
-    if (functionName == "posixMkdir") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_mkdir", i32Ty, {i8PtrTy, i32Ty}),
-            {asCStringPointer(cg, argValues[0]), asI32(argValues[1], "posix.mkdir.mode")},
-            "posix.mkdir");
-    }
-
-    if (functionName == "posixRmdir") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_rmdir", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "posix.rmdir");
-    }
-
-    if (functionName == "posixChdir") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_chdir", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "posix.chdir");
-    }
-
-    if (functionName == "posixGetcwd") {
-        if (!requireArgCount(0)) return nullptr;
-        return cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, "csec_posix_getcwd", i8PtrTy, {}), {}, "posix.getcwd");
-    }
-
-    if (functionName == "posixAccess") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_access", i32Ty, {i8PtrTy, i32Ty}),
-            {asCStringPointer(cg, argValues[0]), asI32(argValues[1], "posix.access.mode")},
-            "posix.access");
-    }
-
-    if (functionName == "posixGetenv") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_getenv", i8PtrTy, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "posix.getenv");
-    }
-
-    if (functionName == "posixSetenv") {
-        if (!requireArgCount(3)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_setenv", i32Ty, {i8PtrTy, i8PtrTy, i32Ty}),
-            {asCStringPointer(cg, argValues[0]), asCStringPointer(cg, argValues[1]), asI32(argValues[2], "posix.setenv.overwrite")},
-            "posix.setenv");
-    }
-
-    if (functionName == "posixUnsetenv") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_unsetenv", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "posix.unsetenv");
-    }
-
-    if (functionName == "posixSleep") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_posix_sleep", i32Ty, {i32Ty}),
-            {asI32(argValues[0], "posix.sleep.seconds")},
-            "posix.sleep");
-    }
-
-    if (functionName == "posixTime") {
-        if (!requireArgCount(0)) return nullptr;
-        return cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, "csec_posix_time", i64Ty, {}), {}, "posix.time");
-    }
-
-    if (functionName == "posixErrno") {
-        if (!requireArgCount(0)) return nullptr;
-        return cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, "csec_posix_errno", i32Ty, {}), {}, "posix.errno");
-    }
-
-    return nullptr;
+    return cg.builder.CreateCall(fn, values, call.label);
 }
 
 llvm::Value* codegenNativeMicrothreadCall(
@@ -517,120 +327,6 @@ llvm::Value* codegenNativeMicrothreadCall(
     return nullptr;
 }
 
-llvm::Value* codegenNativeParallelCall(
-    const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues) {
-    auto& cg = tessera::currentSession().codegen();
-    auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* voidTy = llvm::Type::getVoidTy(cg.context);
-    auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
-
-    if (functionName == "parallelThreads") {
-        if (!argValues.empty()) {
-            std::cerr << "Error: parallelThreads() does not take arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_parallel_get_num_threads", i32Ty, {}),
-            {},
-            "parallel.threads");
-    }
-
-    if (functionName == "setParallelThreads") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: setParallelThreads(count) requires one argument" << std::endl;
-            return nullptr;
-        }
-        cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_parallel_set_num_threads", voidTy, {i32Ty}),
-            {cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[0]), i32Ty, "parallel.thread.count")});
-        return llvm::ConstantInt::get(i32Ty, 0);
-    }
-
-    if (functionName == "parallelBackendAvailable") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: parallelBackendAvailable(name) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_parallel_backend_available", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "parallel.backend.available");
-    }
-
-    if (functionName == "parallelBackendImplemented") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: parallelBackendImplemented(name) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_parallel_backend_implemented", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "parallel.backend.implemented");
-    }
-
-    return nullptr;
-}
-
-llvm::Value* codegenNativeSystemFileCall(
-    const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues) {
-    auto& cg = tessera::currentSession().codegen();
-    auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
-
-    auto requireArgCount = [&](size_t expected) -> bool {
-        if (argValues.size() == expected) return true;
-        std::cerr << "Error: " << functionName << " requires " << expected << " argument(s)" << std::endl;
-        return false;
-    };
-
-    if (functionName == "systemFileReadAllText") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_file_read_all_text", i8PtrTy, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "file.read_all_text");
-    }
-
-    if (functionName == "systemFileWriteAllText") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_file_write_all_text", i32Ty, {i8PtrTy, i8PtrTy}),
-            {asCStringPointer(cg, argValues[0]), asCStringPointer(cg, argValues[1])},
-            "file.write_all_text");
-    }
-
-    if (functionName == "systemFileAppendAllText") {
-        if (!requireArgCount(2)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_file_append_all_text", i32Ty, {i8PtrTy, i8PtrTy}),
-            {asCStringPointer(cg, argValues[0]), asCStringPointer(cg, argValues[1])},
-            "file.append_all_text");
-    }
-
-    if (functionName == "systemFileExists") {
-        if (!requireArgCount(1)) return nullptr;
-        auto* raw = cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_file_exists", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "file.exists.i32");
-        return cg.builder.CreateICmpNE(raw, llvm::ConstantInt::get(i32Ty, 0), "file.exists");
-    }
-
-    if (functionName == "systemFileDelete") {
-        if (!requireArgCount(1)) return nullptr;
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_file_delete", i32Ty, {i8PtrTy}),
-            {asCStringPointer(cg, argValues[0])},
-            "file.delete");
-    }
-
-    return nullptr;
-}
-
 llvm::Value* codegenNativeDynamicLibraryCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& rawArgValues,
@@ -704,39 +400,6 @@ llvm::Value* codegenNativeDynamicLibraryCall(
     if (functionName == "callNativeDouble2") {
         if (!requireArgCount(3)) return nullptr;
         return cg.builder.CreateCall(getOrCreateRuntimeFunction(cg, "csec_call_native_double2", f64Ty, {i64Ty, f64Ty, f64Ty}), {coerceMathValueToI64(cg, argValues[0]), coerceMathValueToDouble(cg, argValues[1]), coerceMathValueToDouble(cg, argValues[2])}, "native.dcall");
-    }
-
-    return nullptr;
-}
-
-llvm::Value* codegenNativeProcessCall(
-    const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues) {
-    auto& cg = tessera::currentSession().codegen();
-    auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
-    auto* i32Ty = llvm::Type::getInt32Ty(cg.context);
-    auto* i8PtrTy = llvm::PointerType::getUnqual(i8Ty->getContext());
-
-    if (functionName == "commandLineArgCount") {
-        if (!argValues.empty()) {
-            std::cerr << "Error: commandLineArgCount() does not take arguments" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_command_line_arg_count", i32Ty, {}),
-            {},
-            "argv.count");
-    }
-
-    if (functionName == "commandLineArg") {
-        if (argValues.size() != 1) {
-            std::cerr << "Error: commandLineArg(index) requires one argument" << std::endl;
-            return nullptr;
-        }
-        return cg.builder.CreateCall(
-            getOrCreateRuntimeFunction(cg, "csec_command_line_arg", i8PtrTy, {i32Ty}),
-            {cg.builder.CreateTrunc(coerceMathValueToI64(cg, argValues[0]), i32Ty, "argv.index")},
-            "argv.value");
     }
 
     return nullptr;

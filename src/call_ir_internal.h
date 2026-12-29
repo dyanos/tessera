@@ -19,22 +19,13 @@ llvm::Value* codegenNativeIOCall(
     const std::string& functionName,
     const std::vector<llvm::Value*>& argValues,
     const std::vector<std::unique_ptr<Type>>& argTypes);
-llvm::Value* codegenNativeNetworkCall(
+llvm::Value* codegenRuntimeCall(
     const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues,
-    const std::vector<std::unique_ptr<Type>>& argTypes);
-llvm::Value* codegenNativePosixCall(
-    const std::string& functionName,
+    const call_resolution::RuntimeCall& call,
     const std::vector<llvm::Value*>& argValues);
 llvm::Value* codegenNativeMicrothreadCall(
     const std::string& functionName,
     const std::vector<std::unique_ptr<ASTNode>>& arguments,
-    const std::vector<llvm::Value*>& argValues);
-llvm::Value* codegenNativeParallelCall(
-    const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues);
-llvm::Value* codegenNativeSystemFileCall(
-    const std::string& functionName,
     const std::vector<llvm::Value*>& argValues);
 llvm::Value* codegenNativeDynamicLibraryCall(
     const std::string& functionName,
@@ -51,9 +42,6 @@ void substituteTypes(FunctionDeclarationNode* funcDecl,
                            const std::vector<std::unique_ptr<Type>>& concreteTypes);
 std::unique_ptr<Type> inferTypeFromLLVM(llvm::Value* val);
 llvm::Value* coerceArgumentToParameterType(llvm::Value* value, llvm::Type* targetType);
-llvm::Value* codegenNativeProcessCall(
-    const std::string& functionName,
-    const std::vector<llvm::Value*>& argValues);
 llvm::Value* defaultValueForReturnType(llvm::Type* returnType);
 llvm::Value* createCallWithAdjustedArgs(llvm::Function* function, const std::vector<llvm::Value*>& argValues);
 llvm::Value* createTypedCallWithAdjustedArgs(

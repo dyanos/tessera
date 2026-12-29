@@ -152,10 +152,10 @@ void adjustedCalls(CodeGenerator& cg) {
 
 void nativeEdges(CodeGenerator& cg) {
     using namespace call_ir;
-    for (auto lower : {codegenNativeIOCall, codegenNativeNetworkCall, codegenNativeScalarMathCall, codegenNativeDynamicLibraryCall})
+    for (auto lower : {codegenNativeIOCall, codegenNativeScalarMathCall, codegenNativeDynamicLibraryCall})
         require(!lower("unsupported", {}, {}), "unknown typed call");
-    for (auto lower : {codegenNativeParallelCall, codegenNativePosixCall, codegenNativeSystemFileCall, codegenNativeSimulationCall,
-                       codegenBuiltinOdeCall, codegenNativeProcessCall})
+    require(call_resolution::builtin("unsupported").family == call_resolution::Family::None, "unknown runtime call");
+    for (auto lower : {codegenNativeSimulationCall, codegenBuiltinOdeCall})
         require(!lower("unsupported", {}), "unknown native call");
     require(!codegenNativeMicrothreadCall("unsupported", {}, {}), "unknown microthread call");
     auto& b = cg.builder;
@@ -175,8 +175,15 @@ void nativeEdges(CodeGenerator& cg) {
     types.push_back(std::make_unique<BasicType>("Int"));
     for (auto lower : {codegenNativeScalarMathCall, codegenNativeDynamicLibraryCall})
         require(!lower("unknown", {ptr, ptr, nullptr}, types), "incomplete argument metadata");
+    const auto& connect = call_resolution::builtin("tcpConnect").runtime;
     for (auto* value : std::vector<llvm::Value*>{nullptr, num, llvm::ConstantPointerNull::get(b.getPtrTy(1))})
-        require(codegenNativeNetworkCall("tcpConnect", {value, num}, {})->getType()->isIntegerTy(64), "host coercion");
+        require(codegenRuntimeCall("tcpConnect", connect, {value, num})->getType()->isIntegerTy(64), "host coercion");
+    {
+        Diagnostics errors;
+        require(!codegenRuntimeCall("tcpConnect", connect, {ptr}) &&
+                errors.text.str().find("tcpConnect(host, port) requires two arguments") != std::string::npos,
+                "network argument count");
+    }
     require(!codegenNativeIOCall("print", {num}, {}), "untyped printing");
     types.clear();
     types.push_back(std::make_unique<BasicType>("ui32"));

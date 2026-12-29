@@ -56,7 +56,7 @@ public:
     std::vector<std::unique_ptr<Type>> explicitTypeArgs;  // e.g. identity<Int>(42)
     std::vector<TensorShape::AxisCheck> axisChecks;
 
-    call_resolution::Builtin builtin() const {
+    const call_resolution::Builtin& builtin() const {
         return resolution ? resolution->builtin : call_resolution::builtin(functionName);
     }
 

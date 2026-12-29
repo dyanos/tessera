@@ -130,6 +130,14 @@ jobs:
           python tests/check_build_sources.py --compile-commands build/compile_commands.json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/runtime_api.py --library x64/Release/System.Native.dll
+      - name: Check nested runs and UTF-8 macro cache paths
+        run: |
+          foreach ($driver in "tess", "tess-selfhost-stage2") {
+            python tests/compiler_session.py "x64/Release/$driver.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python tests/review_ownership_cache.py "x64/Release/$driver.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Check ScriptEngine
         run: |
           cmake --build build --target check-script-engine --parallel 2
