@@ -13,6 +13,8 @@ public:
 		nodeType = ASTNodeType::VALUE;
 	}
 	ValueNode(const ValueNode& other) {
+		line = other.line;
+		column = other.column;
 		this->nodeType = other.nodeType;
 		this->type = other.type ? other.type->clone() : nullptr;
 		this->value = other.value;

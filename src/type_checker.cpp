@@ -3355,7 +3355,10 @@ void TypeChecker::visit(IdentifierNode& node) {
         }
         if (!visitingMemberName && node.value.find('.') == std::string::npos && node.value != "super" &&
             node.value != "this") {
-            reportError("undefined name '" + node.value + "'");
+            if (node.line <= 0 || node.column <= 0 ||
+                undefinedNameSites.emplace(node.line, node.column, node.value).second) {
+                reportError("undefined name '" + node.value + "'");
+            }
             ++undefinedNameErrors;
             node.type = std::make_unique<UnknownType>();
             return;

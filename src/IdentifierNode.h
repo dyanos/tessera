@@ -7,6 +7,8 @@ public:
 		nodeType = ASTNodeType::IDENTIFIER;
 	}
 	IdentifierNode(const IdentifierNode& other) : value(other.value) {
+		line = other.line;
+		column = other.column;
 		nodeType = ASTNodeType::IDENTIFIER;
 	}
 	IdentifierNode& operator=(const IdentifierNode& other) {

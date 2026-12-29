@@ -18,6 +18,8 @@ public:
 		this->field = std::move(field);
     }
     AccessFieldNode(const AccessFieldNode& other) {
+        line = other.line;
+        column = other.column;
         nodeType = ASTNodeType::ACCESS_FIELD;
         base = other.base ? other.base->clone() : nullptr;
         field = other.field ? other.field->clone() : nullptr;

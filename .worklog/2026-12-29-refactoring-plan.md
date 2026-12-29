@@ -56,3 +56,9 @@ python tests/compiler_session.py x64/Release/tess.exe
 - FunctionCallNode의 플랫폼별 LLVM 호출 생성 8개를 call_platform.cpp로 옮기고 Visual Studio·분기 커버리지 수집 목록을 맞췄다.
 - 검증기의 Z3 질의 실행, 결과 분류, 시간제한 적용을 분리했다. 일반 실행 가능성, 디스패치, 계약 증명의 기존 unknown 처리 정책을 보존했다.
 - Windows MSVC에서 네이티브와 stage2 빌드 및 run_suite.sh 전체 통과. Z3 비활성 verifier.cpp 컴파일도 확인했다. 별도 프런트엔드 단위 검사 대상은 기존 checkTensorCall 인자 수 불일치가 드러나 후속 검사 변경에서 바로잡는다.
+
+## 2a 소스 위치와 평가 순서
+
+- 가져온 파일에 있는 여러 줄 연쇄 비교의 중간항 오류가 7행 9열과 6행 12열에 두 번 표시되는 현상을 네이티브와 stage2에서 재현했다.
+- 순수 비교항을 복제하는 네 종류의 노드가 행·열을 유지한다. 같은 확장 소스 행·열과 이름의 오류를 타입 검사기 하나에서 한 번만 보고한다. 위치를 모르는 노드의 진단은 생략하지 않는다.
+- 양쪽 review_front.py에서 매크로와 보간식 내부 위치, 연쇄 비교 중간 실패 때 단락 평가·실행 횟수, 단일 오류 위치 검사를 통과했다.

@@ -9,6 +9,7 @@
 #include "enum_nodes.h"
 #include "default_arguments.h"
 #include <set>
+#include <tuple>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -204,6 +205,7 @@ private:
     int loopDepth = 0;
     bool visitingMemberName = false;
     int undefinedNameErrors = 0;
+    std::set<std::tuple<int, int, std::string>> undefinedNameSites;
     int specificationDepth = 0;
     std::set<std::string> specificationFunctions;
     std::set<std::string> ghostVariables;

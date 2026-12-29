@@ -16,6 +16,8 @@ public:
 		nodeType = ASTNodeType::UNARY_EXPRESSION;
 	}
 	UnaryExpressionNode(const UnaryExpressionNode& other) {
+		line = other.line;
+		column = other.column;
 		this->nodeType = other.nodeType;
 		customOperator = other.customOperator;
 		globalOperator = other.globalOperator;
