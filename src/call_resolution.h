@@ -19,7 +19,8 @@ struct Resolution {
     bool shaped = false;
 };
 
-Types parameterHints(SymbolTable& table, const Symbol* symbol, size_t arity);
+bool contextualIntegerOperator(const std::string& op);
+Types parameterHints(SymbolTable& table, const Symbol* symbol, const std::vector<std::unique_ptr<ASTNode>>& arguments);
 Types argumentTypes(const std::vector<std::unique_ptr<ASTNode>>& arguments);
 Types templateArguments(const FunctionCallNode& call, const TemplateSymbol& symbol, const Types& arguments);
 std::unique_ptr<Type> templateResult(const TemplateSymbol& symbol, const Types& arguments);

@@ -2490,10 +2490,7 @@ void TypeChecker::contextualizeInteger(ASTNode* node, const Type* expected) {
                         " out of range for " + expected->getName());
         }
     } else if (auto* binary = dynamic_cast<BinaryExpressionNode*>(node)) {
-        static const std::set<std::string> ops = {
-            "+", "-", "*", "/", "%", "div", "mod", "&", "|", "^", "xor", "<<", ">>"
-        };
-        if (!ops.count(binary->op)) return;
+        if (!call_resolution::contextualIntegerOperator(binary->op)) return;
         contextualizeInteger(binary->left.get(), expected);
         if (binary->op != "<<" && binary->op != ">>") contextualizeInteger(binary->right.get(), expected);
         binary->type.reset();
@@ -3641,7 +3638,7 @@ void TypeChecker::visit(FunctionCallNode& node) {
     }
     const auto* calledSymbol = cg.symbolTable.lookup(node.functionName);
     const auto* function = dynamic_cast<const FunctionSymbol*>(calledSymbol);
-    auto hints = call_resolution::parameterHints(cg.symbolTable, calledSymbol, node.arguments.size());
+    auto hints = call_resolution::parameterHints(cg.symbolTable, calledSymbol, node.arguments);
     for (size_t i = 0; i < node.arguments.size(); ++i) {
         if (!node.arguments[i] || (stage && i == 0)) continue;
         visitExpecting(node.arguments[i].get(), hints.empty() ? nullptr : hints[i].get());

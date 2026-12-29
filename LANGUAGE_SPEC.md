@@ -1034,6 +1034,15 @@ needs a named receiver or `this`; an argument name inside a default, `g(k = 1)`,
 compilation. When several overloads accept the call they must agree on parameter names and defaults.
 A named argument to anything else is an error.
 
+A call through a local closure uses the local binding even if a global function has the
+same name. For an ordinary overloaded function, the argument count and the types known
+at the call site restrict which parameters can supply context to literals. For example,
+given `pick(ui8)` and `pick(String)`, `pick(17)` uses the `ui8` context and `pick(256)`
+is out of range. With `pick(Array[Int])` and `pick(String)`, `pick([])` has an integer array
+argument. These choices are independent of declaration order. The selected signature
+determines the result type and ownership transfers. Given `take(Int)` and `take(box Int)`,
+use `take(n)` for an `Int` and `take(<- b)` to transfer a `box Int`.
+
 ### 14.2 Loops
 
 `break` leaves the innermost `while`/`for` loop and `continue` starts its next iteration (the

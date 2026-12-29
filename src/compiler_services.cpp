@@ -27,6 +27,7 @@
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FileUtilities.h>
+#include <llvm/Support/Process.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/TargetParser/Host.h>
@@ -259,18 +260,25 @@ std::filesystem::path compilerPassLibrary(const NativeRuntimeLibrary& runtime) {
 }
 
 static bool buildMacroIR(const std::string& compiler, const std::vector<std::string>& options,
-                         const std::string& module, const std::string& destination) {
-    llvm::SmallString<256> temporary;
-    if (auto ec = llvm::sys::fs::createUniqueFile(destination + "-%%%%%%%%.tmp", temporary)) {
-        std::cerr << "Error: cannot create temporary macro IR for " << module << ": " << ec.message() << '\n';
-        return false;
+                         const std::string& module, const std::filesystem::path& destination) {
+    llvm::SmallString<32> leaf;
+    llvm::sys::fs::createUniquePath("macro-%%%%%%%%%%%%%%%%.tmp", leaf, false);
+    const auto temporaryPath = destination.parent_path() / leaf.str().str();
+    const std::string temporary = temporaryPath.u8string();
+    std::error_code ec;
+    {
+        llvm::raw_fd_ostream reserve(temporary, ec, llvm::sys::fs::CD_CreateNew);
+        if (ec) {
+            std::cerr << "Error: cannot create temporary macro IR for " << module << ": " << ec.message() << '\n';
+            return false;
+        }
     }
     llvm::FileRemover removeIR(temporary);
-    const std::string log = temporary.str().str() + ".log";
+    const std::string log = temporary + ".log";
     llvm::FileRemover removeLog(log);
     std::vector<llvm::StringRef> args{compiler};
     for (const auto& arg : options) args.emplace_back(arg);
-    args.insert(args.end(), {"--proc-macro-module", "--emit-ir", "-o", temporary.str(), module});
+    args.insert(args.end(), {"--proc-macro-module", "--emit-ir", "-o", temporary, module});
     std::optional<llvm::StringRef> redirects[] = {std::nullopt, llvm::StringRef(log), llvm::StringRef(log)};
     std::string execError;
     int status = llvm::sys::ExecuteAndWait(compiler, args, std::nullopt, redirects, 0, 0, &execError);
@@ -281,10 +289,9 @@ static bool buildMacroIR(const std::string& compiler, const std::vector<std::str
         std::cerr << '\n' << read_utf8_file(log) << '\n';
         return false;
     }
-    std::error_code ec;
-    std::filesystem::rename(utf8Path(temporary.str().str()), utf8Path(destination), ec);
+    std::filesystem::rename(temporaryPath, destination, ec);
     if (ec) {
-        if (llvm::sys::fs::is_regular_file(destination)) return true;
+        if (std::filesystem::is_regular_file(destination, ec)) return true;
         std::cerr << "Error: cannot publish macro IR for " << module << ": " << ec.message() << '\n';
         return false;
     }
@@ -316,13 +323,6 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
     const auto passLibrary = compilerPassLibrary(runtime);
     if (std::filesystem::exists(passLibrary, ec)) identify(passLibrary);
     std::filesystem::path cacheDir;
-    if (const char* env = std::getenv("CSEC_CACHE"); env && *env) cacheDir = std::filesystem::u8path(env);
-    else cacheDir = std::filesystem::absolute(std::filesystem::u8path(inputFile), ec).parent_path() / ".tess-cache";
-    std::filesystem::create_directories(cacheDir, ec);
-    if (ec) {
-        std::cerr << "Error: cannot create macro cache '" << cacheDir.u8string() << "': " << ec.message() << '\n';
-        return false;
-    }
     for (const std::string& module : modules) {
         const std::string text = read_utf8_file(module);
         try {
@@ -330,6 +330,11 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
         } catch (const macros::MacroError& e) {
             std::cerr << module << ":" << e.line << ":" << e.column << ": " << e.what() << std::endl;
             return false;
+        }
+        if (cacheDir.empty()) {
+            auto env = llvm::sys::Process::GetEnv("CSEC_CACHE");
+            cacheDir = env && !env->empty() ? utf8Path(*env)
+                : std::filesystem::absolute(utf8Path(inputFile), ec).parent_path() / ".tess-cache";
         }
         hot_reload::SourceSnapshot dependencies;
         const auto cwd = std::filesystem::current_path();
@@ -339,7 +344,12 @@ bool prepareProcMacros(const char* programName, const std::string& inputFile,
         const std::filesystem::path stem = std::filesystem::u8path(module).stem();
         const std::filesystem::path irPath = cacheDir / utf8Path(stem.u8string() + "-" + key.str() + ".ll");
         if (!std::filesystem::is_regular_file(irPath, ec)) {
-            if (!buildMacroIR(compiler, options, module, irPath.u8string())) return false;
+            std::filesystem::create_directories(cacheDir, ec);
+            if (ec) {
+                std::cerr << "Error: cannot create macro cache '" << cacheDir.u8string() << "': " << ec.message() << '\n';
+                return false;
+            }
+            if (!buildMacroIR(compiler, options, module, irPath)) return false;
         }
         std::string error;
         if (!macros::loadProcModule(irPath.u8string(), [&runtime](const std::string& name) { return runtime.symbol(name); }, error)) {

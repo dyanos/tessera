@@ -10,7 +10,8 @@ compiler = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     source = root / "main.t"
-    env = dict(os.environ, CSEC_CACHE=str(root / "cache"))
+    cache = root / "macro % \uce90\uc2dc"
+    env = dict(os.environ, CSEC_CACHE=str(cache))
 
     def check(code, status=0, error=""):
         source.write_text(code, encoding="utf-8")
@@ -43,6 +44,12 @@ import "helper.t";
 [@Macro]
 def answer(input: TokenStream): TokenStream = tokens().int(helper())''', encoding="utf-8")
     (root / "helper.t").write_text('import "inner.t";\ndef helper(): Int = inner()', encoding="utf-8")
+    (root / "typed.t").write_text("typed macro requireInt(x) { require type(x) == Int; }", encoding="utf-8")
+    (root / "inner.t").write_text("def inner(): Int = 1", encoding="utf-8")
+    env["CSEC_CACHE"] = str(source)
+    check('import macro "typed.t";\ndef main(): Int { requireInt!(7); return 0; }')
+    check('import macro "m.t";\ndef main(): Int = answer!(a)', 1, "cannot create macro cache")
+    env["CSEC_CACHE"] = str(cache)
     for value in (4, 5):
         (root / "inner.t").write_text(f"def inner(): Int = {value}", encoding="utf-8")
         check('import macro "m.t";\ndef main(): Int = answer!(a)', value)
@@ -61,7 +68,6 @@ def answer(input: TokenStream): TokenStream = tokens().int(helper())''', encodin
     with ThreadPoolExecutor(max_workers=4) as workers:
         if len(set(workers.map(parallel_compile, range(4)))) != 1:
             raise AssertionError("concurrent macro compilation changed IR")
-    cache = root / "cache"
     before = set(cache.iterdir())
     if len(before) != 3 or any(item.suffix != ".ll" for item in before):
         raise AssertionError(f"unexpected macro cache files {before}")

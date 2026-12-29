@@ -49,6 +49,44 @@ class CallResolution(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 subprocess.run([self.compiler, "--run-ir", ir], cwd=self.root, check=True, timeout=30)
 
+    def test_context_from_viable_overloads(self):
+        choices = [
+            "def number(x: ui8): Int = 1",
+            "def number(x: String): Int = 2",
+            "def empty(x: Array[Int]): Int = 3",
+            "def empty(x: String): Int = 4",
+            "def choose(x: ui8, key: Int): Int = 5",
+            "def choose(x: ui16, key: String): Int = 6",
+        ]
+        main = """
+def main(): Int {
+    val key = 1;
+    if (number(17) != 1 || empty([]) != 3) { return 1; }
+    if (choose(17, 1) != 5 || choose(17, key) != 5) { return 2; }
+    if (choose(257, "str") != 6) { return 3; }
+    if (number(10 + 7) != 1 || number(0x11) != 1) { return 4; }
+    if (number(if (key == 1) { 17 } else { 18 }) != 1) { return 5; }
+    return 0;
+}
+"""
+        for order in (choices, choices[::-1]):
+            with self.subTest(first=order[0]):
+                result, ir = self.compile_source("context", "\n".join(order) + main)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                subprocess.run([self.compiler, "--run-ir", ir], cwd=self.root, check=True, timeout=30)
+
+    def test_invalid_contextual_argument(self):
+        choices = ["def pick(x: ui8): Int = 1", "def pick(x: String): Int = 2"]
+        for order in (choices, choices[::-1]):
+            for argument, error in (("256", "Integer literal 256 out of range for ui8"),
+                                    ("true", "no matching overload for 'pick'")):
+                with self.subTest(first=order[0], argument=argument):
+                    source = "\n".join(order) + f"\ndef main(): Int = pick({argument})\n"
+                    result, ir = self.compile_source("invalid", source)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse(ir.exists())
+
     def test_ownership_follows_selected_overload(self):
         choices = ["def pick(x: Int): Int = 0", "def pick(x: box Int): Int = 1"]
         for order in (choices, choices[::-1]):

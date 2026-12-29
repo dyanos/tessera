@@ -647,6 +647,11 @@ endfunction()
 
 add_selfhost_compiler(tess-selfhost tess)
 add_selfhost_compiler(tess-selfhost-stage2 tess-selfhost)
+if(MSVC)
+    foreach(driver tess tess-selfhost tess-selfhost-stage2)
+        target_sources(${driver} PRIVATE src/compiler.manifest)
+    endforeach()
+endif()
 if(APPLE)
     set_target_properties(tess tess-selfhost tess-selfhost-stage2 tess_bootstrap_passes PROPERTIES
         BUILD_RPATH "@loader_path")
