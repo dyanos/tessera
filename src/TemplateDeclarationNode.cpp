@@ -64,6 +64,6 @@ llvm::Value* TemplateDeclarationNode::codegen() {
         return nullptr;
     }
 
-    std::cerr << "Error: Template declaration must wrap a function or class" << std::endl;
+    tessera::codegenError() << "Error: Template declaration must wrap a function or class" << std::endl;
     return nullptr;
 }

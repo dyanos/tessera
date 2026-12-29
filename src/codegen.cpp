@@ -50,6 +50,12 @@ tessera::CompilerSession& tessera::currentSession() {
     return *activeSession;
 }
 
+std::ostream& tessera::codegenError() {
+    auto& cg = currentSession().codegen();
+    if (cg.generatingCode) ++cg.errorCount;
+    return std::cerr;
+}
+
 CodeGenerator& tessera::CompilerSession::codegen() {
     if (!generator) generator.reset(new CodeGenerator());
     return *generator;
@@ -1608,7 +1614,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         else if (type->isVoidTy()) {
             return llvm::Type::getVoidTy(context);
         }
-        std::cerr << "Error: Unsupported basic type '" << type->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Unsupported basic type '" << type->getName() << "'" << std::endl;
         return nullptr;
     }
     else if (type->getKind() == Type::Kind::CLASS) {
@@ -1635,19 +1641,19 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
 				return structSymbol->structType;
 			}
 		}
-		std::cerr << "Error: Undefined class type '" << type->getName() << "'" << std::endl;
+		tessera::codegenError() << "Error: Undefined class type '" << type->getName() << "'" << std::endl;
 		return nullptr;
     }
     else if (type->getKind() == Type::Kind::GENERIC) {
         auto* genericType = static_cast<const GenericType*>(type);
         if (genericType->baseType->getName() == "Array") {
             if (genericType->typeArguments.size() != 1) {
-                std::cerr << "Error: Array type must have exactly one type argument" << std::endl;
+                tessera::codegenError() << "Error: Array type must have exactly one type argument" << std::endl;
                 return nullptr;
             }
             auto elementType = getLLVMType(genericType->typeArguments[0].get());
             if (!elementType) {
-                std::cerr << "Error: Invalid element type in Array" << std::endl;
+                tessera::codegenError() << "Error: Invalid element type in Array" << std::endl;
                 return nullptr;
             }
             return llvm::PointerType::getUnqual(elementType->getContext());
@@ -1677,7 +1683,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
             if (classSymbol && classSymbol->classType) {
                 return classSymbol->classType;
             }
-            std::cerr << "Error: Template class '" << mangledName << "' not instantiated yet" << std::endl;
+            tessera::codegenError() << "Error: Template class '" << mangledName << "' not instantiated yet" << std::endl;
             return nullptr;
         }
         // Library-defined generic shapes such as Vector[Int] or Matrix[Double]
@@ -1691,7 +1697,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
             return static_cast<StructSymbol*>(structSymbol)->structType;
         }
         else {
-            std::cerr << "Error: Undefined struct type '" << type->getName() << "'" << std::endl;
+            tessera::codegenError() << "Error: Undefined struct type '" << type->getName() << "'" << std::endl;
             return nullptr;
         }
 	}
@@ -1701,14 +1707,14 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         for (const auto& paramType : functionType->parameterTypes) {
             auto llvmParamType = getLLVMType(paramType.get());
             if (!llvmParamType) {
-                std::cerr << "Error: Invalid parameter type in function" << std::endl;
+                tessera::codegenError() << "Error: Invalid parameter type in function" << std::endl;
                 return nullptr;
             }
             paramLLVMTypes.push_back(llvmParamType);
         }
         auto returnLLVMType = getLLVMType(functionType->returnType.get());
         if (!returnLLVMType) {
-            std::cerr << "Error: Invalid return type in function" << std::endl;
+            tessera::codegenError() << "Error: Invalid return type in function" << std::endl;
             return nullptr;
         }
 		auto tp = llvm::FunctionType::get(returnLLVMType, paramLLVMTypes, false);
@@ -1718,7 +1724,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         auto* arrayType = static_cast<const ArrayType*>(type);
         auto elementLLVMType = getLLVMType(arrayType->elementType.get());
         if (!elementLLVMType) {
-            std::cerr << "Error: Invalid element type in array" << std::endl;
+            tessera::codegenError() << "Error: Invalid element type in array" << std::endl;
             return nullptr;
         }
         return llvm::ArrayType::get(elementLLVMType, arrayType->size);
@@ -1729,7 +1735,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         for (const auto& e : tupleType->elementTypes) {
             llvm::Type* et = getABIStorageType(e.get());
             if (!et) {
-                std::cerr << "Error: Invalid element type in tuple" << std::endl;
+                tessera::codegenError() << "Error: Invalid element type in tuple" << std::endl;
                 return nullptr;
             }
             elems.push_back(et);
@@ -1740,7 +1746,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         auto* pointerType = static_cast<const PointerType*>(type);
         auto baseLLVMType = getLLVMType(pointerType->baseType.get());
         if (!baseLLVMType) {
-            std::cerr << "Error: Invalid base type for pointer" << std::endl;
+            tessera::codegenError() << "Error: Invalid base type for pointer" << std::endl;
             return nullptr;
         }
         return llvm::PointerType::getUnqual(baseLLVMType->getContext());
@@ -1749,7 +1755,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         auto* boxType = static_cast<const BoxType*>(type);
         auto baseLLVMType = getLLVMType(boxType->baseType.get());
         if (!baseLLVMType) {
-            std::cerr << "Error: Invalid base type for box" << std::endl;
+            tessera::codegenError() << "Error: Invalid base type for box" << std::endl;
             return nullptr;
         }
         return llvm::PointerType::getUnqual(baseLLVMType->getContext());
@@ -1758,7 +1764,7 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         auto* borrowType = static_cast<const BorrowType*>(type);
         auto baseLLVMType = getLLVMType(borrowType->baseType.get());
         if (!baseLLVMType) {
-            std::cerr << "Error: Invalid base type for borrow" << std::endl;
+            tessera::codegenError() << "Error: Invalid base type for borrow" << std::endl;
             return nullptr;
         }
         return llvm::PointerType::getUnqual(baseLLVMType->getContext());
@@ -1767,13 +1773,13 @@ llvm::Type* CodeGenerator::getLLVMType(const Type* type) {
         auto* pointerType = static_cast<const UnsafePointerType*>(type);
         auto baseLLVMType = getLLVMType(pointerType->baseType.get());
         if (!baseLLVMType) {
-            std::cerr << "Error: Invalid base type for unsafe pointer" << std::endl;
+            tessera::codegenError() << "Error: Invalid base type for unsafe pointer" << std::endl;
             return nullptr;
         }
         return llvm::PointerType::getUnqual(baseLLVMType->getContext());
     }
     else if (type->getKind() == Type::Kind::UNKNOWN) {
-        std::cerr << "Error: Unknown type '" << type->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Unknown type '" << type->getName() << "'" << std::endl;
         return nullptr;
     }
     return nullptr;

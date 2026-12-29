@@ -2,6 +2,7 @@
 
 #include "source_map.h"
 #include <filesystem>
+#include <iosfwd>
 #include <memory>
 #include <set>
 #include <string>
@@ -88,4 +89,5 @@ public:
 };
 
 CompilerSession& currentSession();
+std::ostream& codegenError();
 }

@@ -103,7 +103,7 @@ llvm::Value* AttributeNode::codegen() {
     {
         auto identifierNode = dynamic_cast<IdentifierNode*>(this->expr.get());
         if (!identifierNode) {
-            std::cerr << "Error: Invalid identifier node" << std::endl;
+            tessera::codegenError() << "Error: Invalid identifier node" << std::endl;
             return nullptr;
         }
 
@@ -127,7 +127,7 @@ llvm::Value* AttributeNode::codegen() {
     break;
 
     default:
-        std::cerr << "Error: Unsupported expression type in AttributeNode" << std::endl;
+        tessera::codegenError() << "Error: Unsupported expression type in AttributeNode" << std::endl;
         break;
     }
 

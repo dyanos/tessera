@@ -37,7 +37,7 @@ llvm::Value* toFuturePayload(CodeGenerator& cg, llvm::Value* value) {
     if (type->isFloatTy()) value = cg.builder.CreateFPExt(value, llvm::Type::getDoubleTy(cg.context));
     if (value->getType()->isDoubleTy()) return cg.builder.CreateBitCast(value, i64Ty, "future.payload");
     if (type->isPointerTy()) return cg.builder.CreatePtrToInt(value, i64Ty, "future.payload");
-    std::cerr << "Error: async result of this type cannot be carried by a Future" << std::endl;
+    tessera::codegenError() << "Error: async result of this type cannot be carried by a Future" << std::endl;
     return llvm::ConstantInt::get(i64Ty, 0);
 }
 
@@ -92,7 +92,7 @@ llvm::Value* lowerConcurrentCall(FunctionCallNode* call, bool wantFuture) {
     for (auto& arg : call->arguments) {
         llvm::Value* value = arg ? arg->codegen() : nullptr;
         if (!value) {
-            std::cerr << "Error: failed to evaluate argument of concurrent call to '" << call->functionName << "'" << std::endl;
+            tessera::codegenError() << "Error: failed to evaluate argument of concurrent call to '" << call->functionName << "'" << std::endl;
             return nullptr;
         }
         auto type = arg->getType();
@@ -217,14 +217,14 @@ llvm::Value* PrefixExpressionNode::codegen() {
     if (op == "async" || op == "go") {
         auto* call = dynamic_cast<FunctionCallNode*>(expression.get());
         if (!call) {
-            std::cerr << "Error: '" << op << "' expects a function call" << std::endl;
+            tessera::codegenError() << "Error: '" << op << "' expects a function call" << std::endl;
             return nullptr;
         }
         return lowerConcurrentCall(call, op == "async");
     }
     llvm::Value* value = expression->codegen();
     if (!value) {
-        std::cerr << "Error: Unary expression failed" << std::endl;
+        tessera::codegenError() << "Error: Unary expression failed" << std::endl;
         return nullptr;
     }
 
@@ -303,17 +303,17 @@ llvm::Value* PrefixExpressionNode::codegen() {
                     return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
-                    std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
+                    tessera::codegenError() << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
                     return nullptr;
                 }
             }
             else {
-                std::cerr << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
+                tessera::codegenError() << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+            tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
             return nullptr;
         }
     }
@@ -343,22 +343,22 @@ llvm::Value* PrefixExpressionNode::codegen() {
                     return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
-                    std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
+                    tessera::codegenError() << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
                     return nullptr;
                 }
             }
             else {
-                std::cerr << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
+                tessera::codegenError() << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+            tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
             return nullptr;
         }
     }
     else {
-        std::cerr << "Unsupported unary operator: " << op << std::endl;
+        tessera::codegenError() << "Unsupported unary operator: " << op << std::endl;
     }
 
     return nullptr;

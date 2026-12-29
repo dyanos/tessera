@@ -19,12 +19,14 @@ def load_driver(compiler):
     passes = "imports partials macros lex parse hygiene sugar defaults enums interfaces captures target types codegen entry check_ir optimize write_ir"
     pipeline = [(stage, getattr(api, "tess_pass_" + stage)) for stage in passes.split()]
 
-    def invoke(*args, emit=False, timings=None, link=False):
+    def invoke(*args, emit=False, timings=None, link=False, ready=None):
         argv = (ctypes.c_char_p * len(args))(*map(os.fsencode, args))
         result = begin(os.fsencode(compiler), len(args), argv, False)
         if result != -1:
             return result
         try:
+            if ready is not None:
+                ready.wait()
             if emit:
                 selected = pipeline[:-1] + [("link", api.tess_pass_link)] if link else pipeline
                 for stage, run in selected:
@@ -94,6 +96,35 @@ def main(): Int {
         subprocess.run([compiler, mode, path.name, "--", "parent"], cwd=directory, check=True, timeout=60)
 
 
+def check_concurrent(invoke, root):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    requests = []
+    for index, flags in enumerate(([], ["-g"])):
+        folder = root / str(index)
+        library = folder / "lib"
+        library.mkdir(parents=True)
+        (library / "value.t").write_text(f"def provider(): Int = {index + 11}\n", encoding="utf-8")
+        source = folder / "same.t"
+        source.write_text("import value;\ndef main(): Int = provider()", encoding="utf-8")
+        output = source.with_suffix(".ll")
+        args = ("--emit-ir", *flags, "--lib-path", library, source, "-o", output)
+        if invoke(*args, emit=True):
+            raise AssertionError("isolated request rejected")
+        requests.append((args, output, output.read_bytes()))
+        output.unlink()
+    ready = Barrier(len(requests), timeout=30)
+
+    def compile_request(request):
+        args, output, expected = request
+        if invoke(*args, emit=True, ready=ready) or output.read_bytes() != expected:
+            raise AssertionError(f"concurrent request changed IR for {output}")
+
+    with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+        list(pool.map(compile_request, requests))
+
+
 def check(compiler):
     invoke = load_driver(compiler)
     with TemporaryDirectory() as directory:
@@ -139,6 +170,7 @@ def main(): Int {
             ('import macro "missing.t";\ndef main(): Int = 1', "imports"),
             ("def main(): Int {", "parse"),
             ("def main(): Int = missingName", "types"),
+            ("def main(): Int = commandLineArgCount(1)", "codegen"),
         ]:
             emit(bad, failure=stage)
             if emit(code) != expected:
@@ -167,6 +199,7 @@ def main(): Int {
             raise AssertionError("transitive macro change did not invalidate cache")
         if emit(code) != expected:
             raise AssertionError("macro state leaked into the following request")
+        check_concurrent(invoke, source.parent)
         check_nested_arguments(compiler, source.parent)
     print("compiler session isolation passed")
 

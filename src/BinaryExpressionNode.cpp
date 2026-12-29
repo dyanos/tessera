@@ -639,7 +639,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     if (leftValue->getType()->isPointerTy()) {
         auto& cg = tessera::currentSession().codegen();
         if (!leftType) {
-            std::cerr << "Type error: Cannot determine type of left operand" << std::endl;
+            tessera::codegenError() << "Type error: Cannot determine type of left operand" << std::endl;
             return nullptr;
         }
         const bool loadStringSlot = leftType->isStringTy() && llvm::isa<llvm::AllocaInst>(leftValue);
@@ -655,7 +655,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         auto* func = cg.builder.GetInsertBlock()->getParent();
         auto* leftBool = coerceToBool(*leftValue);
         if (!leftBool) {
-            std::cerr << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
             return nullptr;
         }
 
@@ -674,14 +674,14 @@ llvm::Value* BinaryExpressionNode::codegen() {
             if (rv->getType()->isPointerTy()) {
                 auto rhsType = right->getType();
                 if (!rhsType) {
-                    std::cerr << "Type error: Cannot determine type of right operand" << std::endl;
+                    tessera::codegenError() << "Type error: Cannot determine type of right operand" << std::endl;
                     return nullptr;
                 }
                 rv = cg.builder.CreateLoad(cg.getLLVMType(rhsType.get()), rv, "loadtmp");
             }
             auto* rightBool = coerceToBool(*rv);
             if (!rightBool) {
-                std::cerr << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' requires numeric or boolean operands" << std::endl;
                 return nullptr;
             }
             cg.builder.CreateStore(rightBool, resultPtr);
@@ -698,7 +698,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     if (rightValue->getType()->isPointerTy()) {
         auto& cg = tessera::currentSession().codegen();
         if (!rightType) {
-            std::cerr << "Type error: Cannot determine type of right operand" << std::endl;
+            tessera::codegenError() << "Type error: Cannot determine type of right operand" << std::endl;
             return nullptr;
         }
         const bool loadStringSlot = rightType->isStringTy() && llvm::isa<llvm::AllocaInst>(rightValue);
@@ -723,7 +723,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
             return codegenQuaternionOp(op, leftValue, rightValue);
         }
         if (leftTypeName == "Quaternion" && op == "/") {
-            std::cerr << "Type error: Quaternion division is not supported (division is undefined for quaternions)" << std::endl;
+            tessera::codegenError() << "Type error: Quaternion division is not supported (division is undefined for quaternions)" << std::endl;
             return nullptr;
         }
     }
@@ -783,7 +783,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         llvm::Value* leftBool = coerceToBool(*leftValue);
         llvm::Value* rightBool = coerceToBool(*rightValue);
         if (!leftBool || !rightBool) {
-            std::cerr << "Type error: Operator '" << op << "' requires boolean or numeric operands" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires boolean or numeric operands" << std::endl;
             return nullptr;
         }
         if (op == "implies") {
@@ -796,7 +796,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         llvm::Value* leftSet = coerceToI64(*leftValue);
         llvm::Value* rightSet = coerceToI64(*rightValue);
         if (!leftSet || !rightSet) {
-            std::cerr << "Type error: Set operator '" << op << "' requires numeric bitset operands" << std::endl;
+            tessera::codegenError() << "Type error: Set operator '" << op << "' requires numeric bitset operands" << std::endl;
             return nullptr;
         }
         if (op == "union") return cg.builder.CreateOr(leftSet, rightSet, "setunion");
@@ -809,7 +809,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         llvm::Value* leftSet = coerceToI64(*leftValue);
         llvm::Value* rightSet = coerceToI64(*rightValue);
         if (!leftSet || !rightSet) {
-            std::cerr << "Type error: Set predicate '" << op << "' requires numeric bitset operands" << std::endl;
+            tessera::codegenError() << "Type error: Set predicate '" << op << "' requires numeric bitset operands" << std::endl;
             return nullptr;
         }
 
@@ -847,13 +847,13 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (rightIsTensor && isNumericTypeName(leftTypeName)) {
             return borrowTensorOperands(TensorRuntime::elementwiseTensorScalar(cg, rightValue, leftValue, op, false));
         }
-        std::cerr << "Type error: Tensor arithmetic requires tensor or numeric operands" << std::endl;
+        tessera::codegenError() << "Type error: Tensor arithmetic requires tensor or numeric operands" << std::endl;
         return nullptr;
     }
 
     if (isTensorOperator(op)) {
         if (!TensorRuntime::isTensorTypeName(leftTypeName) || !TensorRuntime::isTensorTypeName(rightTypeName)) {
-            std::cerr << "Type error: Tensor operator '" << op << "' requires tensor operands" << std::endl;
+            tessera::codegenError() << "Type error: Tensor operator '" << op << "' requires tensor operands" << std::endl;
             return nullptr;
         }
         if (op == "inner") {
@@ -918,12 +918,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
                 return cg.builder.CreateFAdd(leftValue, rightValue, "faddtmp");
             }
             else {
-                std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Type error: Left and right expressions have different types for operator '" << op << "'" << std::endl;
+            tessera::codegenError() << "Type error: Left and right expressions have different types for operator '" << op << "'" << std::endl;
             return nullptr;
         }
     }
@@ -936,12 +936,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
                 return cg.builder.CreateFSub(leftValue, rightValue, "fsubtmp");
             }
             else {
-                std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
             return nullptr;
         }
     }
@@ -954,12 +954,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
                 return cg.builder.CreateFMul(leftValue, rightValue, "fmultmp");
             }
             else {
-                std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
             return nullptr;
         }
     }
@@ -972,12 +972,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
                 return cg.builder.CreateFDiv(leftValue, rightValue, "fdivtmp");
             }
             else {
-                std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
             return nullptr;
         }
     }
@@ -985,7 +985,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (leftTypeName == rightTypeName && isNumericTypeName(leftTypeName)) {
             return cg.builder.CreateSDiv(coerceToI64(*leftValue), coerceToI64(*rightValue), "idivtmp");
         }
-        std::cerr << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
+        tessera::codegenError() << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
         return nullptr;
     }
     else if (op == "**") {
@@ -995,14 +995,14 @@ llvm::Value* BinaryExpressionNode::codegen() {
             llvm::Value* rightDouble = coerceNumericValue(rightValue, doubleTy);
             return cg.builder.CreateCall(getOrCreateRuntimeDoubleBinary("csec_math_pow"), { leftDouble, rightDouble }, "powtmp");
         }
-        std::cerr << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
+        tessera::codegenError() << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
         return nullptr;
     }
     else if (op == "mod") {
         if (leftTypeName == rightTypeName && isNumericTypeName(leftTypeName)) {
             return cg.builder.CreateSRem(coerceToI64(*leftValue), coerceToI64(*rightValue), "imodtmp");
         }
-        std::cerr << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
+        tessera::codegenError() << "Type error: Operator '" << op << "' requires numeric operands" << std::endl;
         return nullptr;
     }
     else if (op == "%") {
@@ -1014,12 +1014,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
                 return cg.builder.CreateFRem(leftValue, rightValue, "fmodtmp");
             }
             else {
-                std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' not applicable to type '" << leftTypeName << "' and '" << rightTypeName << "'" << std::endl;
             return nullptr;
         }
     }
@@ -1048,14 +1048,14 @@ llvm::Value* BinaryExpressionNode::codegen() {
     }
     else if (op == "&") {
         if (leftTypeName != rightTypeName || !left->getType()->isIntegerTy()) {
-            std::cerr << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateAnd(leftValue, rightValue, "andtmp");
     }
     else if (op == "|") {
         if (leftTypeName != rightTypeName || !left->getType()->isIntegerTy()) {
-            std::cerr << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateOr(leftValue, rightValue, "ortmp");
@@ -1066,21 +1066,21 @@ llvm::Value* BinaryExpressionNode::codegen() {
             (rightTypeName == "Boolean" || rightTypeName == "Bool");
         if ((leftTypeName != rightTypeName && !isBooleanXor) ||
             (!isBooleanXor && !left->getType()->isIntegerTy())) {
-            std::cerr << "Type error: Operator '" << op << "' requires same integer or boolean operand types" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires same integer or boolean operand types" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateXor(leftValue, rightValue, "xortmp");
     }
     else if (op == "<<") {
         if (leftTypeName != rightTypeName || !left->getType()->isIntegerTy()) {
-            std::cerr << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateShl(leftValue, rightValue, "shltmp");
     }
     else if (op == ">>") {
         if (leftTypeName != rightTypeName || !left->getType()->isIntegerTy()) {
-            std::cerr << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
+            tessera::codegenError() << "Type error: Operator '" << op << "' requires same integer operand types" << std::endl;
             return nullptr;
         }
         if (isUnsignedInteger(leftTypeName)) return cg.builder.CreateLShr(leftValue, rightValue, "lshrtmp");
@@ -1118,7 +1118,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
             }
         }
         if (leftValue->getType() != rightValue->getType()) {
-            std::cerr << "Type error: Comparison operands have incompatible LLVM types" << std::endl;
+            tessera::codegenError() << "Type error: Comparison operands have incompatible LLVM types" << std::endl;
             return nullptr;
         }
 
@@ -1145,7 +1145,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         return llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0);
     }
 
-    std::cerr << "Type error: unsupported operator '" << op << "'" << std::endl;
+    tessera::codegenError() << "Type error: unsupported operator '" << op << "'" << std::endl;
     return nullptr;
 }
 

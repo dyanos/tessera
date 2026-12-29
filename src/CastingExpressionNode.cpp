@@ -68,7 +68,7 @@ llvm::Value* CastingExpressionNode::codegen() {
         }
     }
 
-    std::cerr << "Error: Unsupported cast from '" << srcType->getName() << "' to '" << dstType->getName() << "'" << std::endl;
+    tessera::codegenError() << "Error: Unsupported cast from '" << srcType->getName() << "' to '" << dstType->getName() << "'" << std::endl;
     return nullptr;
 }
 

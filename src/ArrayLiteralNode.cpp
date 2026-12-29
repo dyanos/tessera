@@ -68,7 +68,7 @@ llvm::Value* ArrayLiteralNode::codegen() {
 		if (!elemValue) return nullptr;
 		if (elementType->isStructTy()) elemValue = coerceValueToLLVMType(elemValue, elementType);
 		if (elemValue->getType() != elementType) {
-			std::cerr << "Type error: Array literal elements must have the same type" << std::endl;
+			tessera::codegenError() << "Type error: Array literal elements must have the same type" << std::endl;
 			return nullptr;
 		}
 		llvm::Value* index = llvm::ConstantInt::get(cg.builder.getInt32Ty(), i);

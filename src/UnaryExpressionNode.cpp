@@ -59,7 +59,7 @@ llvm::Value* UnaryExpressionNode::codegen()
     }
 	llvm::Value* value = expression->codegen();
 	if (!value) {
-		std::cerr << "Error: Unary expression failed" << std::endl;
+		tessera::codegenError() << "Error: Unary expression failed" << std::endl;
 		return nullptr;
 	}
 
@@ -68,7 +68,7 @@ llvm::Value* UnaryExpressionNode::codegen()
 			auto& cg = tessera::currentSession().codegen();
 			auto* function = llvm::dyn_cast_or_null<llvm::Function>(method->value);
 			if (!function || function->arg_size() != 1) {
-				std::cerr << "Error: Invalid unary operator overload 'operator" << op << "'" << std::endl;
+				tessera::codegenError() << "Error: Invalid unary operator overload 'operator" << op << "'" << std::endl;
 				return nullptr;
 			}
 			// `this` is passed by address; a struct operand may arrive as a value (a call result).
@@ -105,13 +105,13 @@ llvm::Value* UnaryExpressionNode::codegen()
 	}
 	else if (op == "*") {
 		if (!value->getType()->isPointerTy()) {
-			std::cerr << "Error: Cannot dereference non-pointer value" << std::endl;
+			tessera::codegenError() << "Error: Cannot dereference non-pointer value" << std::endl;
 			return nullptr;
 		}
 		auto resultType = getType();
 		auto* llvmResultType = tessera::currentSession().codegen().getLLVMType(resultType.get());
 		if (!llvmResultType) {
-			std::cerr << "Error: Unsupported raw pointer dereference type" << std::endl;
+			tessera::codegenError() << "Error: Unsupported raw pointer dereference type" << std::endl;
 			return nullptr;
 		}
 		return tessera::currentSession().codegen().builder.CreateLoad(llvmResultType, value, "deref");
@@ -129,7 +129,7 @@ llvm::Value* UnaryExpressionNode::codegen()
 			return tessera::currentSession().codegen().builder.CreateFAdd(value, llvm::ConstantFP::get(tessera::currentSession().codegen().context, llvm::APFloat(1.0)), "inc");
 		}
 		else {
-			std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+			tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
 			return nullptr;
 		}
 	}
@@ -159,22 +159,22 @@ llvm::Value* UnaryExpressionNode::codegen()
 					return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
 				}
 				else {
-					std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
+					tessera::codegenError() << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
 					return nullptr;
 				}
 			}
 			else {
-				std::cerr << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
+				tessera::codegenError() << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
 				return nullptr;
 			}
 		}
 		else {
-			std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+			tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
 			return nullptr;
 		}
 	}
 	else {
-		std::cerr << "Unsupported unary operator: " << op << std::endl;
+		tessera::codegenError() << "Unsupported unary operator: " << op << std::endl;
 	}
 
 	return nullptr;

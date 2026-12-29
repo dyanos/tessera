@@ -44,7 +44,7 @@ SymbolTable* ModuleLoader::loadModule(const std::vector<std::string>& path) {
 
     auto moduleSymbols = std::make_unique<SymbolTable>();
     if (!parseModuleFile(filepath, *moduleSymbols)) {
-        std::cerr << "Error: Failed to parse module file: " << filepath << std::endl;
+        tessera::codegenError() << "Error: Failed to parse module file: " << filepath << std::endl;
         return nullptr;
     }
 
@@ -66,7 +66,7 @@ bool ModuleLoader::parseModuleFile(const std::string& filepath, SymbolTable& mod
     std::string code = read_utf8_file(filepath);
     std::ifstream file(filepath, std::ios::binary);
     if (!file.is_open()) {
-        std::cerr << "Error: Unable to open module file: " << filepath << std::endl;
+        tessera::codegenError() << "Error: Unable to open module file: " << filepath << std::endl;
         return false;
     }
 
@@ -78,7 +78,7 @@ bool ModuleLoader::parseModuleFile(const std::string& filepath, SymbolTable& mod
         Parser parser(tokens);
         ast = parser.parse();
     } catch (const std::exception& e) {
-        std::cerr << "Error: Failed to parse module file '" << filepath << "': " << e.what() << std::endl;
+        tessera::codegenError() << "Error: Failed to parse module file '" << filepath << "': " << e.what() << std::endl;
         return false;
     }
 
@@ -92,11 +92,11 @@ bool ModuleLoader::parseModuleFile(const std::string& filepath, SymbolTable& mod
         codegenSymbolTable = std::move(savedSymbolTable);
     } catch (const std::exception& e) {
         codegenSymbolTable = std::move(savedSymbolTable);
-        std::cerr << "Error: Failed to codegen module file '" << filepath << "': " << e.what() << std::endl;
+        tessera::codegenError() << "Error: Failed to codegen module file '" << filepath << "': " << e.what() << std::endl;
         return false;
     } catch (...) {
         codegenSymbolTable = std::move(savedSymbolTable);
-        std::cerr << "Error: Failed to codegen module file '" << filepath << "'" << std::endl;
+        tessera::codegenError() << "Error: Failed to codegen module file '" << filepath << "'" << std::endl;
         return false;
     }
 

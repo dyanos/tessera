@@ -40,7 +40,7 @@ FunctionSymbol* updateOrRegisterFunctionSymbolNamed(
     auto functionSymbol = std::make_unique<FunctionSymbol>(name, std::move(functionType), function, isExternalSymbol, SymbolType::FUNCTION);
     auto* functionSymbolRaw = functionSymbol.get();
     if (!symbolTable.addSymbol(name, std::move(functionSymbol))) {
-        std::cerr << "Error: Failed to register function symbol '" << name << "'" << std::endl;
+        tessera::codegenError() << "Error: Failed to register function symbol '" << name << "'" << std::endl;
         return nullptr;
     }
     return functionSymbolRaw;
@@ -173,7 +173,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
         for (auto& param : this->parameters) {
             auto* paramType = getABIStorageType(param->getType().get());
             if (!paramType) {
-                std::cerr << "Error: Not supported parameter type in external function '" << this->name << "'" << std::endl;
+                tessera::codegenError() << "Error: Not supported parameter type in external function '" << this->name << "'" << std::endl;
                 return nullptr;
             }
             paramTypes.push_back(paramType);
@@ -210,7 +210,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
     for (auto& param : this->parameters) {
         auto* paramType = getABIStorageType(param->getType().get());
         if (!paramType) {
-            std::cerr << "Error: Not supported parameter type in function '" << this->name << "'" << std::endl;
+            tessera::codegenError() << "Error: Not supported parameter type in function '" << this->name << "'" << std::endl;
             return nullptr;
         }
         paramTypes.push_back(paramType);
@@ -218,7 +218,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
 
     llvm::Type* returnType = getABIStorageType(this->returnType.get());
     if (!returnType) {
-        std::cerr << "Error: Not supported the return type of '" << this->name << "'" << std::endl;
+        tessera::codegenError() << "Error: Not supported the return type of '" << this->name << "'" << std::endl;
         return nullptr;
     }
     llvm::FunctionType* funcType = llvm::FunctionType::get(returnType, paramTypes, false);
@@ -255,7 +255,7 @@ llvm::Value* FunctionDeclarationNode::codegen() {
     for (auto& arg : this->parameters) {
         auto* paramNode = dynamic_cast<ParameterNode*>(arg.get());
         if (!paramNode) {
-            std::cerr << "Error: Non-parameter node in parameters list of '" << this->name << "'" << std::endl;
+            tessera::codegenError() << "Error: Non-parameter node in parameters list of '" << this->name << "'" << std::endl;
             cnt += 1;
             continue;
         }

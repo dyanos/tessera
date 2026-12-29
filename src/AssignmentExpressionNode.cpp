@@ -50,7 +50,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         if (access->hasSlice()) {
             llvm::Value* rightValue = right->codegen();
             if (!rightValue) {
-                std::cerr << "Error: Assignment failed" << std::endl;
+                tessera::codegenError() << "Error: Assignment failed" << std::endl;
                 return nullptr;
             }
             auto rightType = right->getType();
@@ -62,7 +62,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     llvm::Value* leftValue = left->codegen();
     llvm::Value* rightValue = right->codegen();
     if (!leftValue || !rightValue) {
-        std::cerr << "Error: Assignment failed" << std::endl;
+        tessera::codegenError() << "Error: Assignment failed" << std::endl;
         return nullptr;
     }
 
@@ -80,7 +80,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     if (auto* id = dynamic_cast<IdentifierNode*>(left.get())) {
         auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(id->value);
         if (!symbolOpt || !symbolOpt->value) {
-            std::cerr << "Error: Invalid assignment target" << std::endl;
+            tessera::codegenError() << "Error: Invalid assignment target" << std::endl;
             return nullptr;
         }
         targetPtr = symbolOpt->value;
@@ -96,14 +96,14 @@ llvm::Value* AssignmentExpressionNode::codegen() {
                 cg.releaseString(previous);
                 return rightValue;
             }
-            std::cerr << "Type error: Assignment value for Nat variable '" << id->value << "' is not a Nat" << std::endl;
+            tessera::codegenError() << "Type error: Assignment value for Nat variable '" << id->value << "' is not a Nat" << std::endl;
             return nullptr;
         }
         if (isStructClassType(symbolOpt->type.get())) {
             llvm::Type* targetType = tessera::currentSession().codegen().getLLVMType(symbolOpt->type.get());
             rightValue = coerceValueToLLVMType(rightValue, targetType);
             if (!rightValue || rightValue->getType() != targetType) {
-                std::cerr << "Type error: Assignment value does not match struct variable '" << id->value << "'" << std::endl;
+                tessera::codegenError() << "Type error: Assignment value does not match struct variable '" << id->value << "'" << std::endl;
                 return nullptr;
             }
         }
@@ -121,20 +121,20 @@ llvm::Value* AssignmentExpressionNode::codegen() {
         }
         targetPtr = access->codegenElementPointer();
         if (!targetPtr) {
-            std::cerr << "Error: Invalid array assignment target" << std::endl;
+            tessera::codegenError() << "Error: Invalid array assignment target" << std::endl;
             return nullptr;
         }
     }
     else if (auto* field = dynamic_cast<AccessFieldNode*>(left.get())) {
         targetPtr = field->codegenFieldPointer();
         if (!targetPtr) {
-            std::cerr << "Error: Invalid field assignment target" << std::endl;
+            tessera::codegenError() << "Error: Invalid field assignment target" << std::endl;
             return nullptr;
         }
     }
 
     if (!targetPtr->getType()->isPointerTy()) {
-        std::cerr << "Error: Left-hand side of assignment is not assignable" << std::endl;
+        tessera::codegenError() << "Error: Left-hand side of assignment is not assignable" << std::endl;
         return nullptr;
     }
 
@@ -179,7 +179,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
     }
     rightValue = coerceValueToLLVMType(rightValue, targetType);
     if (!rightValue || !targetType || rightValue->getType() != targetType) {
-        std::cerr << "Type error: Assignment value does not match its target type" << std::endl;
+        tessera::codegenError() << "Type error: Assignment value does not match its target type" << std::endl;
         return nullptr;
     }
 
@@ -191,7 +191,7 @@ llvm::Value* AssignmentExpressionNode::codegen() {
             else if (op == "*=") rightValue = tessera::currentSession().codegen().builder.CreateFMul(oldValue, rightValue, "assign.next");
             else if (op == "/=") rightValue = tessera::currentSession().codegen().builder.CreateFDiv(oldValue, rightValue, "assign.next");
             else {
-                std::cerr << "Type error: Remainder assignment is not supported for floating-point values" << std::endl;
+                tessera::codegenError() << "Type error: Remainder assignment is not supported for floating-point values" << std::endl;
                 return nullptr;
             }
         } else if (op == "+=") rightValue = tessera::currentSession().codegen().builder.CreateAdd(oldValue, rightValue, "assign.next");

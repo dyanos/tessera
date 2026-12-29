@@ -50,7 +50,7 @@ llvm::Value* ReduceStatementNode::codegen() {
     llvm::Function* function = cg.builder.GetInsertBlock()->getParent();
 
     if (isParallel && (backend == "openmp" || backend == "gpu")) {
-        std::cerr << "Error: preduce(" << backend << ") is reserved, but parallel reduction lowering is not implemented yet" << std::endl;
+        tessera::codegenError() << "Error: preduce(" << backend << ") is reserved, but parallel reduction lowering is not implemented yet" << std::endl;
         return nullptr;
     }
 
@@ -117,7 +117,7 @@ llvm::Value* ReduceStatementNode::codegen() {
     }
 
     if (!elementType || (!sizeKnown && !runtimeLen) || arraySize < 0) {
-        std::cerr << "Error: Cannot determine array element type or size for reduce" << std::endl;
+        tessera::codegenError() << "Error: Cannot determine array element type or size for reduce" << std::endl;
         return nullptr;
     }
 
@@ -126,7 +126,7 @@ llvm::Value* ReduceStatementNode::codegen() {
     // Evaluate initial value and create accumulator
     llvm::Value* initValue = initialValue ? initialValue->codegen() : nullptr;
     if (!initValue) {
-        std::cerr << "Error: Reduce requires an initial value" << std::endl;
+        tessera::codegenError() << "Error: Reduce requires an initial value" << std::endl;
         return nullptr;
     }
 
@@ -155,7 +155,7 @@ llvm::Value* ReduceStatementNode::codegen() {
     auto initType = initialValue->getType();
     auto bodyType = body ? body->getType() : nullptr;
     if (initType && bodyType && !bodyType->equals(initType)) {
-        std::cerr << "Type error: reduce body result type must match accumulator type" << std::endl;
+        tessera::codegenError() << "Type error: reduce body result type must match accumulator type" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -184,7 +184,7 @@ llvm::Value* ReduceStatementNode::codegen() {
     // Evaluate body (should produce new accumulator value)
     llvm::Value* bodyResult = body->codegen();
     if (!bodyResult) {
-        std::cerr << "Error: reduce body evaluation failed" << std::endl;
+        tessera::codegenError() << "Error: reduce body evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -194,7 +194,7 @@ llvm::Value* ReduceStatementNode::codegen() {
         bodyResult = cg.builder.CreateLoad(initValue->getType(), bodyResult, "reduce_body_load");
     }
     if (bodyResult->getType() != initValue->getType()) {
-        std::cerr << "Type error: reduce body result type must match accumulator type" << std::endl;
+        tessera::codegenError() << "Type error: reduce body result type must match accumulator type" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }

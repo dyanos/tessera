@@ -300,7 +300,7 @@ llvm::Value* ForStatementNode::codegen() {
                 SymbolType::VARIABLE));
     }
     else {
-        std::cerr << "Error: non-range for-each loops are not yet implemented." << std::endl;
+        tessera::codegenError() << "Error: non-range for-each loops are not yet implemented." << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -316,7 +316,7 @@ llvm::Value* ForStatementNode::codegen() {
     cg.builder.SetInsertPoint(condBB);
     auto* condValue = cg.builder.CreateLoad(startValue->getType(), value_ptr, this->variable.c_str());
     if (!condValue->getType()->isIntegerTy()) {
-        std::cerr << "Type error: range bounds in for-loop must be the same integer type" << std::endl;
+        tessera::codegenError() << "Type error: range bounds in for-loop must be the same integer type" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }

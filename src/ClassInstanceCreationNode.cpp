@@ -487,7 +487,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         BasicType basicType(className);
         llvm::Type* type = cg.getLLVMType(&basicType);
         if (!type) {
-            std::cerr << "Error: Unsupported primitive type '" << className << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported primitive type '" << className << "'" << std::endl;
             return nullptr;
         }
 
@@ -555,11 +555,11 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         auto* structSymbol = dynamic_cast<StructSymbol*>(cg.symbolTable.lookup(className));
         auto* structType = structSymbol ? llvm::dyn_cast_or_null<llvm::StructType>(structSymbol->structType) : nullptr;
         if (!structType) {
-            std::cerr << "Error: built-in type '" << className << "' is unavailable" << std::endl;
+            tessera::codegenError() << "Error: built-in type '" << className << "' is unavailable" << std::endl;
             return nullptr;
         }
         if (arguments.size() != builtinFields->size()) {
-            std::cerr << "Error: new " << className << "(...) takes " << builtinFields->size() << " arguments" << std::endl;
+            tessera::codegenError() << "Error: new " << className << "(...) takes " << builtinFields->size() << " arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* aggregate = llvm::UndefValue::get(structType);
@@ -591,14 +591,14 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
 
     auto classSymbolOpt = cg.symbolTable.lookupClass(resolvedClassName);
     if (!classSymbolOpt) {
-        std::cerr << "Error: Class '" << resolvedClassName << "' not found" << std::endl;
+        tessera::codegenError() << "Error: Class '" << resolvedClassName << "' not found" << std::endl;
         return nullptr;
     }
 
     auto* classSymbol = classSymbolOpt;
     llvm::StructType* classType = llvm::dyn_cast<llvm::StructType>(classSymbol->classType);
     if (!classType) {
-        std::cerr << "Error: Unknown type about class '" << resolvedClassName << "'" << std::endl;
+        tessera::codegenError() << "Error: Unknown type about class '" << resolvedClassName << "'" << std::endl;
         return nullptr;
     }
 
@@ -623,7 +623,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
     auto initializeField = [&](const std::string& fieldName, const std::unique_ptr<Type>& fieldType, llvm::Value* value) -> bool {
         llvm::Type* targetType = getABIStorageType(fieldType.get());
         if (!targetType) {
-            std::cerr << "Error: Unsupported field type in class '" << resolvedClassName << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported field type in class '" << resolvedClassName << "'" << std::endl;
             return false;
         }
         if (!value) {
@@ -637,12 +637,12 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         value = cg.takeOwned(value, fieldType.get());
         value = coerceForStore(value, targetType);
         if (!value || value->getType() != targetType) {
-            std::cerr << "Error: Constructor value for field '" << fieldName << "' has incompatible type" << std::endl;
+            tessera::codegenError() << "Error: Constructor value for field '" << fieldName << "' has incompatible type" << std::endl;
             return false;
         }
         if (fieldIndex >= layout.indices.size() || layout.indices[fieldIndex] >= classType->getNumElements() ||
             classType->getElementType(layout.indices[fieldIndex]) != targetType) {
-            std::cerr << "Error: Field layout for '" << resolvedClassName << "' does not match initializer '" << fieldName << "'" << std::endl;
+            tessera::codegenError() << "Error: Field layout for '" << resolvedClassName << "' does not match initializer '" << fieldName << "'" << std::endl;
             return false;
         }
         llvm::Value* fieldPtr = cg.builder.CreateStructGEP(classType, instance, layout.indices[fieldIndex], fieldName + ".init");
@@ -659,7 +659,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         auto* originalClass = tmplSymbol ? dynamic_cast<ClassDeclarationNode*>(tmplSymbol->declaration.get()) : nullptr;
         if (originalClass) {
             if (arguments.size() > originalClass->constructorParams.size()) {
-                std::cerr << "Error: Too many constructor arguments for class '" << resolvedClassName << "'" << std::endl;
+                tessera::codegenError() << "Error: Too many constructor arguments for class '" << resolvedClassName << "'" << std::endl;
                 return nullptr;
             }
 
@@ -743,7 +743,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
     }
 
     if (arguments.size() != classSymbol->constructorParamOrder.size()) {
-        std::cerr << "Error: Constructor for class '" << resolvedClassName << "' expects "
+        tessera::codegenError() << "Error: Constructor for class '" << resolvedClassName << "' expects "
                   << classSymbol->constructorParamOrder.size() << " argument(s), got "
                   << arguments.size() << std::endl;
         return nullptr;
@@ -762,7 +762,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
         const std::string& paramName = classSymbol->constructorParamOrder[i];
         auto paramIt = classSymbol->constructorParams.find(paramName);
         if (paramIt == classSymbol->constructorParams.end() || !paramIt->second || !paramIt->second->type) {
-            std::cerr << "Error: Missing constructor parameter metadata for '" << paramName << "'" << std::endl;
+            tessera::codegenError() << "Error: Missing constructor parameter metadata for '" << paramName << "'" << std::endl;
             return failInitialization();
         }
 
@@ -784,7 +784,7 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
     // overflowing the stack. The guard sits after the constructor-argument loop above so a
     // legitimate same-class argument (`new A(new A(5))`) is not caught.
     if (cg.classesUnderConstruction.count(resolvedClassName)) {
-        std::cerr << "Error: class '" << resolvedClassName
+        tessera::codegenError() << "Error: class '" << resolvedClassName
                   << "' eagerly constructs its own type in a field initializer (infinite "
                      "construction); reference or nullable fields are not yet supported" << std::endl;
         if (instance && llvm::isa<llvm::CallInst>(instance)) cg.builder.CreateCall(cg.freeFunction, { instance });
@@ -800,14 +800,14 @@ llvm::Value* ClassInstanceCreationNode::codegen() {
     for (const auto& fieldName : classSymbol->fieldOrder) {
         auto fieldIt = classSymbol->fields.find(fieldName);
         if (fieldIt == classSymbol->fields.end() || !fieldIt->second || !fieldIt->second->type) {
-            std::cerr << "Error: Missing field metadata for '" << fieldName << "'" << std::endl;
+            tessera::codegenError() << "Error: Missing field metadata for '" << fieldName << "'" << std::endl;
             return failInitialization();
         }
 
         auto initIt = classSymbol->fieldInitializers.find(fieldName);
         ASTNode* initializer = initIt != classSymbol->fieldInitializers.end() ? initIt->second.get() : nullptr;
         if (!initializer) {
-            std::cerr << "Error: Field '" << fieldName << "' in class '" << resolvedClassName
+            tessera::codegenError() << "Error: Field '" << fieldName << "' in class '" << resolvedClassName
                       << "' is not initialized" << std::endl;
             return failInitialization();
         }

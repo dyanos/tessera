@@ -329,7 +329,7 @@ llvm::Value* MethodCallNode::codegen() {
                 function = cg.module->getFunction("_" + methodName);
             }
             if (!funcType || !function) {
-                std::cerr << "Error: Invalid namespaced function '" << qualifiedName << "'" << std::endl;
+                tessera::codegenError() << "Error: Invalid namespaced function '" << qualifiedName << "'" << std::endl;
                 return nullptr;
             }
 
@@ -342,7 +342,7 @@ llvm::Value* MethodCallNode::codegen() {
                 if (functionSymbol && i < funcType->parameterTypes.size()) {
                     if (argTypes[i] && !argTypes[i]->equals(funcType->parameterTypes[i]) &&
                         !argTypes[i]->isSubtypeOf(funcType->parameterTypes[i])) {
-                        std::cerr << "Type error: Argument type mismatch in method call '" << methodName << "'" << std::endl;
+                        tessera::codegenError() << "Type error: Argument type mismatch in method call '" << methodName << "'" << std::endl;
                         return nullptr;
                     }
                 }
@@ -460,17 +460,17 @@ llvm::Value* MethodCallNode::codegen() {
             if (methodName == "split") cg.registerOwnedTemporary(result, cg.arrayDropFunction(getType().get()));
             return result;
         }
-        std::cerr << "Error: String method '" << methodName << "' not found" << std::endl;
+        tessera::codegenError() << "Error: String method '" << methodName << "' not found" << std::endl;
         return nullptr;
     }
     if (!objectType || objectType->getKind() != Type::Kind::CLASS) {
-        std::cerr << "Error: Method call on non-class type" << std::endl;
+        tessera::codegenError() << "Error: Method call on non-class type" << std::endl;
         return nullptr;
     }
 
     auto symbol = cg.symbolTable.lookupClass(objectType->getName());
     if (!symbol) {
-        std::cerr << "Error: Undefined class type '" << objectType->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Undefined class type '" << objectType->getName() << "'" << std::endl;
         return nullptr;
     }
 
@@ -485,7 +485,7 @@ llvm::Value* MethodCallNode::codegen() {
 
     auto methodSymbolOpt = cg.symbolTable.lookupMethod(*classSymbol, methodName, callArgTypes);
     if (!methodSymbolOpt) {
-        std::cerr << "Error: Method '" << methodName << "' not found in class '" << objectType->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Method '" << methodName << "' not found in class '" << objectType->getName() << "'" << std::endl;
         return nullptr;
     }
 
@@ -496,14 +496,14 @@ llvm::Value* MethodCallNode::codegen() {
     if (!function) {
         auto symbol = cg.symbolTable.lookupClass(objectType->getName());
         if (!symbol) {
-            std::cerr << "Error: Undefined class type '" << objectType->getName() << "'" << std::endl;
+            tessera::codegenError() << "Error: Undefined class type '" << objectType->getName() << "'" << std::endl;
             return nullptr;
         }
 
         ClassSymbol* classSymbol = symbol;
         std::string storageKey = methodStorageKey(methodName, callArgTypes);
         if (classSymbol->methodBodies.find(storageKey) == classSymbol->methodBodies.end()) {
-            std::cerr << "Error: Method '" << methodName << "' not found in class '" << objectType->getName() << "'" << std::endl;
+            tessera::codegenError() << "Error: Method '" << methodName << "' not found in class '" << objectType->getName() << "'" << std::endl;
             return nullptr;
         }
 
@@ -515,7 +515,7 @@ llvm::Value* MethodCallNode::codegen() {
     }
 
     if (!funcType || !function) {
-        std::cerr << "Error: Invalid method '" << methodName << "' in class '" << objectType->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Invalid method '" << methodName << "' in class '" << objectType->getName() << "'" << std::endl;
         return nullptr;
     }
 
@@ -534,7 +534,7 @@ llvm::Value* MethodCallNode::codegen() {
     argValues.push_back(objectValue);
 
     if (arguments.size() + 1 != funcType->parameterTypes.size()) {
-        std::cerr << "Error: Argument count mismatch in method call '" << methodName << "'" << std::endl;
+        tessera::codegenError() << "Error: Argument count mismatch in method call '" << methodName << "'" << std::endl;
         return nullptr;
     }
 
@@ -548,7 +548,7 @@ llvm::Value* MethodCallNode::codegen() {
         if (!argType || (!argType->equals(funcType->parameterTypes[i + 1]) && !argType->isSubtypeOf(funcType->parameterTypes[i + 1]))) {
             // Overload resolution allows numeric widening (Int -> Long/Double, ...); convert the value.
             if (!argType || !isNumericWidening(*argType, *funcType->parameterTypes[i + 1])) {
-                std::cerr << "Type error: Argument type mismatch in method call '" << methodName << "'" << std::endl;
+                tessera::codegenError() << "Type error: Argument type mismatch in method call '" << methodName << "'" << std::endl;
                 return nullptr;
             }
         }

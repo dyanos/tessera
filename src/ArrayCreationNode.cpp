@@ -14,7 +14,7 @@ llvm::Value* ArrayCreationNode::codegen() {
     // 요소 타입의 LLVM 타입 가져오기
     llvm::Type* elementType = tessera::currentSession().codegen().getLLVMType(arrayType->typeArguments[0].get());
     if (!elementType) {
-        std::cerr << "Error: Invalid array element type" << std::endl;
+        tessera::codegenError() << "Error: Invalid array element type" << std::endl;
         return nullptr;
     }
 

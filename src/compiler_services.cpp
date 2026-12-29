@@ -25,7 +25,6 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
-#include <streambuf>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/FileSystem.h>
@@ -54,46 +53,6 @@ SourceLocation sourceLocationOf(int expandedLine) {
 }
 
 namespace tessera::passes {
-
-class ErrorLineCounter : public std::streambuf {
-public:
-    explicit ErrorLineCounter(std::ostream& stream) : stream(stream), target(stream.rdbuf()) { stream.rdbuf(this); }
-    ~ErrorLineCounter() override { stream.rdbuf(target); }
-    int count() const { return errors; }
-
-protected:
-    int overflow(int c) override {
-        if (c == traits_type::eof()) return traits_type::not_eof(c);
-        track(static_cast<char>(c));
-        return target->sputc(static_cast<char>(c));
-    }
-    std::streamsize xsputn(const char* text, std::streamsize size) override {
-        for (std::streamsize i = 0; i < size; ++i) track(text[i]);
-        return target->sputn(text, size);
-    }
-    int sync() override { return target->pubsync(); }
-
-private:
-    void track(char c) {
-        if (c == '\n') {
-            line.clear();
-            counted = false;
-            return;
-        }
-        if (counted || line.size() >= 16) return;
-        line.push_back(c);
-        if (line == "Error" || line == "Type error") {
-            ++errors;
-            counted = true;
-        }
-    }
-
-    std::ostream& stream;
-    std::streambuf* target;
-    std::string line;
-    bool counted = false;
-    int errors = 0;
-};
 
 llvm::Value* coerceReturnToInt32(llvm::IRBuilder<>& builder, llvm::Value* value) {
     if (!value) {
@@ -840,15 +799,11 @@ bool verifyIR(CodeGenerator& codeGen) {
 }
 
 bool generateIR(ASTNode* ast) {
-    tessera::currentSession().codegen().generatingCode = true;
-    {
-        ErrorLineCounter codegenErrors(std::cerr);
-        ast->codegen();
-        tessera::currentSession().codegen().errorCount = std::max(tessera::currentSession().codegen().errorCount, codegenErrors.count());
-    }
-    if (tessera::currentSession().codegen().errorCount > 0) {
-        std::cerr << "Code generation found " << tessera::currentSession().codegen().errorCount
-                  << " error(s)." << std::endl;
+    auto& cg = currentSession().codegen();
+    cg.generatingCode = true;
+    ast->codegen();
+    if (cg.errorCount) {
+        std::cerr << "Code generation found " << cg.errorCount << " error(s)." << std::endl;
         return false;
     }
     return true;

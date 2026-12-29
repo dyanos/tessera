@@ -26,7 +26,7 @@ llvm::Value* DestructuringAssignmentNode::codegen() {
     }
     auto* structType = llvm::dyn_cast<llvm::StructType>(tupleValue->getType());
     if (!structType) {
-        std::cerr << "Error: right-hand side of a destructuring assignment is not a tuple" << std::endl;
+        tessera::codegenError() << "Error: right-hand side of a destructuring assignment is not a tuple" << std::endl;
         return nullptr;
     }
 

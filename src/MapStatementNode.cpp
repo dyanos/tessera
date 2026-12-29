@@ -147,7 +147,7 @@ llvm::Value* MapStatementNode::codegen() {
     }
 
     if (!elementType || !arrayPtr->getType()->isPointerTy() || arraySize < 0) {
-        std::cerr << "Error: Cannot determine array element type or size for map" << std::endl;
+        tessera::codegenError() << "Error: Cannot determine array element type or size for map" << std::endl;
         return nullptr;
     }
 
@@ -170,7 +170,7 @@ llvm::Value* MapStatementNode::codegen() {
     auto bodyType = body->getType();
     llvm::Type* resultElementType = bodyType ? cg.getLLVMType(bodyType.get()) : nullptr;
     if (!resultElementType) {
-        std::cerr << "Type error: Cannot determine map result element type" << std::endl;
+        tessera::codegenError() << "Type error: Cannot determine map result element type" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -215,7 +215,7 @@ llvm::Value* MapStatementNode::codegen() {
     llvm::Value* bodyResult = body->codegen();
     if (method && !bodyResult) cg.exitTemporaryFrame();
     if (!bodyResult) {
-        std::cerr << "Error: map body evaluation failed" << std::endl;
+        tessera::codegenError() << "Error: map body evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -233,7 +233,7 @@ llvm::Value* MapStatementNode::codegen() {
         bodyResult = cg.builder.CreateLoad(resultElementType, bodyResult, "map_body_load");
     }
     if (bodyResult->getType() != resultElementType) {
-        std::cerr << "Type error: map body result type mismatch" << std::endl;
+        tessera::codegenError() << "Type error: map body result type mismatch" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }

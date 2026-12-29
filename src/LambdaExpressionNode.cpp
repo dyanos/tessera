@@ -320,7 +320,7 @@ llvm::Value* LambdaExpressionNode::codegen() {
         auto paramType = usableLambdaType(arg ? arg->getType() : nullptr);
         auto* argType = getABIStorageType(paramType.get());
         if (!argType) {
-            std::cerr << "Error: Invalid lambda parameter type" << std::endl;
+            tessera::codegenError() << "Error: Invalid lambda parameter type" << std::endl;
             return nullptr;
         }
         paramTypes.push_back(argType);

@@ -65,7 +65,7 @@ llvm::Value* ArrayCreationExpressionNode::codegen() {
     // 클래스 심볼 찾기
     auto classSymbolOpt = tessera::currentSession().codegen().symbolTable.lookupClass(typeName);
     if (!classSymbolOpt) {
-        std::cerr << "Error: Class '" << typeName << "' not found" << std::endl;
+        tessera::codegenError() << "Error: Class '" << typeName << "' not found" << std::endl;
         return nullptr;
     }
 

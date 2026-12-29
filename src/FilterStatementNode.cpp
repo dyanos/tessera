@@ -83,7 +83,7 @@ static llvm::Value* emitFilter(ASTNode& source, ASTNode& predicate, const std::s
     }
 
     if (!elementType || (!method && !sizeKnown) || arraySize < 0) {
-        std::cerr << "Error: Cannot determine array element type or size for filter" << std::endl;
+        tessera::codegenError() << "Error: Cannot determine array element type or size for filter" << std::endl;
         return nullptr;
     }
 
@@ -139,7 +139,7 @@ static llvm::Value* emitFilter(ASTNode& source, ASTNode& predicate, const std::s
     llvm::Value* predResult = predicate.codegen();
     if (method) cg.exitTemporaryFrame();
     if (!predResult) {
-        std::cerr << "Error: filter predicate evaluation failed" << std::endl;
+        tessera::codegenError() << "Error: filter predicate evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -155,7 +155,7 @@ static llvm::Value* emitFilter(ASTNode& source, ASTNode& predicate, const std::s
                 predResult, llvm::ConstantFP::get(predResult->getType(), 0.0), "pred");
         }
         else {
-            std::cerr << "Type error: filter predicate must be numeric or boolean" << std::endl;
+            tessera::codegenError() << "Type error: filter predicate must be numeric or boolean" << std::endl;
             cg.symbolTable.exitScope();
             return nullptr;
         }

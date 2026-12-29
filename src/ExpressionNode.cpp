@@ -29,7 +29,7 @@ llvm::Value* ExpressionNode::codegen() {
         return llvm::ConstantInt::get(tessera::currentSession().codegen().context, llvm::APInt(32, std::stoi(value)));
     }
 
-    std::cerr << "Undefined variable or invalid expression: " << value << std::endl;
+    tessera::codegenError() << "Undefined variable or invalid expression: " << value << std::endl;
     return nullptr;
 }
 

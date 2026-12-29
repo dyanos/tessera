@@ -11,7 +11,7 @@ void CallExpressionNode::accept(ASTVisitor& visitor) {
 
 llvm::Value* CallExpressionNode::codegen() {
 	if (!callee) {
-		std::cerr << "Error: Missing callee in call expression" << std::endl;
+		tessera::codegenError() << "Error: Missing callee in call expression" << std::endl;
 		return nullptr;
 	}
 
@@ -29,7 +29,7 @@ llvm::Value* CallExpressionNode::codegen() {
 
 	llvm::Function* function = tessera::currentSession().codegen().module->getFunction(name);
 	if (!function) {
-		std::cerr << "Function not found: " << name << std::endl;
+		tessera::codegenError() << "Function not found: " << name << std::endl;
 		return nullptr;
 	}
 
@@ -43,7 +43,7 @@ llvm::Value* CallExpressionNode::codegen() {
 	}
 
 	if (!function->isVarArg() && args.size() != function->arg_size()) {
-		std::cerr << "Error: argument count mismatch for '" << name << "'" << std::endl;
+		tessera::codegenError() << "Error: argument count mismatch for '" << name << "'" << std::endl;
 		return nullptr;
 	}
 
@@ -69,13 +69,13 @@ std::unique_ptr<Type> CallExpressionNode::getType() {
 		name = id->value;
 	}
 	else {
-		std::cerr << "Error: Unsupported callee in call expression type resolution" << std::endl;
+		tessera::codegenError() << "Error: Unsupported callee in call expression type resolution" << std::endl;
 		return std::make_unique<UnknownType>();
 	}
 
 	llvm::Function* function = tessera::currentSession().codegen().module->getFunction(name);
 	if (!function) {
-		std::cerr << "Function not found: " << name << std::endl;
+		tessera::codegenError() << "Function not found: " << name << std::endl;
 		return std::make_unique<UnknownType>();
 	}
 

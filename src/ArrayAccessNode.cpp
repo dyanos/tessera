@@ -142,7 +142,7 @@ llvm::Value* ArrayAccessNode::codegen() {
     std::unique_ptr<Type> currentType = stripBorrow(array->getType());
     for (auto* spec : specs) {
         if (!spec || spec->isSlice) {
-            std::cerr << "Error: Slice syntax is only supported for Tensor values" << std::endl;
+            tessera::codegenError() << "Error: Slice syntax is only supported for Tensor values" << std::endl;
             return nullptr;
         }
 
@@ -169,7 +169,7 @@ llvm::Value* ArrayAccessNode::codegen() {
             ? static_cast<llvm::Type*>(llvm::PointerType::getUnqual(cg.context))
             : getABIStorageType(elementTypeInfo.get());
         if (!elementType) {
-            std::cerr << "Error: Invalid array element type" << std::endl;
+            tessera::codegenError() << "Error: Invalid array element type" << std::endl;
             return nullptr;
         }
 
@@ -186,12 +186,12 @@ llvm::Value* ArrayAccessNode::codegenSliceAssign(llvm::Value* rhs, const Type* r
     if (!array || !rhs) return nullptr;
     auto arrayType = stripBorrow(array->getType());
     if (!arrayType || !TensorRuntime::isTensorTypeName(arrayType->getName())) {
-        std::cerr << "Error: slice assignment is only supported for Tensor values" << std::endl;
+        tessera::codegenError() << "Error: slice assignment is only supported for Tensor values" << std::endl;
         return nullptr;
     }
     // Single-axis section: `t[:]`, `t[i:j]`, `t[i:j:k]`. Multi-axis section assignment is not supported.
     if (indices.size() != 1 || !indices[0] || !indices[0]->isSlice) {
-        std::cerr << "Error: only a single-axis tensor section can be assigned" << std::endl;
+        tessera::codegenError() << "Error: only a single-axis tensor section can be assigned" << std::endl;
         return nullptr;
     }
     ArrayIndexSpec* spec = indices[0].get();

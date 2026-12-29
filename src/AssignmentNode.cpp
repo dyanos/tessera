@@ -16,13 +16,13 @@ llvm::Value* AssignmentNode::codegen() {
     // 오른쪽 값은 변수이거나 메서드 호출 결과이어야 한다.
     auto symbolOpt = tessera::currentSession().codegen().symbolTable.lookup(name);
     if (!symbolOpt) {
-        std::cerr << "Undefined variable: " << name << std::endl;
+        tessera::codegenError() << "Undefined variable: " << name << std::endl;
         return nullptr;
     }
 
     auto* symbol = symbolOpt;
     if (!symbol->isMutable) {
-        std::cerr << "Cannot assign to immutable variable: " << name << std::endl;
+        tessera::codegenError() << "Cannot assign to immutable variable: " << name << std::endl;
         return nullptr;
     }
 
@@ -35,7 +35,7 @@ llvm::Value* AssignmentNode::codegen() {
         llvm::Type* targetType = tessera::currentSession().codegen().getLLVMType(symbol->type.get());
         exprValue = coerceValueToLLVMType(exprValue, targetType);
         if (!exprValue || exprValue->getType() != targetType) {
-            std::cerr << "Type error: Assignment value does not match struct variable '" << name << "'" << std::endl;
+            tessera::codegenError() << "Type error: Assignment value does not match struct variable '" << name << "'" << std::endl;
             return nullptr;
         }
     }

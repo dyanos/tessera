@@ -280,7 +280,7 @@ llvm::Value* codegenOutlinedParallelPMap(
     std::set<std::string> capturedWrites;
     collectPMapCaptures(node.body.get(), node.variable, {}, captureNames, seenCaptures, capturedWrites);
     if (!capturedWrites.empty()) {
-        std::cerr << "Error: pmap(openmp) does not allow writes to captured variable '"
+        tessera::codegenError() << "Error: pmap(openmp) does not allow writes to captured variable '"
                   << *capturedWrites.begin() << "'" << std::endl;
         return nullptr;
     }
@@ -295,7 +295,7 @@ llvm::Value* codegenOutlinedParallelPMap(
         llvm::Type* captureType = cg.getLLVMType(symbol->type.get());
         llvm::Value* captureValue = loadCapturedValue(cg, symbol, captureType, name);
         if (!captureType || !captureValue || captureValue->getType() != captureType) {
-            std::cerr << "Error: unsupported pmap(openmp) capture '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: unsupported pmap(openmp) capture '" << name << "'" << std::endl;
             return nullptr;
         }
         captures.push_back(PMapCapture{ name, symbol->type->clone(), captureType, captureValue });
@@ -376,7 +376,7 @@ llvm::Value* codegenOutlinedParallelPMap(
         bodyResult = cg.builder.CreateLoad(resultElementType, bodyResult, "pmap.cb.body.load");
     }
     if (bodyResult->getType() != resultElementType) {
-        std::cerr << "Type error: pmap body result type mismatch" << std::endl;
+        tessera::codegenError() << "Type error: pmap body result type mismatch" << std::endl;
         cg.builder.CreateRetVoid();
         cg.builder.restoreIP(savedIP);
         return nullptr;
@@ -455,7 +455,7 @@ llvm::Value* PMapStatementNode::codegen() {
     }
 
     if (!elementType || !sizeKnown || arraySize < 0) {
-        std::cerr << "Error: Cannot determine array element type or size for pmap" << std::endl;
+        tessera::codegenError() << "Error: Cannot determine array element type or size for pmap" << std::endl;
         return nullptr;
     }
 
@@ -468,7 +468,7 @@ llvm::Value* PMapStatementNode::codegen() {
     llvm::Type* resultElementType = bodyType ? cg.getLLVMType(bodyType.get()) : nullptr;
     cg.symbolTable.exitScope();
     if (!resultElementType) {
-        std::cerr << "Type error: Cannot determine pmap result element type" << std::endl;
+        tessera::codegenError() << "Type error: Cannot determine pmap result element type" << std::endl;
         return nullptr;
     }
 
@@ -514,7 +514,7 @@ llvm::Value* PMapStatementNode::codegen() {
     // Evaluate body
     llvm::Value* bodyResult = body->codegen();
     if (!bodyResult) {
-        std::cerr << "Error: pmap body evaluation failed" << std::endl;
+        tessera::codegenError() << "Error: pmap body evaluation failed" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }
@@ -524,7 +524,7 @@ llvm::Value* PMapStatementNode::codegen() {
         bodyResult = cg.builder.CreateLoad(resultElementType, bodyResult, "pmap_body_load");
     }
     if (bodyResult->getType() != resultElementType) {
-        std::cerr << "Type error: pmap body result type mismatch" << std::endl;
+        tessera::codegenError() << "Type error: pmap body result type mismatch" << std::endl;
         cg.symbolTable.exitScope();
         return nullptr;
     }

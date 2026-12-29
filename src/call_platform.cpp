@@ -95,7 +95,7 @@ llvm::Value* codegenNativeIOCall(
     }
 
     if (!argValues.empty()) {
-        std::cerr << "Error: Native input function '" << functionName << "' does not take arguments" << std::endl;
+        tessera::codegenError() << "Error: Native input function '" << functionName << "' does not take arguments" << std::endl;
         return nullptr;
     }
 
@@ -126,18 +126,19 @@ llvm::Value* codegenRuntimeCall(
     using Result = call_resolution::RuntimeCall::Result;
     const auto count = call.parameters.size();
     if (argValues.size() != count) {
-        std::cerr << "Error: " << functionName;
+        auto& error = tessera::codegenError();
+        error << "Error: " << functionName;
         if (call.display) {
-            std::cerr << "(" << call.display << ") ";
-            if (count == 0) std::cerr << "does not take arguments";
-            else if (count == 1) std::cerr << "requires one argument";
-            else if (count == 2) std::cerr << "requires two arguments";
-            else if (count == 3) std::cerr << "requires three arguments";
-            else std::cerr << "requires " << count << " arguments";
+            error << "(" << call.display << ") ";
+            if (count == 0) error << "does not take arguments";
+            else if (count == 1) error << "requires one argument";
+            else if (count == 2) error << "requires two arguments";
+            else if (count == 3) error << "requires three arguments";
+            else error << "requires " << count << " arguments";
         } else {
-            std::cerr << " requires " << count << " argument(s)";
+            error << " requires " << count << " argument(s)";
         }
-        std::cerr << std::endl;
+        error << std::endl;
         return nullptr;
     }
 
@@ -195,7 +196,7 @@ llvm::Value* codegenNativeMicrothreadCall(
     auto* opaquePtr = llvm::PointerType::getUnqual(cg.context);
     auto requireArgCount = [&](size_t count) {
         if (argValues.size() == count) return true;
-        std::cerr << "Error: " << functionName << "() requires " << count << " argument(s)" << std::endl;
+        tessera::codegenError() << "Error: " << functionName << "() requires " << count << " argument(s)" << std::endl;
         return false;
     };
     auto asPid = [&](llvm::Value* value) {
@@ -209,7 +210,7 @@ llvm::Value* codegenNativeMicrothreadCall(
         if (!requireArgCount(1)) return nullptr;
         llvm::Value* closure = argValues[0];
         if (!closure || !closure->getType()->isPointerTy()) {
-            std::cerr << "Error: " << functionName << "() expects a zero-argument lambda or function" << std::endl;
+            tessera::codegenError() << "Error: " << functionName << "() expects a zero-argument lambda or function" << std::endl;
             return nullptr;
         }
         // Closures are { code, env }. The runtime copies `envSize` bytes of the environment so the
@@ -344,7 +345,7 @@ llvm::Value* codegenNativeDynamicLibraryCall(
 
     auto requireArgCount = [&](size_t expected) -> bool {
         if (argValues.size() == expected) return true;
-        std::cerr << "Error: " << functionName << " requires " << expected << " argument(s)" << std::endl;
+        tessera::codegenError() << "Error: " << functionName << " requires " << expected << " argument(s)" << std::endl;
         return false;
     };
 

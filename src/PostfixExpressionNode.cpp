@@ -13,7 +13,7 @@ void PostfixExpressionNode::accept(ASTVisitor& visitor) {
 llvm::Value* PostfixExpressionNode::codegen() {
     llvm::Value* value = expression->codegen();
     if (!value) {
-        std::cerr << "Error: Unary expression failed" << std::endl;
+        tessera::codegenError() << "Error: Unary expression failed" << std::endl;
         return nullptr;
     }
 
@@ -43,17 +43,17 @@ llvm::Value* PostfixExpressionNode::codegen() {
                     return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
-                    std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
+                    tessera::codegenError() << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
                     return nullptr;
                 }
             }
             else {
-                std::cerr << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
+                tessera::codegenError() << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+            tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
             return nullptr;
         }
     }
@@ -83,22 +83,22 @@ llvm::Value* PostfixExpressionNode::codegen() {
                     return tessera::currentSession().codegen().builder.CreateCall(llvm::FunctionCallee(method->function), args, "inc");
                 }
                 else {
-                    std::cerr << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
+                    tessera::codegenError() << "Error: '++' operator not defined for class " << classType->getName().str() << std::endl;
                     return nullptr;
                 }
             }
             else {
-                std::cerr << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
+                tessera::codegenError() << "Error: Class symbol not found for type " << classType->getName().str() << std::endl;
                 return nullptr;
             }
         }
         else {
-            std::cerr << "Error: Increment operator not applicable to type" << std::endl;
+            tessera::codegenError() << "Error: Increment operator not applicable to type" << std::endl;
             return nullptr;
         }
     }
     else {
-        std::cerr << "Unsupported unary operator: " << op << std::endl;
+        tessera::codegenError() << "Unsupported unary operator: " << op << std::endl;
     }
 
     return nullptr;

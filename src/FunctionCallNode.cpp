@@ -98,7 +98,7 @@ llvm::Value* codegenNativeScalarMathCall(
     }
     auto callUnaryRuntime = [&](const std::string& runtimeName) -> llvm::Value* {
         if (argValues.size() != 1) {
-            std::cerr << "Error: Math function '" << functionName << "' requires one argument" << std::endl;
+            tessera::codegenError() << "Error: Math function '" << functionName << "' requires one argument" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -108,7 +108,7 @@ llvm::Value* codegenNativeScalarMathCall(
     };
     auto callBinaryRuntime = [&](const std::string& runtimeName) -> llvm::Value* {
         if (argValues.size() != 2) {
-            std::cerr << "Error: Math function '" << functionName << "' requires two arguments" << std::endl;
+            tessera::codegenError() << "Error: Math function '" << functionName << "' requires two arguments" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -146,7 +146,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "approxEq") {
         if (argValues.size() != 3) {
-            std::cerr << "Error: approxEq(a, b, eps) requires three arguments" << std::endl;
+            tessera::codegenError() << "Error: approxEq(a, b, eps) requires three arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* diff = cg.builder.CreateFSub(
@@ -162,7 +162,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "clamp") {
         if (argValues.size() != 3) {
-            std::cerr << "Error: clamp(value, min, max) requires three arguments" << std::endl;
+            tessera::codegenError() << "Error: clamp(value, min, max) requires three arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* value = coerceMathValueToDouble(cg, argValues[0]);
@@ -174,7 +174,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "between") {
         if (argValues.size() != 3) {
-            std::cerr << "Error: between(value, min, max) requires three arguments" << std::endl;
+            tessera::codegenError() << "Error: between(value, min, max) requires three arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* value = coerceMathValueToDouble(cg, argValues[0]);
@@ -188,7 +188,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "emptySet") {
         if (!argValues.empty()) {
-            std::cerr << "Error: emptySet() does not take arguments" << std::endl;
+            tessera::codegenError() << "Error: emptySet() does not take arguments" << std::endl;
             return nullptr;
         }
         return llvm::ConstantInt::get(i64Ty, 0);
@@ -196,7 +196,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "singleton") {
         if (argValues.size() != 1) {
-            std::cerr << "Error: singleton(value) requires one argument" << std::endl;
+            tessera::codegenError() << "Error: singleton(value) requires one argument" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateShl(llvm::ConstantInt::get(i64Ty, 1), coerceMathValueToI64(cg, argValues[0]), "set.singleton");
@@ -204,7 +204,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "cardinality") {
         if (argValues.size() != 1) {
-            std::cerr << "Error: cardinality(set) requires one argument" << std::endl;
+            tessera::codegenError() << "Error: cardinality(set) requires one argument" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -215,7 +215,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "disjoint") {
         if (argValues.size() != 2) {
-            std::cerr << "Error: disjoint(a, b) requires two arguments" << std::endl;
+            tessera::codegenError() << "Error: disjoint(a, b) requires two arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* overlap = cg.builder.CreateAnd(coerceMathValueToI64(cg, argValues[0]), coerceMathValueToI64(cg, argValues[1]), "set.overlap");
@@ -224,7 +224,7 @@ llvm::Value* codegenNativeScalarMathCall(
 
     if (functionName == "complement") {
         if (argValues.size() != 2) {
-            std::cerr << "Error: complement(set, universe) requires two arguments" << std::endl;
+            tessera::codegenError() << "Error: complement(set, universe) requires two arguments" << std::endl;
             return nullptr;
         }
         llvm::Value* setValue = coerceMathValueToI64(cg, argValues[0]);
@@ -235,13 +235,13 @@ llvm::Value* codegenNativeScalarMathCall(
     if (functionName == "log") {
         if (argValues.size() == 1) return callUnaryRuntime("csec_math_log");
         if (argValues.size() == 2) return callBinaryRuntime("csec_math_log_base");
-        std::cerr << "Error: Math function 'log' requires one or two arguments" << std::endl;
+        tessera::codegenError() << "Error: Math function 'log' requires one or two arguments" << std::endl;
         return nullptr;
     }
 
     if (functionName == "min" || functionName == "max" || functionName == "gcd") {
         if (argValues.empty() || (functionName == "gcd" && argValues.size() < 2)) {
-            std::cerr << "Error: Math function '" << functionName << "' has too few arguments" << std::endl;
+            tessera::codegenError() << "Error: Math function '" << functionName << "' has too few arguments" << std::endl;
             return nullptr;
         }
         std::string runtimeName = functionName == "min" ? "csec_math_min" :
@@ -274,7 +274,7 @@ llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const 
 
     if (functionName == "mdSimulate") {
         if (argValues.size() != 5) {
-            std::cerr << "Error: mdSimulate(atomCount, bondCount, steps, dt, temperature) requires five arguments" << std::endl;
+            tessera::codegenError() << "Error: mdSimulate(atomCount, bondCount, steps, dt, temperature) requires five arguments" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -291,7 +291,7 @@ llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const 
 
     if (functionName == "cfdSimulate") {
         if (argValues.size() != 6) {
-            std::cerr << "Error: cfdSimulate(width, height, steps, dt, viscosity, velocity) requires six arguments" << std::endl;
+            tessera::codegenError() << "Error: cfdSimulate(width, height, steps, dt, viscosity, velocity) requires six arguments" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -309,7 +309,7 @@ llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const 
 
     if (functionName == "proteinMcmc") {
         if (argValues.size() != 3) {
-            std::cerr << "Error: proteinMcmc(residueCount, steps, temperature) requires three arguments" << std::endl;
+            tessera::codegenError() << "Error: proteinMcmc(residueCount, steps, temperature) requires three arguments" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -324,7 +324,7 @@ llvm::Value* codegenNativeSimulationCall(const std::string& functionName, const 
 
     if (functionName == "blackHoleMerge") {
         if (argValues.size() != 6) {
-            std::cerr << "Error: blackHoleMerge(mass1, mass2, separation, relativeVelocity, steps, dt) requires six arguments" << std::endl;
+            tessera::codegenError() << "Error: blackHoleMerge(mass1, mass2, separation, relativeVelocity, steps, dt) requires six arguments" << std::endl;
             return nullptr;
         }
         return cg.builder.CreateCall(
@@ -360,7 +360,7 @@ llvm::Value* codegenBuiltinOdeCall(const std::string& functionName, const std::v
     };
     if (functionName == "numericDerivative") {
         if (argValues.size() != 3) {
-            std::cerr << "Error: numericDerivative(f, order, x) requires three arguments" << std::endl;
+            tessera::codegenError() << "Error: numericDerivative(f, order, x) requires three arguments" << std::endl;
             return nullptr;
         }
 
@@ -395,7 +395,7 @@ llvm::Value* codegenBuiltinOdeCall(const std::string& functionName, const std::v
 
     if (functionName == "integral") {
         if (argValues.size() != 3 && argValues.size() != 4) {
-            std::cerr << "Error: integral(f, a, b[, steps]) requires three or four arguments" << std::endl;
+            tessera::codegenError() << "Error: integral(f, a, b[, steps]) requires three or four arguments" << std::endl;
             return nullptr;
         }
 
@@ -454,7 +454,7 @@ llvm::Value* codegenBuiltinOdeCall(const std::string& functionName, const std::v
         return nullptr;
     }
     if (argValues.size() != 5) {
-        std::cerr << "Error: odeEuler(f, t0, y0, h, steps) requires five arguments" << std::endl;
+        tessera::codegenError() << "Error: odeEuler(f, t0, y0, h, steps) requires five arguments" << std::endl;
         return nullptr;
     }
 
@@ -943,7 +943,7 @@ llvm::Value* FunctionCallNode::codegen() {
 
     if (functionName == "__token_matches") {
         if (argValues.size() != 4) {
-            std::cerr << "Error: internal token matcher requires four arguments" << std::endl;
+            tessera::codegenError() << "Error: internal token matcher requires four arguments" << std::endl;
             return nullptr;
         }
         auto* i8Ty = llvm::Type::getInt8Ty(cg.context);
@@ -973,7 +973,7 @@ llvm::Value* FunctionCallNode::codegen() {
             cg.emitOwnedValueDrop(argValues[0], argTypes[0].get());
         }
         else {
-            std::cerr << "Error: free() expects a heap pointer argument" << std::endl;
+            tessera::codegenError() << "Error: free() expects a heap pointer argument" << std::endl;
         }
         return llvm::ConstantInt::get(llvm::Type::getInt32Ty(cg.context), 0);
     }
@@ -993,7 +993,7 @@ llvm::Value* FunctionCallNode::codegen() {
         llvm::Type* payloadType = (boxType && boxType->baseType)
             ? cg.getLLVMType(boxType->baseType.get()) : nullptr;
         if (!payloadType || !argValues[0]->getType()->isPointerTy()) {
-            std::cerr << "Error: clone() expects an owned 'box T' value" << std::endl;
+            tessera::codegenError() << "Error: clone() expects an owned 'box T' value" << std::endl;
             return argValues.empty() ? nullptr : argValues[0];
         }
         const llvm::DataLayout& dl = cg.module->getDataLayout();
@@ -1012,7 +1012,7 @@ llvm::Value* FunctionCallNode::codegen() {
     // it with `.clone()` (retain); it is released at each owner's scope exit and freed at zero.
     if (functionName == "Shared") {
         if (argValues.empty()) {
-            std::cerr << "Error: Shared() expects one value" << std::endl;
+            tessera::codegenError() << "Error: Shared() expects one value" << std::endl;
             return nullptr;
         }
         llvm::Value* payload = argValues[0];
@@ -1045,7 +1045,7 @@ llvm::Value* FunctionCallNode::codegen() {
     // not keep the payload alive) and returns the same block pointer as a Weak<T> value.
     if (functionName == "Weak") {
         if (argValues.empty() || !argValues[0]->getType()->isPointerTy()) {
-            std::cerr << "Error: Weak() expects a Shared value" << std::endl;
+            tessera::codegenError() << "Error: Weak() expects a Shared value" << std::endl;
             return argValues.empty() ? nullptr : argValues[0];
         }
         auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
@@ -1067,7 +1067,7 @@ llvm::Value* FunctionCallNode::codegen() {
                 : nullptr;
         }
         if (!condition) {
-            std::cerr << "Type error: assert() needs a Bool condition" << std::endl;
+            tessera::codegenError() << "Type error: assert() needs a Bool condition" << std::endl;
             return nullptr;
         }
         const SourceLocation location = sourceLocationOf(line);
@@ -1110,13 +1110,13 @@ llvm::Value* FunctionCallNode::codegen() {
     if (symbol && symbol->symbolType == SymbolType::TEMPLATE) {
         auto* tmplSymbol = dynamic_cast<TemplateSymbol*>(symbol);
         if (!tmplSymbol) {
-            std::cerr << "Error: Invalid template symbol '" << functionName << "'" << std::endl;
+            tessera::codegenError() << "Error: Invalid template symbol '" << functionName << "'" << std::endl;
             return nullptr;
         }
 
         auto* funcDecl = dynamic_cast<FunctionDeclarationNode*>(tmplSymbol->declaration.get());
         if (!funcDecl) {
-            std::cerr << "Error: Template '" << functionName << "' is not a function template" << std::endl;
+            tessera::codegenError() << "Error: Template '" << functionName << "' is not a function template" << std::endl;
             return nullptr;
         }
 
@@ -1168,7 +1168,7 @@ llvm::Value* FunctionCallNode::codegen() {
         auto clonedDecl = funcDecl->clone();
         auto* clonedFunc = dynamic_cast<FunctionDeclarationNode*>(clonedDecl.get());
         if (!clonedFunc) {
-            std::cerr << "Error: Failed to clone template function" << std::endl;
+            tessera::codegenError() << "Error: Failed to clone template function" << std::endl;
             return nullptr;
         }
 
@@ -1191,13 +1191,13 @@ llvm::Value* FunctionCallNode::codegen() {
             funcVal = clonedFunc->codegen();
         }
         if (!funcVal) {
-            std::cerr << "Error: Failed to instantiate template function '" << mangledName << "'" << std::endl;
+            tessera::codegenError() << "Error: Failed to instantiate template function '" << mangledName << "'" << std::endl;
             return nullptr;
         }
 
         llvm::Function* function = llvm::dyn_cast<llvm::Function>(funcVal);
         if (!function) {
-            std::cerr << "Error: Template instantiation did not produce a function" << std::endl;
+            tessera::codegenError() << "Error: Template instantiation did not produce a function" << std::endl;
             return nullptr;
         }
 
@@ -1241,14 +1241,14 @@ llvm::Value* FunctionCallNode::codegen() {
             for (const auto& parameterType : funcType->parameterTypes) {
                 auto* llvmParamType = getABIStorageType(parameterType.get());
                 if (!llvmParamType) {
-                    std::cerr << "Error: Invalid parameter type in callable symbol '" << functionName << "'" << std::endl;
+                    tessera::codegenError() << "Error: Invalid parameter type in callable symbol '" << functionName << "'" << std::endl;
                     return nullptr;
                 }
                 paramLLVMTypes.push_back(llvmParamType);
             }
             auto* llvmReturnType = getABIStorageType(funcType->returnType.get());
             if (!llvmReturnType) {
-                std::cerr << "Error: Invalid callable symbol '" << functionName << "'" << std::endl;
+                tessera::codegenError() << "Error: Invalid callable symbol '" << functionName << "'" << std::endl;
                 return nullptr;
             }
 
@@ -1311,7 +1311,7 @@ llvm::Value* FunctionCallNode::codegen() {
                 auto borrowTensorArgs = [&](llvm::Value* result) { return cg.borrowTensors(argValues, result); };
                 if (functionName == "transpose" || functionName == "conjugate" || functionName == "adjoint") {
                     if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
-                        std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
+                        tessera::codegenError() << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
                     if (functionName == "transpose" || functionName == "adjoint") {
@@ -1321,7 +1321,7 @@ llvm::Value* FunctionCallNode::codegen() {
                 }
                 if (functionName == "relu" || functionName == "softmax") {
                     if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
-                        std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
+                        tessera::codegenError() << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
                     if (functionName == "relu") {
@@ -1331,7 +1331,7 @@ llvm::Value* FunctionCallNode::codegen() {
                 }
                 if (functionName == "sum" || functionName == "mean" || functionName == "norm") {
                     if (argValues.size() != 1 || !TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
-                        std::cerr << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
+                        tessera::codegenError() << "Error: Tensor fallback '" << functionName << "' requires one tensor argument" << std::endl;
                         return nullptr;
                     }
                     if (functionName == "sum") return borrowTensorArgs(TensorRuntime::sumTensor(cg, argValues[0]));
@@ -1342,7 +1342,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     if (argValues.size() != 2 ||
                         !TensorRuntime::isTensorTypeName(argTypes[0]->getName()) ||
                         !TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
-                        std::cerr << "Error: Tensor fallback 'mse' requires two tensor arguments" << std::endl;
+                        tessera::codegenError() << "Error: Tensor fallback 'mse' requires two tensor arguments" << std::endl;
                         return nullptr;
                     }
                     return borrowTensorArgs(TensorRuntime::mseTensor(cg, argValues[0], argValues[1]));
@@ -1351,7 +1351,7 @@ llvm::Value* FunctionCallNode::codegen() {
                     if (argValues.size() != 2 ||
                         !TensorRuntime::isTensorTypeName(argTypes[0]->getName()) ||
                         !TensorRuntime::isTensorTypeName(argTypes[1]->getName())) {
-                        std::cerr << "Error: Tensor fallback '" << functionName << "' requires two tensor arguments" << std::endl;
+                        tessera::codegenError() << "Error: Tensor fallback '" << functionName << "' requires two tensor arguments" << std::endl;
                         return nullptr;
                     }
                     if (functionName == "innerProduct") {
@@ -1364,7 +1364,7 @@ llvm::Value* FunctionCallNode::codegen() {
                 }
                 return llvm::ConstantFP::get(llvm::Type::getDoubleTy(cg.context), 0.0);
             }
-            std::cerr << "Error: Not found function name '" << functionName << "'" << std::endl;
+            tessera::codegenError() << "Error: Not found function name '" << functionName << "'" << std::endl;
             return nullptr;
         }
     }

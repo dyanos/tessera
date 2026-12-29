@@ -48,7 +48,7 @@ llvm::Value* AccessFieldNode::codegenThroughTemporary(const std::function<llvm::
     auto& counter = tessera::currentSession().names.field;
     auto baseType = this->base->getType();
     if (!baseType || baseType->getKind() == Type::Kind::UNKNOWN) {
-        std::cerr << "Error: cannot determine the type of the value whose field is read" << std::endl;
+        tessera::codegenError() << "Error: cannot determine the type of the value whose field is read" << std::endl;
         return nullptr;
     }
     const std::string name = "__field_base_" + std::to_string(counter++);
@@ -119,7 +119,7 @@ llvm::Value* AccessFieldNode::codegen() {
 
     auto* fieldIdentifier = dynamic_cast<IdentifierNode*>(this->field.get());
     if (!fieldIdentifier) {
-        std::cerr << "Error: Field must be an identifier" << std::endl;
+        tessera::codegenError() << "Error: Field must be an identifier" << std::endl;
         return nullptr;
     }
 
@@ -149,7 +149,7 @@ llvm::Value* AccessFieldNode::codegen() {
                 "str.empty.i32");
             return cg.builder.CreateICmpNE(result, llvm::ConstantInt::get(i32Ty, 0), "str.empty");
         }
-        std::cerr << "Error: String property '" << targetName << "' not found" << std::endl;
+        tessera::codegenError() << "Error: String property '" << targetName << "' not found" << std::endl;
         return nullptr;
     }
 
@@ -183,7 +183,7 @@ llvm::Value* AccessFieldNode::codegen() {
     // struct that getLLVMType would return -- loading the struct-by-value from the slot would be wrong.
     llvm::Type* fieldLLVMType = getABIStorageType(getType().get());
     if (!fieldLLVMType) {
-        std::cerr << "Error: Field '" << targetName << "' has an unsupported type" << std::endl;
+        tessera::codegenError() << "Error: Field '" << targetName << "' has an unsupported type" << std::endl;
         return nullptr;
     }
     return cg.builder.CreateLoad(fieldLLVMType, fieldPtr, targetName + ".value");
@@ -192,7 +192,7 @@ llvm::Value* AccessFieldNode::codegen() {
 llvm::Value* AccessFieldNode::codegenFieldPointer() {
     auto* fieldIdentifier = dynamic_cast<IdentifierNode*>(this->field.get());
     if (!fieldIdentifier) {
-        std::cerr << "Error: Field must be an identifier" << std::endl;
+        tessera::codegenError() << "Error: Field must be an identifier" << std::endl;
         return nullptr;
     }
     const auto targetName = fieldIdentifier->value;
@@ -206,13 +206,13 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         if (!basePtr) return nullptr;
         auto baseTy = stripBorrow(baseField->getType());
         if (!baseTy || baseTy->getKind() != Type::Kind::CLASS) {
-            std::cerr << "Error: '" << targetName << "' base is not a struct/class" << std::endl;
+            tessera::codegenError() << "Error: '" << targetName << "' base is not a struct/class" << std::endl;
             return nullptr;
         }
         auto* classSymbol = cg.symbolTable.lookupClass(baseTy->getName());
         auto* structType = classSymbol ? llvm::dyn_cast<llvm::StructType>(classSymbol->classType) : nullptr;
         if (!structType) {
-            std::cerr << "Error: '" << baseTy->getName() << "' has no struct layout" << std::endl;
+            tessera::codegenError() << "Error: '" << baseTy->getName() << "' has no struct layout" << std::endl;
             return nullptr;
         }
         // A reference-class field is stored as a pointer in its containing struct.  Its field
@@ -221,14 +221,14 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
         if (!isStructClassType(baseTy.get())) {
             llvm::Type* storageType = getABIStorageType(baseTy.get());
             if (!storageType || !storageType->isPointerTy()) {
-                std::cerr << "Error: Invalid reference field storage for '" << baseTy->getName() << "'" << std::endl;
+                tessera::codegenError() << "Error: Invalid reference field storage for '" << baseTy->getName() << "'" << std::endl;
                 return nullptr;
             }
             basePtr = cg.builder.CreateLoad(storageType, basePtr, "field.object");
         }
         int fieldIndex = findFieldIndex(classSymbol, targetName);
         if (fieldIndex == -1) {
-            std::cerr << "Error: Field '" << targetName << "' not found in '" << baseTy->getName() << "'" << std::endl;
+            tessera::codegenError() << "Error: Field '" << targetName << "' not found in '" << baseTy->getName() << "'" << std::endl;
             return nullptr;
         }
         auto* targetPtrType = llvm::PointerType::getUnqual(structType->getContext());
@@ -257,31 +257,31 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
     }
 
     if (!baseType || baseType->getKind() != Type::Kind::CLASS) {
-        std::cerr << "Error: Base must be a class type" << std::endl;
+        tessera::codegenError() << "Error: Base must be a class type" << std::endl;
         return nullptr;
     }
 
     auto* classSymbol = tessera::currentSession().codegen().symbolTable.lookupClass(baseType->getName());
     if (!classSymbol) {
-        std::cerr << "Error: Class '" << baseType->getName() << "' not found" << std::endl;
+        tessera::codegenError() << "Error: Class '" << baseType->getName() << "' not found" << std::endl;
         return nullptr;
     }
 
     auto* thisSymbol = tessera::currentSession().codegen().symbolTable.lookup(baseIdentifier->value);
     if (!thisSymbol) {
-        std::cerr << "Error: Base object not found" << std::endl;
+        tessera::codegenError() << "Error: Base object not found" << std::endl;
         return nullptr;
     }
 
     auto* structType = llvm::dyn_cast<llvm::StructType>(classSymbol->classType);
     if (!structType) {
-        std::cerr << "Error: Class '" << baseType->getName() << "' has invalid LLVM struct type" << std::endl;
+        tessera::codegenError() << "Error: Class '" << baseType->getName() << "' has invalid LLVM struct type" << std::endl;
         return nullptr;
     }
 
     llvm::Value* basePtr = isStructClassType(baseType.get()) ? thisSymbol->value : baseIdentifier->codegen();
     if (!basePtr || !basePtr->getType()->isPointerTy()) {
-        std::cerr << "Error: Base object value is not a pointer" << std::endl;
+        tessera::codegenError() << "Error: Base object value is not a pointer" << std::endl;
         return nullptr;
     }
 
@@ -292,7 +292,7 @@ llvm::Value* AccessFieldNode::codegenFieldPointer() {
 
     int fieldIndex = findFieldIndex(classSymbol, targetName);
     if (fieldIndex == -1) {
-        std::cerr << "Error: Field '" << targetName << "' not found in class '"
+        tessera::codegenError() << "Error: Field '" << targetName << "' not found in class '"
             << baseType->getName() << "'" << std::endl;
         return nullptr;
     }

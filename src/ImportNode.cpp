@@ -19,11 +19,12 @@ llvm::Value* ImportNode::codegen() {
         tessera::currentSession().codegen().symbolTable.merge(*moduleSymbols);
     }
     else {
-        std::cerr << "Error: Failed to import module ";
+        auto& error = tessera::codegenError();
+        error << "Error: Failed to import module ";
         for (const auto& p : path) {
-            std::cerr << p << ".";
+            error << p << ".";
         }
-        std::cerr << std::endl;
+        error << std::endl;
         return nullptr;
     }
     return nullptr;

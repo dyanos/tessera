@@ -41,7 +41,7 @@ llvm::Value* WhileStatementNode::codegen() {
 				"whilecond");
 		}
 		else {
-			std::cerr << "Type error: while condition must be numeric or boolean" << std::endl;
+			tessera::codegenError() << "Type error: while condition must be numeric or boolean" << std::endl;
 			return nullptr;
 		}
 	}

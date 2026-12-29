@@ -236,7 +236,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
         {
             auto* target = dynamic_cast<NamespaceSymbol*>(this->currentSymbol);
             if (!target) {
-                std::cerr << "Error: Current symbol is not a namespace" << std::endl;
+                tessera::codegenError() << "Error: Current symbol is not a namespace" << std::endl;
                 return false;
             }
 
@@ -269,7 +269,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
 
                 auto* classRaw = dynamic_cast<ClassSymbol*>(rawSymbol);
                 if (!classRaw) {
-                    std::cerr << "Error: Symbol marked as CLASS is not a ClassSymbol" << std::endl;
+                    tessera::codegenError() << "Error: Symbol marked as CLASS is not a ClassSymbol" << std::endl;
                     return false;
                 }
                 target->classes[name] = std::make_unique<ClassSymbol>(*classRaw);
@@ -284,7 +284,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
 
                 auto* nsRaw = dynamic_cast<NamespaceSymbol*>(rawSymbol);
                 if (!nsRaw) {
-                    std::cerr << "Error: Symbol marked as NAMESPACE is not a NamespaceSymbol" << std::endl;
+                    tessera::codegenError() << "Error: Symbol marked as NAMESPACE is not a NamespaceSymbol" << std::endl;
                     return false;
                 }
                 target->namespaces[name] = std::make_unique<NamespaceSymbol>(*nsRaw);
@@ -304,7 +304,7 @@ bool SymbolTable::insertSymbol(const std::string& name, std::unique_ptr<Symbol>&
         {
             auto* target = dynamic_cast<ClassSymbol*>(this->currentSymbol);
             if (!target) {
-                std::cerr << "Error: Current symbol is not a class" << std::endl;
+                tessera::codegenError() << "Error: Current symbol is not a class" << std::endl;
                 return false;
             }
 

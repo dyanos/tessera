@@ -5,6 +5,9 @@
 #include <sstream>
 #include "all_ast.h"
 #include "codegen.h"
+#include "compiler_services.h"
+#include "CallExpressionNode.h"
+#include "AssignmentNode.h"
 #include "enum_nodes.h"
 #include <llvm/IR/Verifier.h>
 #include <stdexcept>
@@ -66,6 +69,36 @@ struct Operand final : UnitNode {
     explicit Operand(llvm::Value* v) : value(v) {}
     llvm::Value* codegen() override { return value; }
 };
+
+void checkSessionErrors() {
+    struct NestedFailure final : UnitNode {
+        llvm::Value* codegen() override {
+            tessera::CompilerSession nested;
+            CallExpressionNode missing;
+            requireIR(!tessera::passes::generateIR(&missing), "inner error rejected");
+            requireIR(nested.codegen().errorCount == 1, "one error for the inner invocation");
+            return nullptr;
+        }
+    };
+    {
+        tessera::CompilerSession session;
+        CallExpressionNode query;
+        query.callee = literal();
+        query.getType();
+        requireIR(session.codegen().errorCount == 0, "type query before generation");
+        AssignmentNode unknown("notDeclared", literal());
+        requireIR(!tessera::passes::generateIR(&unknown), "invalid assignment without error prefix");
+        requireIR(session.codegen().errorCount == 1, "invalid assignment counted once");
+    }
+    tessera::CompilerSession outer;
+    NestedFailure node;
+    requireIR(tessera::passes::generateIR(&node), "inner diagnostic ignored by outer invocation");
+    requireIR(outer.codegen().errorCount == 0, "outer invocation error count");
+    outer.codegen().reportError("prior diagnostic");
+    UnitNode valid;
+    requireIR(!tessera::passes::generateIR(&valid), "retain prior errors");
+    requireIR(outer.codegen().errorCount == 1, "prior error counted once");
+}
 
 void checkConditions() {
     for (int i = 0; i < 6; ++i) {
@@ -816,6 +849,7 @@ void testCodegen() {
         std::streambuf* saved = std::cerr.rdbuf(text.rdbuf());
         ~Diagnostics() { std::cerr.rdbuf(saved); }
     } errors;
+    checkSessionErrors();
     patternErrors();
     edgeMatches();
     checkConditions();

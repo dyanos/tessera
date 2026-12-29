@@ -153,7 +153,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
             this->type = std::make_unique<BasicType>("String");
         }
         else {
-            std::cerr << "Error: Unable to infer variable type for '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Unable to infer variable type for '" << name << "'" << std::endl;
             return nullptr;
         }
     }
@@ -199,13 +199,13 @@ llvm::Value* VariableDeclarationNode::codegen() {
         auto* boxType = dynamic_cast<BoxType*>(type.get());
         llvm::Type* baseType = boxType && boxType->baseType ? cg.getLLVMType(boxType->baseType.get()) : nullptr;
         if (!baseType) {
-            std::cerr << "Error: Unsupported box base type for '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported box base type for '" << name << "'" << std::endl;
             return nullptr;
         }
 
         initValue = coerceBoxValue(initValue, baseType);
         if (!initValue || initValue->getType() != baseType) {
-            std::cerr << "Error: Box initializer for '" << name << "' has incompatible type" << std::endl;
+            tessera::codegenError() << "Error: Box initializer for '" << name << "' has incompatible type" << std::endl;
             return nullptr;
         }
 
@@ -403,7 +403,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
     if (this->isConstexpr) {
         auto* constVal = llvm::dyn_cast<llvm::Constant>(initValue);
         if (!constVal) {
-            std::cerr << "Error: constexpr variable '" << name << "' must have a constant initializer" << std::endl;
+            tessera::codegenError() << "Error: constexpr variable '" << name << "' must have a constant initializer" << std::endl;
             return nullptr;
         }
         cg.symbolTable.addSymbol(
@@ -415,7 +415,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
     llvm::Type* varType = (type && type->getKind() == Type::Kind::CLASS && !declaredStructClass)
         ? getABIStorageType(type.get()) : cg.getLLVMType(type.get());
     if (!varType) {
-        std::cerr << "Error: Unsupported variable type '" << type->getName() << "'" << std::endl;
+        tessera::codegenError() << "Error: Unsupported variable type '" << type->getName() << "'" << std::endl;
         return nullptr;
     }
     if (varType->isVoidTy()) {
@@ -427,7 +427,7 @@ llvm::Value* VariableDeclarationNode::codegen() {
 
     initValue = coerceBoxValue(initValue, varType);
     if (!initValue || initValue->getType() != varType) {
-        std::cerr << "Error: Variable initializer for '" << name << "' has incompatible LLVM type" << std::endl;
+        tessera::codegenError() << "Error: Variable initializer for '" << name << "' has incompatible LLVM type" << std::endl;
         return nullptr;
     }
 

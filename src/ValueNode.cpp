@@ -106,12 +106,12 @@ llvm::Value* ValueNode::codegen() {
 			}
 		}
 		else {
-			std::cerr << "Invalid value type: " << value << std::endl;
+			tessera::codegenError() << "Invalid value type: " << value << std::endl;
 			return nullptr;
 		}
 	}
 	catch (const std::exception& e) {
-		std::cerr << "Error: Failed to parse value '" << value << "': " << e.what() << std::endl;
+		tessera::codegenError() << "Error: Failed to parse value '" << value << "': " << e.what() << std::endl;
 		return nullptr;
 	}
 }

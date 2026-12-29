@@ -55,7 +55,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
     if (!superClassName.empty()) {
         superClassSymbol = cg.symbolTable.lookupClass(superClassName);
         if (!superClassSymbol || !superClassSymbol->classType || !superClassSymbol->classType->isSized()) {
-            std::cerr << "Error: Undefined superclass '" << superClassName << "' for class '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Undefined superclass '" << superClassName << "' for class '" << name << "'" << std::endl;
             return nullptr;
         }
     }
@@ -100,13 +100,13 @@ llvm::Value* ClassDeclarationNode::codegen() {
     for (auto& field : constructorParams) {
         auto f = dynamic_cast<ParameterNode*>(field.get());
         if (!f || !f->type) {
-            std::cerr << "Error: Expected typed parameter node in constructor of '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Expected typed parameter node in constructor of '" << name << "'" << std::endl;
             return nullptr;
         }
 
         llvm::Type* fieldType = cg.getLLVMType(f->type.get());
         if (!fieldType) {
-            std::cerr << "Error: Unsupported field type '" << f->type->getName() << "' in class '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported field type '" << f->type->getName() << "' in class '" << name << "'" << std::endl;
             return nullptr;
         }
 
@@ -119,18 +119,18 @@ llvm::Value* ClassDeclarationNode::codegen() {
         if (this->isExternal) {
             return nullptr;
         }
-        std::cerr << "Error: Expected class body in class '" << name << "'" << std::endl;
+        tessera::codegenError() << "Error: Expected class body in class '" << name << "'" << std::endl;
         return nullptr;
     }
     for (auto& field : classBody->fields) {
 		auto f = dynamic_cast<VariableDeclarationNode*>(field.get());
 		if (!f || !f->type) {
-			std::cerr << "Error: Expected typed variable declaration in class body of '" << name << "'" << std::endl;
+			tessera::codegenError() << "Error: Expected typed variable declaration in class body of '" << name << "'" << std::endl;
 			return nullptr;
 		}
         llvm::Type* fieldType = cg.getLLVMType(f->type.get());
         if (!fieldType) {
-            std::cerr << "Error: Unsupported field type '" << f->type->getName() << "' in class '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported field type '" << f->type->getName() << "' in class '" << name << "'" << std::endl;
             return nullptr;
         }
         classSymbol->fields[f->name] = std::make_unique<Symbol>(f->name, f->type->clone(), nullptr, f->isMutable, SymbolType::FIELD);
@@ -141,14 +141,14 @@ llvm::Value* ClassDeclarationNode::codegen() {
     // 클래스 타입 생성
     ClassLayout layout(*classSymbol);
     if (!layout.valid) {
-        std::cerr << "Error: Incompatible inherited field layout for class '" << name << "'" << std::endl;
+        tessera::codegenError() << "Error: Incompatible inherited field layout for class '" << name << "'" << std::endl;
         return nullptr;
     }
     std::vector<llvm::Type*> fieldTypes;
     for (const auto* field : layout.storage) {
         llvm::Type* fieldType = getABIStorageType(field->type.get());
         if (!fieldType) {
-            std::cerr << "Error: Unsupported field type '" << field->type->getName() << "' in class '" << name << "'" << std::endl;
+            tessera::codegenError() << "Error: Unsupported field type '" << field->type->getName() << "' in class '" << name << "'" << std::endl;
             return nullptr;
         }
         fieldTypes.push_back(fieldType);
@@ -158,7 +158,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
         for (unsigned i = 0; i < fieldTypes.size(); ++i) {
             if (std::find(layout.indices.begin(), layout.indices.end(), i) == layout.indices.end() &&
                 containsReference(fieldTypes[i])) {
-                std::cerr << "Error: Missing inherited reference field '" << layout.storage[i]->name
+                tessera::codegenError() << "Error: Missing inherited reference field '" << layout.storage[i]->name
                           << "' in constructor of class '" << name << "'" << std::endl;
                 return nullptr;
             }
@@ -178,7 +178,7 @@ llvm::Value* ClassDeclarationNode::codegen() {
     for (auto& method : classBody->methods) {
 		auto md = dynamic_cast<FunctionDeclarationNode*>(method.get());
 		if (!md) {
-			std::cerr << "Error: Expected function declaration in class body of '" << name << "'" << std::endl;
+			tessera::codegenError() << "Error: Expected function declaration in class body of '" << name << "'" << std::endl;
 			continue;
 		}
         declareMethod(md, classSymbol);
@@ -276,12 +276,12 @@ void ClassDeclarationNode::declareMethod(FunctionDeclarationNode* method, ClassS
     for (auto& param : method->parameters) {
         auto* paramNode = dynamic_cast<ParameterNode*>(param.get());
         if (!paramNode || !paramNode->type) {
-            std::cerr << "Error: Expected typed parameter in method '" << method->name << "'" << std::endl;
+            tessera::codegenError() << "Error: Expected typed parameter in method '" << method->name << "'" << std::endl;
             return;
         }
         llvm::Type* paramType = getABIStorageType(paramNode->type.get());
         if (!paramType) {
-            std::cerr << "Error: Not supported the parameter's type of '" << method->name << "'" << std::endl;
+            tessera::codegenError() << "Error: Not supported the parameter's type of '" << method->name << "'" << std::endl;
             return;
         }
         paramTypes.push_back(paramType);
@@ -289,7 +289,7 @@ void ClassDeclarationNode::declareMethod(FunctionDeclarationNode* method, ClassS
 
     llvm::Type* returnType = getABIStorageType(method->returnType.get());
     if (!returnType) {
-        std::cerr << "Error: Not supported the return type of '" << method->name << "'" << std::endl;
+        tessera::codegenError() << "Error: Not supported the return type of '" << method->name << "'" << std::endl;
         return;
     }
 
@@ -308,7 +308,7 @@ void ClassDeclarationNode::declareMethod(FunctionDeclarationNode* method, ClassS
     // 메서드 심볼 업데이트
     std::string storageKey = methodStorageKey(method->name, method->parameters);
     if (method->isOverride && !classSymbol->superClassSymbol) {
-        std::cerr << "Error: Method '" << method->name << "' is marked override but class '" << name << "' has no superclass" << std::endl;
+        tessera::codegenError() << "Error: Method '" << method->name << "' is marked override but class '" << name << "' has no superclass" << std::endl;
         return;
     }
     if (method->isOverride && classSymbol->superClassSymbol) {
@@ -317,7 +317,7 @@ void ClassDeclarationNode::declareMethod(FunctionDeclarationNode* method, ClassS
             argTypes.push_back(param->getType() ? param->getType()->clone() : std::make_unique<UnknownType>());
         }
         if (!cg.symbolTable.lookupMethod(*classSymbol->superClassSymbol, method->name, argTypes)) {
-            std::cerr << "Error: Method '" << method->name << "' is marked override but no matching superclass method exists" << std::endl;
+            tessera::codegenError() << "Error: Method '" << method->name << "' is marked override but no matching superclass method exists" << std::endl;
             return;
         }
     }
@@ -352,7 +352,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
 
     auto* classType = llvm::dyn_cast_or_null<llvm::StructType>(classSymbol->classType);
     if (!classType) {
-        std::cerr << "Error: Invalid class type for method '" << method->name << "'" << std::endl;
+        tessera::codegenError() << "Error: Invalid class type for method '" << method->name << "'" << std::endl;
         return nullptr;
     }
 
@@ -366,7 +366,7 @@ llvm::Function* ClassDeclarationNode::defineMethod(FunctionDeclarationNode* meth
 
     auto argIt = function->arg_begin();
     if (argIt == function->arg_end()) {
-        std::cerr << "Error: Method '" << method->name << "' is missing this parameter" << std::endl;
+        tessera::codegenError() << "Error: Method '" << method->name << "' is missing this parameter" << std::endl;
         return nullptr;
     }
 

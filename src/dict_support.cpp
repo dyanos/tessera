@@ -151,7 +151,7 @@ llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType
         if (auto* nested = dynamic_cast<ArrayLiteralNode*>(element)) {
             const Type* nestedElement = arrayElementType(elementType);
             if (!nestedElement) {
-                std::cerr << "Type error: nested list in a dictionary value needs a list element type" << std::endl;
+                tessera::codegenError() << "Type error: nested list in a dictionary value needs a list element type" << std::endl;
                 return nullptr;
             }
             value = heapArrayLiteral(nested, nestedElement);
@@ -168,7 +168,7 @@ llvm::Value* heapArrayLiteral(ArrayLiteralNode* literal, const Type* elementType
         }
         if (!value) return nullptr;
         if (value->getType() != elementLLVM) {
-            std::cerr << "Type error: dictionary list element does not match its element type" << std::endl;
+            tessera::codegenError() << "Type error: dictionary list element does not match its element type" << std::endl;
             return nullptr;
         }
         llvm::Value* slot = cg.builder.CreateInBoundsGEP(
@@ -295,7 +295,7 @@ llvm::Value* dictPayloadFromValue(llvm::Value* value, const Type* type) {
     if (source->isPointerTy()) {
         return cg.builder.CreatePtrToInt(value, i64Type(), "dict.ptrbits");
     }
-    std::cerr << "Type error: value of type '" << (type ? type->getName() : "?")
+    tessera::codegenError() << "Type error: value of type '" << (type ? type->getName() : "?")
               << "' cannot be stored in a dictionary" << std::endl;
     return nullptr;
 }
@@ -316,7 +316,7 @@ llvm::Value* dictValueFromPayload(llvm::Value* payload, const Type* type) {
     if (target->isPointerTy()) {
         return cg.builder.CreateIntToPtr(payload, target, "dict.ptr");
     }
-    std::cerr << "Type error: dictionary value type '" << (type ? type->getName() : "?") << "' is not supported" << std::endl;
+    tessera::codegenError() << "Type error: dictionary value type '" << (type ? type->getName() : "?") << "' is not supported" << std::endl;
     return nullptr;
 }
 
@@ -365,7 +365,7 @@ llvm::Value* codegenDictHandle(ASTNode* dictExpr) {
     auto type = dictExpr->getType();
     value = loadHandleSlot(value, type.get());
     if (value && !value->getType()->isPointerTy()) {
-        std::cerr << "Type error: dictionary expression did not produce a dictionary handle" << std::endl;
+        tessera::codegenError() << "Type error: dictionary expression did not produce a dictionary handle" << std::endl;
         return nullptr;
     }
     return value;
@@ -524,7 +524,7 @@ llvm::Value* codegenDictMethod(ASTNode* dictExpr, const std::string& method,
     auto dictType = dictExpr->getType();
     handled = dictMethodType(dictType.get(), method, arguments.size()) != nullptr;
     if (!handled) {
-        std::cerr << "Error: Dict has no method '" << method << "' taking " << arguments.size()
+        tessera::codegenError() << "Error: Dict has no method '" << method << "' taking " << arguments.size()
                   << " argument(s)" << std::endl;
         handled = true;
         return nullptr;
@@ -689,7 +689,7 @@ llvm::Value* DictLiteralNode::codegen() {
         return codegenSetLiteral(dictType.get(), keys);
     }
     if (!isDictType(dictType.get())) {
-        std::cerr << "Type error: " << inferenceError() << std::endl;
+        tessera::codegenError() << "Type error: " << inferenceError() << std::endl;
         return nullptr;
     }
     llvm::Value* handle = codegenDictNewOwning(dictType.get());
@@ -866,7 +866,7 @@ llvm::Value* codegenSetMethod(ASTNode* setExpr, const std::string& method,
     auto setType = setExpr->getType();
     handled = true;
     if (!setMethodType(setType.get(), method, arguments.size())) {
-        std::cerr << "Error: Set has no method '" << method << "' taking " << arguments.size() << " argument(s)" << std::endl;
+        tessera::codegenError() << "Error: Set has no method '" << method << "' taking " << arguments.size() << " argument(s)" << std::endl;
         return nullptr;
     }
     const Type* elementType = setElementType(setType.get());

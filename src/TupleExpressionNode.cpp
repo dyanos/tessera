@@ -26,7 +26,7 @@ llvm::Value* TupleExpressionNode::codegen() {
     llvm::Type* llvmTupleType = cg.getLLVMType(tupleType.get());
     auto* structType = llvm::dyn_cast_or_null<llvm::StructType>(llvmTupleType);
     if (!structType || structType->getNumElements() != elements.size()) {
-        std::cerr << "Error: could not lower tuple expression" << std::endl;
+        tessera::codegenError() << "Error: could not lower tuple expression" << std::endl;
         return nullptr;
     }
     llvm::Value* aggregate = llvm::UndefValue::get(structType);
