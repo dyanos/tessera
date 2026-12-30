@@ -1,19 +1,67 @@
 # Tessera
 
-Tessera is an experimental, tensor-first language for numerical computing, data
-analysis, and scientific modeling. The compiler targets math-heavy programs that
-should be easy to write and still have a clear path to optimized CPU, SIMD,
-OpenMP, and GPU execution. The name comes from *tesseract* (a four-dimensional
-tensor), reflecting the tensor-native core.
+Tessera is a tensor-first language for numerical computing, scientific modeling,
+and data analysis. Its goal is to keep code close to the equations it implements
+and let the compiler check assumptions about dimensions and data ownership.
 
-This repository contains the current C++17 compiler prototype, its native runtime,
-and language regression fixtures. The compiler (`tess`) parses Tessera source
-files (`.t`; the older `.csec` extension is still accepted), builds LLVM IR, and can
-emit a native executable (the default), write IR/object files, or compile in memory
-and run the program directly (`--run`).
+**Tessera is experimental and under active development.** Syntax, library APIs,
+and compiler behavior may change. The native C++17 compiler (`tess`) accepts
+`.t` and legacy `.csec` files, generates LLVM IR, and can build a native
+executable or run a program in memory with `--run`.
 
-For the language surface see [docs/syntax.md](docs/syntax.md); for the normative
-grammar see [docs/grammar.md](docs/grammar.md).
+## A shape constraint you can read
+
+Matrix multiplication requires the number of columns on the left to equal
+the number of rows on the right. The shared axis `:_k` expresses that rule
+in the function signature.
+
+```ts
+def multiply(
+    a: &Tensor<Float, :_m, :_k>,
+    b: &Tensor<Float, :_k, :_n>
+): Tensor<Float, :_m, :_n> = a @ b
+```
+
+Both inputs are borrowed (`&`), so the caller can reuse them. For a 2 × 3
+matrix and a 3 × 5 matrix, the compiler infers `Tensor<Float, 2, 5>`.
+Change the second matrix to 4 × 5 and [the call fails to compile](tests/semantic_negative/tensor_shape_fixed_mismatch.csec).
+
+## What Tessera checks
+
+- **[Tensor dimensions](docs/named-runtime.md)** — When the compiler cannot
+  establish that the two `:_k` sizes agree, the caller checks them at runtime
+  before entering `multiply`. Named axes currently work on direct calls to
+  non-overloaded top-level functions in the native compiler.
+- **[Ownership and borrowing](docs/memory-model-design.md)** — By default,
+  the compiler rejects use after a move (`<-`) and conflicting borrows, such
+  as taking `&mut` while a shared borrow is live. `--no-strict-ownership`
+  disables strict checking. Unsafe code and native calls need separate review.
+- **[Function contracts](LANGUAGE_SPEC.md#12-contracts-and-static-verification-tess---verify)** —
+  With Z3, `tess --verify` checks preconditions (`requires`), postconditions
+  (`ensures`), and loop invariants. It mainly covers integer and Boolean code
+  in top-level functions. Ordinary contracts generate no runtime checks.
+  Use `assert` when a condition must be checked during execution.
+
+## Strengths and trade-offs
+
+- **Readable equations.** The [Tiny GPT-2 example](examples/tiny_gpt/equations.csec)
+  computes logits with `val logits = $F E^{\top}$;` and expresses the backward
+  pass in the same notation. You can [export `math` blocks to LaTeX](docs/math_latex.md).
+  The compiler accepts a subset of LaTeX mathematical notation.
+- **Explicit data access.** A function signature shows whether it borrows a
+  tensor, needs mutable access, or takes ownership. Writing that signature
+  means deciding when to borrow, move, or clone a buffer. Compare the
+  [working example](examples/strict_ownership_demo.csec) with the
+  [rejected cases](examples/strict_ownership_errors.csec).
+- **Fewer intermediate tensors.** The native compiler can fuse `(a + b) * 0.5`
+  into one CPU loop or [OpenCL kernel](docs/gpu-kernels.md). GPU execution
+  needs an FP64-capable device and transfers data on each call. For small
+  inputs, copying data can cost more than the computation. Reductions such
+  as `sum` still run on the CPU.
+
+Explore the [physics simulations](examples/simulations.md), read the
+[syntax guide](docs/syntax.md) or [grammar](docs/grammar.md), or jump to
+[building the compiler](#build) and [running a program](#compiler-usage).
 
 ## What Is Implemented
 
@@ -87,16 +135,6 @@ grammar see [docs/grammar.md](docs/grammar.md).
   `callNativeDouble*` for runtime dynamic library calls.
 - `--emit-exe` (default), `--emit-ir`, `--emit-obj`, `--run`/`--run-ir` output
   modes, plus `--static` to embed the application runtime. Linked shared libraries retain their own dependencies.
-
-## Current Focus
-
-- Tensor-first syntax and type forms such as `Tensor<Double, 2, 3>`.
-- Math-native operators and LaTeX-inspired equation syntax.
-- Collection transforms: `map`, `pmap`, `filter`, and `reduce`.
-- Policy-based reduction syntax with `preduce(cpu|simd, acc, x <- xs, init)`.
-- Modeling sugar for ODE, molecular dynamics, CFD, and MCMC-style examples.
-- Strict-by-default ownership with explicit `<-` move / `&` borrow and
-  `unsafe`/`unatomic` escape hatches.
 
 ## Requirements
 
@@ -530,18 +568,11 @@ val total = preduce(simd, acc, x <- xs, 0) {
 
 ## Design Direction
 
-The intended high-level numerical syntax includes:
+The longer-term goal is to let the same numerical model run efficiently
+across CPU, SIMD, OpenMP, and GPU targets. That includes extending support
+for scans and stencils and using optimized libraries such as BLAS and LAPACK
+where appropriate. Backend coverage varies by operation today.
 
-- Pipeline-friendly collection expressions.
-- Typed tensors with dtype and shape information.
-- Broadcasting, slicing, reductions, scans, and stencils.
-- Dataframe/table operations for CSV and tabular data.
-- Explicit execution policies for CPU, SIMD, OpenMP, and GPU backends.
-- Backend lowering to optimized libraries such as BLAS/LAPACK and GPU math
-  libraries where possible.
-
-See `docs/memory-model-design.md` for the implemented ownership, borrow, move,
-and destruction model (milestones M0–M8), and `docs/syntax.md` for the language
-surface. `docs/memory-management.md` is the earlier design proposal, kept for
-historical reference. Runnable ownership examples live in
-`examples/strict_ownership_demo.csec` and `examples/strict_ownership_errors.csec`.
+The [memory model](docs/memory-model-design.md) distinguishes implemented
+ownership rules from planned work. The [earlier proposal](docs/memory-management.md)
+is retained for historical context.
