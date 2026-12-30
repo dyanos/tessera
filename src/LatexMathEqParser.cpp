@@ -7,6 +7,7 @@
 #include "PrefixExpressionNode.h"
 #include "IdentifierNode.h"
 #include "ForStatementNode.h"
+#include "ForallStatementNode.h"
 #include "ValueNode.h"
 #include "UnitNode.h"
 #include "UnaryExpressionNode.h"
@@ -470,7 +471,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseIndexedAssignment() {
 	std::vector<std::unique_ptr<ForStatementNode>> axes;
 	do {
 		if (!match(TokenType::IDENTIFIER)) throw std::runtime_error("Expected index variable in \\forall.");
-		auto loop = std::make_unique<ForStatementNode>();
+		auto loop = std::make_unique<ForallStatementNode>();
 		loop->variable = previous().value;
 		for (auto& axis : axes) {
 			if (axis->variable == loop->variable) throw std::runtime_error("Duplicate index variable in \\forall.");

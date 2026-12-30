@@ -116,6 +116,8 @@ done
 echo "debug info: $debug_bad failure(s)"
 [ "$debug_bad" -eq 0 ] || failures=$((failures + 1))
 
+"$python_cmd" tests/forall_fusion.py "$compiler" || failures=$((failures + 1))
+
 # ---- 2. verify ----
 if "$compiler" --verify tests/verify/04_wrap_mode.csec 2>&1 | grep -q "built without Z3"; then
   "$python_cmd" tests/review_ir.py "$compiler" --skip-verify || failures=$((failures + 1))

@@ -11,6 +11,7 @@
 #include "type_utils.h"
 #include "default_arguments.h"
 #include "all_ast.h"
+#include "ForallStatementNode.h"
 
 namespace {
 // Whether every use of `name` in `statements[from..]` leaves it the only owner of its object:
@@ -208,6 +209,95 @@ bool yieldsValue(ASTNode* statement) {
            dynamic_cast<CastingExpressionNode*>(statement);
 }
 
+using Statements = std::vector<std::unique_ptr<ASTNode>>;
+
+bool sameBound(ASTNode* a, ASTNode* b) {
+    if (auto* id = dynamic_cast<IdentifierNode*>(a)) {
+        auto* other = dynamic_cast<IdentifierNode*>(b);
+        return other && id->value == other->value;
+    }
+    auto* x = dynamic_cast<ValueNode*>(a);
+    auto* y = dynamic_cast<ValueNode*>(b);
+    return x && y && x->valueType == TokenType::INTEGER_LITERAL && x->valueType == y->valueType &&
+           x->value == y->value;
+}
+
+using Axes = std::vector<const ForallStatementNode*>;
+
+const ForallStatementNode* innerAxis(const ForallStatementNode* loop) {
+    const auto& body = loop->body->statements;
+    return body.size() == 1 ? dynamic_cast<const ForallStatementNode*>(body.front().get()) : nullptr;
+}
+
+bool pointwise(ASTNode* expr, const Axes& axes, const std::set<std::string>& tensors) {
+    if (auto* value = dynamic_cast<ValueNode*>(expr))
+        return value->valueType == TokenType::FLOAT_LITERAL || value->valueType == TokenType::INTEGER_LITERAL;
+    if (auto* access = dynamic_cast<ArrayAccessNode*>(expr)) {
+        auto* base = dynamic_cast<IdentifierNode*>(access->array.get());
+        if (!base || !tensors.count(base->value) || access->indices.size() != axes.size() || access->hasSlice())
+            return false;
+        for (size_t i = 0; i < axes.size(); ++i) {
+            auto* index = dynamic_cast<IdentifierNode*>(access->indices[i]->index.get());
+            if (!index || index->value != axes[i]->variable) return false;
+        }
+        return true;
+    }
+    auto* binary = dynamic_cast<BinaryExpressionNode*>(expr);
+    return binary && !binary->customOperator && !binary->globalOperator &&
+        (binary->op == "+" || binary->op == "-" || binary->op == "*") &&
+        pointwise(binary->left.get(), axes, tensors) && pointwise(binary->right.get(), axes, tensors);
+}
+
+const BlockNode* matchingBody(const ForallStatementNode* loop, const Axes& axes,
+                              const std::set<std::string>& tensors) {
+    for (auto* expected : axes) {
+        if (!loop || loop->variable != expected->variable) return nullptr;
+        auto* a = dynamic_cast<RangeExpressionNode*>(expected->iterableExpr.get());
+        auto* b = dynamic_cast<RangeExpressionNode*>(loop->iterableExpr.get());
+        if (!a || !b || !sameBound(a->endExpr.get(), b->endExpr.get())) return nullptr;
+        if (expected != axes.back()) loop = innerAxis(loop);
+    }
+    for (const auto& stmt : loop->body->statements) {
+        auto* assign = dynamic_cast<AssignmentExpressionNode*>(stmt.get());
+        if (!assign || !pointwise(assign->left.get(), axes, tensors) ||
+            !pointwise(assign->right.get(), axes, tensors)) return nullptr;
+    }
+    return loop->body.get();
+}
+
+std::unique_ptr<ForallStatementNode> fuseForalls(const Statements& statements, size_t& pos) {
+    auto* first = dynamic_cast<ForallStatementNode*>(statements[pos].get());
+    if (!first || pos + 1 == statements.size() ||
+        !dynamic_cast<ForallStatementNode*>(statements[pos + 1].get())) return nullptr;
+    Axes axes;
+    for (const auto* axis = first; axis; axis = innerAxis(axis)) axes.push_back(axis);
+    std::set<std::string> tensors;
+    for (size_t i = 0; i < pos; ++i) {
+        auto* decl = dynamic_cast<VariableDeclarationNode*>(statements[i].get());
+        if (!decl) continue;
+        auto* init = dynamic_cast<ClassInstanceCreationNode*>(decl->initializer.get());
+        tensors.erase(decl->name);
+        if (!decl->isMutable && init && init->className == "Tensor" && init->templateArgs.size() == axes.size() + 1 &&
+            init->templateArgs[0]->getName() == "Double") tensors.insert(decl->name);
+    }
+    if (tensors.empty() || !matchingBody(first, axes, tensors)) return nullptr;
+    std::unique_ptr<ForallStatementNode> fused;
+    BlockNode* destination = nullptr;
+    for (size_t i = pos + 1; i < statements.size(); ++i) {
+        auto* body = matchingBody(dynamic_cast<ForallStatementNode*>(statements[i].get()), axes, tensors);
+        if (!body) break;
+        if (!fused) {
+            fused = std::make_unique<ForallStatementNode>(*first);
+            destination = fused->body.get();
+            for (size_t depth = 1; depth < axes.size(); ++depth)
+                destination = static_cast<ForallStatementNode*>(destination->statements.front().get())->body.get();
+        }
+        for (const auto& stmt : body->statements) destination->statements.push_back(stmt->clone());
+        pos = i;
+    }
+    return fused;
+}
+
 void promoteBlockResult(CodeGenerator& cg, llvm::Value* value) {
     if (!value->getType()->isPointerTy() && !value->getType()->isStructTy()) return;
     std::vector<llvm::Value*> pending{value};
@@ -262,7 +352,8 @@ llvm::Value* BlockNode::codegen() {
         }
         if (stmt->line > 0) debuginfo::setLine(stmt->line);
         cg.enterTemporaryFrame();
-        last = stmt->codegen();
+        auto fused = fuseForalls(statements, i);
+        last = fused ? fused->codegen() : stmt->codegen();
         if (i + 1 == statements.size() && last) promoteBlockResult(cg, last);
         cg.exitTemporaryFrame();
         if (csec_llvm::terminatorOrNull(cg.builder.GetInsertBlock())) break;

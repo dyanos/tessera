@@ -1581,6 +1581,24 @@ Keep separate loops when a later operation needs the entire previous pass to
 finish. For example, [the DFT](../examples/fft_denoise.csec) computes all
 frequency bins before copying the results over its input.
 
+The native compiler can fuse adjacent pointwise `\forall` statements. For example,
+these three statements generate one loop:
+
+```csec
+val x = new Tensor<Double, 8>(0.0);
+val y = new Tensor<Double, 8>(0.0);
+$\forall_{i<8}{x[i] = x[i] + 2.0}$;
+$\forall_{i<8}{y[i] = x[i] * 3.0}$;
+$\forall_{i<8}{x[i] = y[i] + 1.0}$;
+```
+
+Fusion requires matching axis names and bounds (integer literals or the same
+identifier). Each tensor must be a local `val` created with `new Tensor<Double, ...>`
+in the same block. Each access must use all loop indices in order, such as
+`a[i,j]`. The compiler accepts numeric literals and built-in addition, subtraction
+and multiplication. Calls, slices, shifted indices and transposes keep separate
+loops. Ordinary `for` statements are unaffected.
+
 ## Syntax Sugar
 
 These forms are shorthand for code you could write with the constructs above. The direct compiler
