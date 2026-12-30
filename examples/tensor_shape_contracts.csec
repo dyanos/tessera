@@ -1,0 +1,22 @@
+def multiply(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>): Tensor<Double, :_m, :_n>
+    requires extent(a, 0) <= 1024 and extent(b, 1) <= 1024
+    ensures extent(result, 0) == extent(a, 0)
+    ensures extent(result, 1) == extent(b, 1)
+{
+    return a @ b;
+}
+
+def product(left: Int, right: Int): Tensor<Double, 2, 5>
+    requires 0 < left and left <= 1024
+    requires left == right
+    ensures extent(result, 0) == 2 and extent(result, 1) == 5
+{
+    val a = new Tensor<Double, 2, left>(1.0);
+    val b = new Tensor<Double, right, 5>(2.0);
+    return multiply(&a, &b);
+}
+
+def main(): Int {
+    val output = product(3, 3);
+    return 0;
+}

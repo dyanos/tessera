@@ -21,6 +21,18 @@ Linux와 macOS에서는 첫 인자에 실제 실행 파일 경로를 넣는다. 
 
 매크로 캐시 측정은 기준판도 지원하는 CLI로 한정한다. 시간은 `perf_counter_ns`로 측정하고 밀리초로 저장한다. 컴파일러의 표준 출력은 버리고 표준 오류는 유지한다. 디버그 옵션, 상세 진단, 동시 빌드를 끄고 측정한다. CLI 시간에서 배치 시간을 빼도 순수 시작 비용이 되지는 않는다.
 
+## 텐서 shape 계약 검증
+
+Z3를 포함한 Release 빌드로 저장소 루트에서 실행한다. 아래 명령은 고정 축 크기, 기호 축 수, 스칼라 대조군, 제약 수, 호출 깊이, 분기 수와 `reshape`를 측정한다.
+
+```sh
+python -B tests/benchmark_tensor_shapes.py x64/Release/tess.exe --build-label "Release" --warmups 1 --repeats 10 --timeout-ms 10000 --output tensor-shapes.json
+```
+
+`--family axes --family scalar_axes`를 추가하면 같은 축 상한 조건을 텐서와 정수로 표현한 두 집단만 실행한다. 텐서 경로는 함수별로 솔버를 재사용하므로 시간 차이에는 솔버 생성 비용도 포함된다. `reshape` 사례에는 스크립트가 `--experimental-verify-shapes`를 추가한다.
+
+각 사례는 정상 계약과 반례가 나와야 하는 계약을 짝지어 검사한다. 예상 판정과 다르면 표본과 진단을 JSON에 남기고 종료 코드 1을 반환한다. `--verify-stats`의 `type_us`는 타입 검사 단계, `verify_us`는 검증 전체, `solver_us`는 그중 솔버 검사 시간이다. 세 항목은 마이크로초 단위다. `process_us`에는 프로세스 시작과 종료 비용도 포함된다. [측정 결과와 해석](tensor-shape-verification-plan.md)에서 조건별 중앙값과 P95를 확인할 수 있다.
+
 ## 생성 프로그램 실행
 
 ### 디스패치

@@ -1,0 +1,27 @@
+def transposedRows(rows: Int, cols: Int): Int
+    requires rows > 0 and cols > 0
+    ensures result > 0
+    ensures result == cols
+{
+    return cols;
+}
+
+def squareRows(rows: Int, cols: Int): Int
+    requires rows > 0 and cols > 0 and rows == cols
+    ensures result > 0
+    ensures result == cols
+{
+    return rows;
+}
+
+def wrongRows(rows: Int, cols: Int): Int
+    requires rows > 0 and cols > 0
+    ensures result > 0
+    ensures result == cols
+{
+    return rows;
+}
+
+def main(): Int {
+    return 0;
+}

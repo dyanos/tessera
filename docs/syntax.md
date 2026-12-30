@@ -231,8 +231,8 @@ and both uses of its value in `def f(cost: Int): Int requires cost > 0 cost O(co
 ## Contracts And Verification
 
 Functions can state what they need (`requires`) and promise (`ensures`, where `result` is the
-returned value); loops can state `invariant`s and a `decreases` measure. `tess --verify` proves
-them with the Z3 solver and reports every place they may fail, with a counterexample:
+returned value). Loops can state `invariant`s and a `decreases` measure. `tess --verify` uses
+Z3 to check these claims and reports a counterexample when the solver finds one.
 
 ```ts
 def average(a: Int, b: Int): Int
@@ -299,7 +299,35 @@ def closedForm(n: Int): Int [% requires 0 <= n and n <= 1000; ensures result == 
 It also reports division by zero, `if` conditions that are always true or false, calls that break
 a callee's `requires`, and contradictory `requires`. By default every integer operation must stay
 in its type's range; `--verify-wrap` uses wrap-around arithmetic instead. The clauses are not
-compiled. See LANGUAGE_SPEC.md §12 (building with Z3: `scripts/fetch_z3.ps1`).
+compiled. See [building with Z3](../LANGUAGE_SPEC.md#125-building-with-z3).
+
+### Tensor shape contracts
+
+In `requires` and `ensures`, `extent(a, 0)` reads the first axis length of a read-only
+tensor parameter as a `Long`. The axis must be a zero-based decimal integer literal
+within the tensor's rank. In `ensures` you can also read the axes of a tensor `result`.
+
+```ts
+def flip(a: &Tensor<Double, 2, 3>): Tensor<Double, 3, 2>
+    ensures extent(result, 0) == extent(a, 1)
+    ensures extent(result, 1) == extent(a, 0)
+{
+    return transpose(a);
+}
+```
+
+Replacing `transpose(a)` with `a + 0` preserves the element count but leaves the
+shape at 2 × 3. The verifier checks the returned expression and finds the wrong
+axis lengths. A shape proof says nothing about the order or values of the elements.
+
+Use `extent` in safe, synchronous, non-overloaded top-level functions with a body.
+Calls must be direct. The [matrix product](../examples/tensor_shape_contracts.csec)
+shows how `requires` constrains the caller. Standard `--verify` handles unit-step
+slices and reshapes with at most one unknown input axis. Add
+`--experimental-verify-shapes` for [multiple unknown reshape axes](../examples/tensor_shape_reshape.csec),
+symbolic products or divisors, strided slices and prefix or suffix broadcasting.
+An unsupported shape proof or solver timeout fails verification as inconclusive.
+See the [full rules](../LANGUAGE_SPEC.md#1211-tensor-shape-contracts).
 
 ## Primitive Types
 
@@ -1354,8 +1382,9 @@ uses that fact to verify `:_k` and infer `Tensor<Float, 2, 5>` at the call.
 A call with conflicting constant sizes fails to compile. Where both tensors
 have known rank and element type but equality depends on runtime sizes, the
 caller [checks the actual axes](named-runtime.md) before entering the function.
-Named axes are available on direct calls to non-overloaded top-level functions
-in the native compiler.
+Named axes are available on direct calls to non-overloaded top-level functions.
+Use [tensor shape contracts](#tensor-shape-contracts) to check how input sizes
+relate to the actual result on each return path.
 
 Whole-tensor arithmetic is component-wise, with scalar broadcast, and the
 product operators bind tighter than `+`/`-`:
@@ -1428,8 +1457,9 @@ compile errors and runtime sizes are checked before allocation.
 
 See [views](../tests/positive/11_tensor/130_tensor_view.csec) and
 [axis selection](../tests/positive/11_tensor/131_add_axis.csec).
-These features require the native compiler. The self-hosted LLVM path rejects
-borrowed slices, addAxis, named axes, visibility modifiers and derives.
+The [CMake selfhost targets](../selfhost/README.md) share the native compiler passes.
+The independent bootstrap compiler rejects borrowed slices, `addAxis`, named axes,
+visibility modifiers and derives.
 
 On Windows with LLVM 23, use JIT `--run`, `--run-ir` or a linked executable.
 The legacy LLVM interpreter fallback, selected when no JIT target is

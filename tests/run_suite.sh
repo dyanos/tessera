@@ -126,7 +126,7 @@ else
   for test in tests/test_function_metadata.py tests/metadata_behavior.py; do
     TESS="$compiler" "$python_cmd" "$test" || failures=$((failures + 1))
   done
-  for test in tests/dispatch.py tests/dispatch_domains.py tests/review_ir.py; do
+  for test in tests/dispatch.py tests/dispatch_domains.py tests/review_ir.py tests/verify_tensor_shapes.py; do
     "$python_cmd" "$test" "$compiler" || failures=$((failures + 1))
   done
   passed=0; failed=0

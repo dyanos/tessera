@@ -121,9 +121,13 @@ int verifyProgram(ASTNode*, const std::string&, const frame::Bindings&, bool) {
 #else
 
 #include "verification_solver.h"
+#include "tensor_verification.h"
 #include "frame_exchange.h"
 
 namespace {
+
+using verification::Axes;
+using verification::ShapeUnsupported;
 
 // ---------------------------------------------------------------------------------------------
 // Diagnostics
@@ -194,7 +198,9 @@ std::string sortName(const Sort& sort) {
 struct Val {
     Sort sort;
     std::optional<z3::expr> e;
+    std::shared_ptr<const Axes> axes;
     bool known() const { return sort.supported() && e.has_value(); }
+    static Val tensor(Axes axes) { return {{}, std::nullopt, std::make_shared<const Axes>(std::move(axes))}; }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -222,6 +228,8 @@ struct State {
 using Clock = std::chrono::steady_clock;
 
 struct ProgramInfo {
+    std::set<const FunctionDeclarationNode*> shapeFunctions;
+    frame::Bindings directCalls;
     std::set<const FunctionCallNode*> imports;
     std::set<const FunctionDeclarationNode*> unverifiedContracts;
     frame::Fields fields;
@@ -241,6 +249,25 @@ struct ProgramInfo {
 };
 
 using frame::mutableArgument;
+
+bool usesExtent(ASTNode* expression) {
+    bool found = false;
+    ast_walk::walk(expression, nullptr, [&](ASTNode* node, auto*) {
+        const auto* call = dynamic_cast<const FunctionCallNode*>(node);
+        if (call && call->resolution && call->resolution->extentAxis) found = true;
+        return !found;
+    });
+    return found;
+}
+
+bool hasShapeContract(const FunctionDeclarationNode& function) {
+    if (!function.contracts) return false;
+    for (const auto& clause : function.contracts->requiresClauses)
+        if (usesExtent(clause.expression.get())) return true;
+    for (const auto& clause : function.contracts->ensuresClauses)
+        if (usesExtent(clause.expression.get())) return true;
+    return false;
+}
 
 void collectAssigned(ASTNode* node, std::set<std::string>& names,
                      const std::set<const ASTNode*>* preserved = nullptr) {
@@ -272,6 +299,10 @@ void collectAssigned(ASTNode* node, std::set<std::string>& names,
 
 struct SpecDefinitions {
     Clock::duration solverTime{};
+    size_t queries = 0;
+    size_t unknown = 0;
+    size_t timeouts = 0;
+    size_t simplified = 0;
     bool timed = false;
     bool automatic = false;
     unsigned dispatchBudget = 64;
@@ -285,13 +316,15 @@ public:
                      FunctionDeclarationNode& function, std::vector<Diagnostic>& diagnostics,
                      FunctionDeclarationNode* enclosing = nullptr)
         : ctx(ctx), program(program), definitions(definitions), function(function), diagnostics(diagnostics),
-          enclosing(enclosing) {
+          enclosing(enclosing), shapeMode(program.shapeFunctions.count(&function) ||
+                                         (enclosing && program.shapeFunctions.count(enclosing))) {
         if (enclosing && enclosing->contracts) localScopes.push_back(enclosing->contracts.get());
         if (function.contracts) localScopes.push_back(function.contracts.get());
     }
 
     int obligations = 0;
     int failures = 0;
+    int line() const { return currentLine; }
 
     std::optional<State> prepare() {
         State start(ctx);
@@ -305,7 +338,11 @@ public:
                 const Sort sort = sortOf(p->type.get());
                 Val value;
                 value.sort = sort;
-                if (sort.supported()) {
+                if (const auto* shape = TensorShape::tensor(p->type.get()); shapeMode && shape) {
+                    value = tensorParameter(*p, *shape);
+                    inputTensors[p->name] = value;
+                }
+                else if (sort.supported()) {
                     value.e = fresh(sort, p->name, !unbounded);
                     parameterValues.push_back({p->name, *value.e});
                 }
@@ -398,6 +435,12 @@ public:
             }
         }
         for (auto& s : ends) {
+            if (shapeMode && returnSort.supported()) {
+                if (returnSort.isBool) checkEnsures(s, boolVal(ctx.bool_val(false)), function.line);
+                else if (returnSort.isInteger()) checkEnsures(s, intVal(num(0, returnSort.width), returnSort.width), function.line);
+                else throw ShapeUnsupported{"floating-point return by fallthrough"};
+                continue;
+            }
             if (returnSort.supported()) continue;
             checkEnsures(s, std::nullopt, function.line);
         }
@@ -413,6 +456,10 @@ private:
     FunctionDeclarationNode& function;
     std::vector<Diagnostic>& diagnostics;
     FunctionDeclarationNode* enclosing = nullptr;
+    bool shapeMode;
+    std::optional<verification::FunctionSolver> shapeSolver;
+    std::map<std::string, Val> inputTensors;
+    std::map<std::string, z3::expr> inputAxes;
     std::vector<const ContractClauses*> localScopes;
     std::set<const FunctionDeclarationNode*> inlining;
     int unknownCount = 0;
@@ -427,6 +474,7 @@ private:
     bool tooManyPaths = false;
     bool suppressSideChecks = false;
     bool contractMode = false;
+    bool extentClause = false;
     int clauseDepth = 0;
     std::set<std::string> notedUnsupported;
 
@@ -513,8 +561,18 @@ private:
 
     verification::SolverResult solve(const z3::expr& formula,
                                      verification::Query query = verification::Query::Feasibility) {
+        ++definitions.queries;
+        if (shapeMode && !shapeSolver && query != verification::Query::Dispatch) shapeSolver.emplace(ctx);
         auto result = verification::solve(formula, background, query, verifierOptions().timeoutMilliseconds,
-                                          definitions.timed ? &definitions.solverTime : nullptr);
+                                          definitions.timed ? &definitions.solverTime : nullptr,
+                                          shapeSolver ? &*shapeSolver : nullptr);
+        if (result.inconclusive()) {
+            ++definitions.unknown;
+            if (result.reason == "timeout" || (result.reason == "canceled" && verifierOptions().timeoutMilliseconds))
+                ++definitions.timeouts;
+            if (shapeMode && query != verification::Query::Dispatch)
+                throw ShapeUnsupported{"solver could not decide (" + result.reason + "); see --verify-timeout"};
+        }
         if (query != verification::Query::Dispatch && verifierOptions().verifyFrame && result.inconclusive())
             error(currentLine, "frame: inconclusive solver result");
         return result;
@@ -556,17 +614,30 @@ private:
         }
         int locals = 0;
         for (const auto& [name, value] : s.env) {
+            if (value.axes && !inputTensors.count(name)) {
+                for (size_t i = 0; i < value.axes->size() && locals < 10; ++i) {
+                    if (!text.empty()) text += ", ";
+                    text += "extent(" + name + ", " + std::to_string(i) + ") = " +
+                            valueText(model, value.axes->at(i), {false, 64});
+                    ++locals;
+                }
+            }
             if (shown.count(name) || !value.known() || locals >= 10) continue;
             ++locals;
             if (!text.empty()) text += ", ";
             text += name + " = " + valueText(model, *value.e, value.sort);
         }
+        if (text.empty() && shapeMode) text = "no input values required";
         return text.empty() ? "" : "counterexample: " + text;
     }
 
     // Proves `property` on the path; reports `message` with a counterexample otherwise.
     bool check(const State& s, const z3::expr& property, int line, const std::string& message, bool asError = true) {
         ++obligations;
+        if (shapeMode && (property.simplify().is_true() || (s.pc && !property).simplify().is_false())) {
+            ++definitions.simplified;
+            return true;
+        }
         const auto result = solve(s.pc && !property, verification::Query::Counterexample);
         if (result.ruledOut()) return true;
         ++failures;
@@ -596,6 +667,7 @@ private:
     void note(int line, const std::string& message) { add({Severity::Note, line, message, ""}); }
 
     void unsupported(const std::string& what) {
+        if (shapeMode) throw ShapeUnsupported{what};
         if (notedUnsupported.insert(what).second) {
             note(currentLine, what + " is not modelled; its value is treated as unknown");
         }
@@ -612,6 +684,7 @@ private:
     }
 
     Val unknownOf(ASTNode* node, const std::string& what) {
+        if (shapeMode) throw ShapeUnsupported{what};
         auto type = node ? node->getType() : nullptr;
         const Sort sort = sortOf(type.get());
         if (sort.isFP) error(currentLine, "unsupported floating-point expression: " + what);
@@ -657,15 +730,19 @@ private:
     Val evalContract(ASTNode* node, State& s, bool own = false) {
         const bool savedSuppress = suppressSideChecks;
         const bool savedContract = contractMode;
+        const bool savedExtent = extentClause;
+        extentClause = savedExtent || (shapeMode && usesExtent(node));
         const int savedLine = currentLine;
         suppressSideChecks = savedSuppress || !own;
         contractMode = true;
         ++clauseDepth;
         if (own && node && node->line > 0) currentLine = node->line;
         Val v = eval(node, s);
+        if (shapeMode && !v.known()) throw ShapeUnsupported{"unsupported contract '" + exprText(node) + "'"};
         --clauseDepth;
         suppressSideChecks = savedSuppress;
         contractMode = savedContract;
+        extentClause = savedExtent;
         currentLine = savedLine;
         return v;
     }
@@ -684,6 +761,156 @@ private:
         return v;
     }
 
+    z3::expr freshAxis(const std::string& name) {
+        auto value = fresh({false, 64}, name, false);
+        background.push_back(value >= num(0, 64) && value <= num(TensorLimits::maxElements, 64));
+        return value;
+    }
+
+    Val tensorParameter(const ParameterNode& p, const GenericType& type) {
+        if (p.isMutable || p.type->getKind() == Type::Kind::MUTABLE_BORROW)
+            throw ShapeUnsupported{"mutable tensor parameter '" + p.name + "'"};
+        Axes axes;
+        const auto invalid = "parameter '" + p.name + "' exceeds the tensor allocation limit";
+        if (TensorShape::rank(type) > TensorLimits::maxRank) throw ShapeUnsupported{invalid};
+        int64_t capacity = TensorLimits::maxElements;
+        bool empty = false;
+        size_t symbolic = 0;
+        size_t variable = 0;
+        for (size_t i = 0; i < TensorShape::rank(type); ++i) {
+            const auto* axis = type.typeArguments[i + 1].get();
+            const auto label = "extent(" + p.name + ", " + std::to_string(i) + ")";
+            if (auto fixed = TensorShape::literal(axis)) {
+                if (*fixed < 0 || *fixed > TensorLimits::maxElements) throw ShapeUnsupported{invalid};
+                if (*fixed == 0) empty = true;
+                else capacity /= *fixed;
+                axes.push_back(num(*fixed, 64));
+            }
+            else if (TensorShape::isSymbol(axis)) {
+                ++symbolic;
+                variable = i;
+                auto found = inputAxes.find(axis->getName());
+                if (found == inputAxes.end()) found = inputAxes.emplace(axis->getName(), freshAxis(label)).first;
+                axes.push_back(found->second);
+            } else throw ShapeUnsupported{"unresolved axis of '" + p.name + "'"};
+            parameterValues.emplace_back(label, axes.back());
+        }
+        if (!empty && !symbolic && !capacity) throw ShapeUnsupported{invalid};
+        if (!empty && symbolic == 1 && capacity < TensorLimits::maxElements)
+            background.push_back(axes[variable] <= num(capacity, 64));
+        return Val::tensor(std::move(axes));
+    }
+
+    verification::TensorRules tensorRules(State& s) {
+        return {ctx, verifierOptions().experimentalShapes, [this, &s](const z3::expr& condition, const std::string& text) {
+            if (contractMode) throw ShapeUnsupported{"tensor operation in a specification"};
+            if (!check(s, condition, currentLine, "shape: " + text)) s.pc = s.pc && condition;
+        }, [this, &s](const z3::expr& condition) {
+            ++obligations;
+            return solve(s.pc && !condition).ruledOut();
+        }};
+    }
+
+    Val evalTensorConstructor(ClassInstanceCreationNode& node, State& s) {
+        Axes axes;
+        if (node.templateArgs.size() < 2) throw ShapeUnsupported{"missing tensor axes"};
+        const auto rules = tensorRules(s);
+        for (size_t i = 1; i < node.templateArgs.size(); ++i) {
+            const auto* axis = node.templateArgs[i].get();
+            if (auto fixed = TensorShape::literal(axis)) {
+                if (node.templateArgs.size() == 2 && !*fixed) break;
+                axes.push_back(num(*fixed, 64));
+            } else {
+                const auto found = s.env.find(axis->getName());
+                if (found == s.env.end() || !found->second.known() || !found->second.sort.isInteger())
+                    throw ShapeUnsupported{"unresolved tensor size '" + axis->getName() + "'"};
+                axes.push_back(widen(found->second, 64));
+            }
+            rules.require(axes.back() > num(0, 64), "constructor dimensions must be positive");
+        }
+        rules.allocation(axes, "constructor");
+        for (auto& fill : node.arguments) eval(fill.get(), s);
+        return Val::tensor(std::move(axes));
+    }
+
+    Val evalTensorSlice(ArrayAccessNode& node, State& s) {
+        const auto source = eval(node.array.get(), s);
+        if (!source.axes || node.createsView || node.viewRank) throw ShapeUnsupported{"unsupported slice source"};
+        const auto index = [&](ASTNode* expression) -> std::optional<z3::expr> {
+            if (!expression) return std::nullopt;
+            const auto value = eval(expression, s);
+            if (!value.known() || !value.sort.isInteger()) throw ShapeUnsupported{"non-integer slice operand"};
+            return widen(value, 64);
+        };
+        std::vector<verification::SliceAxis> selectors;
+        if (node.indices.empty() && node.index)
+            selectors.push_back({false, index(node.index.get()), {}, {}});
+        for (auto& spec : node.indices) {
+            if (!spec) throw ShapeUnsupported{"unresolved slice selector"};
+            selectors.push_back({spec->isSlice, index(spec->isSlice ? spec->start.get() : spec->index.get()),
+                                 index(spec->end.get()), index(spec->step.get())});
+        }
+        auto result = tensorRules(s).slice(*source.axes, selectors);
+        if (result.empty()) throw ShapeUnsupported{"tensor element value"};
+        return Val::tensor(std::move(result));
+    }
+
+    Val evalTensorBinary(BinaryExpressionNode& node, const Val& left, const Val& right, State& s) {
+        const auto& op = node.op;
+        const auto rules = tensorRules(s);
+        if (!node.globalOperator && !node.customOperator) {
+            if ((op == "@" || op == "@implicit") && left.axes && right.axes)
+                return Val::tensor(rules.matmul(*left.axes, *right.axes));
+            if (op == "+" || op == "-" || op == "*" || op == "/") {
+                if (left.axes && right.axes)
+                    return Val::tensor(rules.elementwise(*left.axes, *right.axes, node.latexArithmetic));
+                const auto& scalar = left.axes ? right : left;
+                if (scalar.known() && !scalar.sort.isBool) return left.axes ? left : right;
+            }
+        }
+        throw ShapeUnsupported{"tensor operator '" + op + "'"};
+    }
+
+    Val evalTensorBuiltin(FunctionCallNode& call, const std::vector<Val>& args, State& s) {
+        const auto& name = call.functionName;
+        const auto rules = tensorRules(s);
+        if (args.size() == 1 && args[0].axes) {
+            if (name == "transpose" || name == "adjoint") {
+                Axes axes = *args[0].axes;
+                if (axes.size() >= 2) std::iter_swap(axes.end() - 2, axes.end() - 1);
+                return Val::tensor(std::move(axes));
+            }
+            if (name == "clone" || name == "conjugate" || name == "zerosLike" || name == "onesLike" ||
+                name == "sqrt" || name == "exp" || name == "ln" || name == "tanh")
+                return args[0];
+        }
+        if (name == "mmContiguous" && args.size() == 2 && args[0].axes && args[1].axes)
+            return Val::tensor(rules.matmul(*args[0].axes, *args[1].axes));
+        if (name == "addAxis" && args.size() == 3 && args[0].axes && args[1].axes) {
+            auto* axis = dynamic_cast<ValueNode*>(call.arguments[2].get());
+            if (axis && (axis->value == "0" || axis->value == "1"))
+                return Val::tensor(rules.addAxis(*args[0].axes, *args[1].axes, axis->value == "1" ? 1 : 0));
+        }
+        if (name == "reshape" && args.size() > 1 && args[0].axes) {
+            const auto* type = TensorShape::tensor(call.type.get());
+            if (!type) throw ShapeUnsupported{"unresolved reshape target"};
+            Axes target;
+            for (size_t i = 1; i < type->typeArguments.size(); ++i) {
+                const auto size = TensorShape::literal(type->typeArguments[i].get());
+                if (!size) throw ShapeUnsupported{"nonliteral reshape target"};
+                target.push_back(num(*size, 64));
+            }
+            return Val::tensor(rules.reshape(*args[0].axes, target));
+        }
+        if (name == "frac" && args.size() == 2) {
+            if (args[0].axes && args[1].axes)
+                return Val::tensor(rules.elementwise(*args[0].axes, *args[1].axes, true));
+            if (args[0].axes && args[1].known()) return args[0];
+            if (args[1].axes && args[0].known()) return args[1];
+        }
+        throw ShapeUnsupported{"tensor call '" + name + "'"};
+    }
+
     Val eval(ASTNode* node, State& s) {
         if (!node) return {};
         if (verifierOptions().extended) {
@@ -694,10 +921,16 @@ private:
         if (auto* id = dynamic_cast<IdentifierNode*>(node)) {
             auto it = s.env.find(id->value);
             if (it != s.env.end()) {
-                if (it->second.known()) return it->second;
+                if (it->second.known() || it->second.axes) return it->second;
                 return unknown(it->second.sort, id->value);
             }
             return unknownOf(node, "'" + id->value + "' (a global or non-local name)");
+        }
+        if (shapeMode) {
+            if (auto* create = dynamic_cast<ClassInstanceCreationNode*>(node); create && create->className == "Tensor")
+                return evalTensorConstructor(*create, s);
+            if (auto* access = dynamic_cast<ArrayAccessNode*>(node))
+                return evalTensorSlice(*access, s);
         }
         if (auto* binary = dynamic_cast<BinaryExpressionNode*>(node)) return evalBinary(*binary, s);
         if (auto* unary = dynamic_cast<UnaryExpressionNode*>(node)) return evalUnary(*unary, s);
@@ -796,10 +1029,18 @@ private:
         return unknown(resultSort, "fp");
     }
 
+    void checkConditionalWrites(ASTNode* node) {
+        if (!shapeMode) return;
+        std::set<std::string> modified;
+        collectAssigned(node, modified);
+        if (!modified.empty()) throw ShapeUnsupported{"conditional write to '" + *modified.begin() + "'"};
+    }
+
     Val evalBinary(BinaryExpressionNode& node, State& s) {
         const std::string& op = node.op;
         // Short-circuit: the right side's checks only apply where it is evaluated.
         if (op == "and" || op == "or" || op == "implies") {
+            checkConditionalWrites(node.right.get());
             Val left = eval(node.left.get(), s);
             if (!left.known() || !left.sort.isBool) return unknownOf(&node, "condition '" + exprText(&node) + "'");
             State rightState = s;
@@ -812,6 +1053,7 @@ private:
         }
         Val left = eval(node.left.get(), s);
         Val right = eval(node.right.get(), s);
+        if (left.axes || right.axes) return evalTensorBinary(node, left, right, s);
         auto resultType = node.getType();
         const Sort resultSort = sortOf(resultType.get());
         if (!left.known() || !right.known()) {
@@ -835,7 +1077,7 @@ private:
         const z3::expr b = widen(right, common);
         const std::string text = exprText(&node);
 
-        if (op == "==") return boolVal(a == b);
+        if (op == "==") return boolVal(extentClause ? verification::extentEquality(a, b) : a == b);
         if (op == "!=") return boolVal(a != b);
         if (op == "<") return boolVal(a < b);    // signed bit-vector comparison
         if (op == "<=") return boolVal(a <= b);
@@ -859,11 +1101,14 @@ private:
             return intVal(x - y, width);
         }
         if (op == "*") {
+            if (extentClause && !x.simplify().is_numeral() && !y.simplify().is_numeral())
+                tensorRules(s).optIn("symbolic extent product");
             if (wrapReport) sideCheck(s, always, z3::bvmul_no_overflow(x, y, true) && z3::bvmul_no_underflow(x, y), overflowText);
             checkRange(s, always, x * y, width, text);
             return intVal(x * y, width);
         }
         if (op == "/" || op == "%") {
+            if (extentClause && !y.simplify().is_numeral()) tensorRules(s).optIn("symbolic extent divisor");
             const z3::expr zero = num(0, width);
             sideCheck(s, always, y != zero, "possible division by zero in '" + text + "'");
             // MIN / -1 does not fit the type (undefined behaviour in the compiled code).
@@ -910,6 +1155,7 @@ private:
     }
 
     Val evalIfExpression(IfStatementNode& node, State& s) {
+        checkConditionalWrites(&node);
         auto single = [](BlockNode* block) -> ASTNode* {
             if (!block || block->statements.size() != 1) return nullptr;
             ASTNode* only = block->statements[0].get();
@@ -924,8 +1170,20 @@ private:
         thenState.pc = s.pc && *c.e;
         State elseState = s;
         elseState.pc = s.pc && !*c.e;
+        if (shapeMode && TensorShape::tensor(node.getType().get())) {
+            if (!satisfiable(thenState.pc)) return eval(elseExpr, s);
+            if (!satisfiable(elseState.pc)) return eval(thenExpr, s);
+        }
         Val a = eval(thenExpr, thenState);
         Val b = eval(elseExpr, elseState);
+        if (a.axes || b.axes) {
+            if (!a.axes || !b.axes || a.axes->size() != b.axes->size()) throw ShapeUnsupported{"if-expression ranks"};
+            Axes axes;
+            for (size_t i = 0; i < a.axes->size(); ++i)
+                axes.push_back(z3::ite(*c.e, a.axes->at(i), b.axes->at(i)));
+            s.pc = thenState.pc || elseState.pc;
+            return Val::tensor(std::move(axes));
+        }
         if (!a.known() || !b.known() || a.sort.isBool != b.sort.isBool) return unknownOf(&node, "if-expression");
         if (a.sort.isBool) return boolVal(z3::ite(*c.e, *a.e, *b.e));
         if (a.sort.isFP || b.sort.isFP) {
@@ -1137,11 +1395,83 @@ private:
         }
     }
 
+    using AxisBindings = std::map<std::string, z3::expr>;
+
+    bool checkTensorArguments(const FunctionDeclarationNode& callee, const std::vector<Val>& args, State& s,
+                              AxisBindings& named) {
+        bool valid = true;
+        for (size_t i = 0; i < callee.parameters.size(); ++i) {
+            const auto* p = dynamic_cast<const ParameterNode*>(callee.parameters[i].get());
+            const auto* type = p ? TensorShape::tensor(p->type.get()) : nullptr;
+            if (!type) continue;
+            if (p->type->getKind() == Type::Kind::MUTABLE_BORROW || p->isMutable)
+                throw ShapeUnsupported{"mutable tensor argument of '" + callee.name + "'"};
+            if (i >= args.size() || !args[i].axes)
+                throw ShapeUnsupported{"unknown tensor argument of '" + callee.name + "'"};
+            const auto& actual = *args[i].axes;
+            const std::string label = "shape: argument " + std::to_string(i + 1) + " of '" + callee.name + "'";
+            if (actual.size() != TensorShape::rank(*type)) {
+                valid = check(s, ctx.bool_val(false), currentLine, label + " has the wrong rank");
+                continue;
+            }
+            for (size_t j = 0; j < actual.size(); ++j) {
+                const auto* axis = type->typeArguments[j + 1].get();
+                std::optional<z3::expr> expected;
+                if (auto size = TensorShape::literal(axis)) expected = num(*size, 64);
+                else if (TensorShape::isSymbol(axis)) {
+                    auto [entry, inserted] = named.emplace(axis->getName(), actual[j]);
+                    if (!inserted) expected = entry->second;
+                } else throw ShapeUnsupported{"unresolved parameter axis of '" + callee.name + "'"};
+                if (expected && !check(s, actual[j] == *expected, currentLine,
+                                      label + " may violate the axis guard at index " + std::to_string(j))) valid = false;
+            }
+        }
+        return valid;
+    }
+
+    Val tensorCallResult(const FunctionDeclarationNode& callee, const GenericType& type,
+                         const AxisBindings& named, bool valid) {
+        Axes result;
+        for (size_t i = 0; i < TensorShape::rank(type); ++i) {
+            const auto* axis = type.typeArguments[i + 1].get();
+            const auto bound = named.find(axis->getName());
+            if (valid && bound != named.end()) result.push_back(bound->second);
+            else if (valid && !named.empty() && TensorShape::literal(axis))
+                result.push_back(num(*TensorShape::literal(axis), 64));
+            else result.push_back(freshAxis(callee.name + ".axis" + std::to_string(i)));
+        }
+        return Val::tensor(std::move(result));
+    }
+
     Val evalCall(FunctionCallNode& call, State& s) {
         if (call.functionName == "assert") return unknown({}, "assert");
+        if (call.resolution && call.resolution->extentAxis) {
+            auto value = eval(call.arguments.front().get(), s);
+            const auto index = *call.resolution->extentAxis;
+            if (!contractMode || !value.axes || index >= value.axes->size())
+                throw ShapeUnsupported{"cannot determine '" + exprText(&call) + "'"};
+            return intVal(value.axes->at(index), 64);
+        }
         FunctionDeclarationNode* callee = resolveCallee(call);
         std::vector<Val> arguments;
         for (auto& argument : call.arguments) arguments.push_back(eval(argument.get(), s));
+        bool valid = true;
+        AxisBindings named;
+        const bool tensorArg = std::any_of(arguments.begin(), arguments.end(), [](const Val& v) { return v.axes != nullptr; });
+        if (shapeMode && tensorArg && call.resolution && call.resolution->builtinCandidate)
+            return evalTensorBuiltin(call, arguments, s);
+        const bool shapeCall = shapeMode && (tensorArg || (callee && program.shapeFunctions.count(callee)));
+        if (shapeMode && callee && program.unverifiedContracts.count(callee))
+            throw ShapeUnsupported{"unverified call '" + callee->name + "'"};
+        if (shapeCall) {
+            auto direct = program.directCalls.find(&call);
+            if (!callee || direct == program.directCalls.end() || direct->second != callee ||
+                dynamic_cast<PipelineCallNode*>(&call))
+                throw ShapeUnsupported{"unresolved or indirect tensor call '" + call.functionName + "'"};
+            if (contractMode && (tensorArg || TensorShape::tensor(callee->returnType.get())))
+                throw ShapeUnsupported{"tensor call in a specification '" + call.functionName + "'"};
+            valid = checkTensorArguments(*callee, arguments, s, named);
+        }
         auto callType = call.getType();
         Sort resultSort = sortOf(callType.get());
         if (verifierOptions().extended) {
@@ -1193,7 +1523,7 @@ private:
             havocMutableArguments(call.arguments, s);
             return unknown(resultSort, call.functionName);
         }
-        if (verifierOptions().verifyFrame) definitions.dependencies[&function].insert(callee);
+        if (verifierOptions().verifyFrame || !program.shapeFunctions.empty()) definitions.dependencies[&function].insert(callee);
         if (callee->returnType) resultSort = sortOf(callee->returnType.get());
         if (!callee->isSpecification && (!callee->contracts || callee->contracts->ensuresClauses.empty()) &&
             (resultSort.isFP || (resultSort.supported() && fpArgument)))
@@ -1202,6 +1532,10 @@ private:
         proveDispatch(call, *callee, arguments, s);
         Val result = callee->isSpecification && !callee->isLemma ? specificationValue(*callee, arguments, s)
                                                                   : unknown(resultSort, call.functionName);
+        if (shapeCall) {
+            if (const auto* type = TensorShape::tensor(callee->returnType.get()))
+                result = tensorCallResult(*callee, *type, named, valid);
+        }
         if (!callee->contracts || expanding.count(callee)) {
             havocMutableArguments(call.arguments, s, preserving);
             return result;
@@ -1221,6 +1555,7 @@ private:
             Val bound;
             bound.sort = sort;
             if (i < arguments.size()) {
+                bound.axes = arguments[i].axes;
                 checkNarrowing(s, arguments[i], sort, "argument " + std::to_string(i + 1) + " of '" + callee->name + "'");
                 if (auto converted = convert(arguments[i], sort)) bound.e = *converted;
             }
@@ -1234,9 +1569,9 @@ private:
                     error(currentLine, "dispatch: inconclusive public requirement");
                 continue;
             }
-            check(s, *c.e, currentLine,
-                  "call '" + exprText(&call) + "' may violate the requirement '" + clause.text + "' of '" +
-                  callee->name + "'");
+            if (!check(s, *c.e, currentLine,
+                       "call '" + exprText(&call) + "' may violate the requirement '" + clause.text + "' of '" +
+                       callee->name + "'")) valid = false;
         }
         std::vector<std::pair<std::string, Val>> written;
         for (size_t i = 0; i < callee->parameters.size() && i < call.arguments.size(); ++i) {
@@ -1250,6 +1585,7 @@ private:
         }
         calleeState.env["result"] = result;
         for (auto& clause : callee->contracts->ensuresClauses) {
+            if (shapeMode && !valid) break;
             Val c = evalContract(clause.expression.get(), calleeState);
             if (c.known() && c.sort.isBool) s.pc = s.pc && *c.e;
         }
@@ -1279,6 +1615,7 @@ private:
             Val v;
             v.sort = sort;
             if (i < arguments.size()) {
+                v.axes = arguments[i].axes;
                 if (auto converted = convert(arguments[i], sort)) v.e = *converted;
             }
             if (!v.e && sort.supported()) v.e = fresh(sort, p->name);
@@ -1345,6 +1682,7 @@ private:
         it = s.env.find(name);
         Val stored;
         stored.sort = it->second.sort;
+        stored.axes = value.axes;
         if (auto converted = convert(value, it->second.sort)) stored.e = *converted;
         else if (stored.sort.supported()) stored.e = fresh(stored.sort, name);
         it->second = stored;
@@ -1354,6 +1692,7 @@ private:
         for (const auto& name : names) {
             auto it = s.env.find(name);
             if (it == s.env.end()) continue;
+            it->second.axes.reset();
             if (it->second.sort.supported()) it->second.e = fresh(it->second.sort, name);
         }
     }
@@ -1376,6 +1715,7 @@ private:
             states = std::move(next);
             if (states.empty()) break;
             if (states.size() > 256) {
+                if (shapeMode) throw ShapeUnsupported{"more than 256 live paths"};
                 if (!tooManyPaths) {
                     if (verifierOptions().verifyFrame) error(currentLine, "frame: inconclusive path limit");
                     warning(currentLine, "'" + function.name + "' has too many paths; only the first 256 were verified");
@@ -1424,11 +1764,34 @@ private:
     }
 
     void checkEnsures(State& s, std::optional<Val> result, int line) {
+        if (shapeMode) {
+            if (const auto* type = TensorShape::tensor(function.returnType.get())) {
+                if (!result || !result->axes) throw ShapeUnsupported{"unresolved tensor return in '" + function.name + "'"};
+                if (result->axes->size() != TensorShape::rank(*type)) {
+                    check(s, ctx.bool_val(false), line, "shape: returned rank differs from '" + function.name + "' signature");
+                    return;
+                }
+                if (!inputAxes.empty()) {
+                    auto expected = tensorCallResult(function, *type, inputAxes, true);
+                    for (size_t i = 0; i < result->axes->size(); ++i)
+                        check(s, result->axes->at(i) == expected.axes->at(i), line,
+                              "shape: returned axis " + std::to_string(i) + " may differ from '" + function.name + "' signature");
+                }
+            }
+        }
         if (!function.contracts || function.contracts->ensuresClauses.empty()) return;
         State post = s;
+        if (shapeMode) {
+            for (auto frame = s.frames.rbegin(); frame != s.frames.rend(); ++frame) {
+                for (auto entry = frame->saved.rbegin(); entry != frame->saved.rend(); ++entry)
+                    if (entry->second) post.env[entry->first] = *entry->second;
+            }
+            for (const auto& [name, input] : inputTensors) post.env[name] = input;
+        }
         if (result) {
             Val bound;
             bound.sort = returnSort;
+            bound.axes = result->axes;
             if (auto converted = convert(*result, returnSort)) bound.e = *converted;
             else if (returnSort.supported()) bound.e = fresh(returnSort, "result");
             post.env["result"] = bound;
@@ -1467,6 +1830,7 @@ private:
             if (decl->initializer) {
                 Val init = eval(decl->initializer.get(), s);
                 checkNarrowing(s, init, sort, "the initial value of '" + decl->name + "'");
+                value.axes = init.axes;
                 if (auto converted = convert(init, sort)) value.e = *converted;
             }
             if (!value.e && sort.supported()) value.e = fresh(sort, decl->name);
@@ -1516,9 +1880,18 @@ private:
             return {s};
         }
         if (auto* call = dynamic_cast<FunctionCallNode*>(statement)) {
+            if (shapeMode && call->resolution && call->resolution->builtinCandidate &&
+                (call->functionName == "print" || call->functionName == "println")) {
+                for (auto& arg : call->arguments)
+                    if (!dynamic_cast<ValueNode*>(arg.get())) eval(arg.get(), s);
+                return {s};
+            }
             if (call->functionName == "assert" && !call->arguments.empty()) {
+                if (shapeMode && call->arguments.size() > 1 && !dynamic_cast<ValueNode*>(call->arguments[1].get()))
+                    throw ShapeUnsupported{"nonliteral assertion message"};
                 Val c = eval(call->arguments[0].get(), s);
                 if (!c.known() || !c.sort.isBool) {
+                    if (shapeMode) throw ShapeUnsupported{"assertion"};
                     note(currentLine, "assert(" + exprText(call->arguments[0].get()) + ") uses values the verifier does not model; it was not checked");
                     return {s};
                 }
@@ -1552,6 +1925,7 @@ private:
             return {s};
         }
         if (dynamic_cast<FunctionDeclarationNode*>(statement)) {
+            if (shapeMode) throw ShapeUnsupported{"nested function"};
             return {s};  // nested functions are verified on their own
         }
         if (auto* control = dynamic_cast<LoopControlNode*>(statement)) {
@@ -1566,7 +1940,7 @@ private:
         if (dynamic_cast<BinaryExpressionNode*>(statement) || dynamic_cast<UnaryExpressionNode*>(statement)) {
             eval(statement, s);
         }
-        else if (!dynamic_cast<MethodCallNode*>(statement) && !dynamic_cast<ValueNode*>(statement)) {
+        else if ((shapeMode || !dynamic_cast<MethodCallNode*>(statement)) && !dynamic_cast<ValueNode*>(statement)) {
             unsupported("statement '" + exprText(statement) + "'");
         }
         return {s};
@@ -1943,6 +2317,29 @@ void buildCallGraph(ProgramInfo& info) {
     for (auto* f : all) {
         if (!index.count(f)) connect(f);
     }
+    std::vector<FunctionDeclarationNode*> pending;
+    for (auto* f : all) {
+        if (hasShapeContract(*f)) pending.push_back(f);
+    }
+    if (pending.empty()) return;
+    std::map<FunctionDeclarationNode*, std::vector<FunctionDeclarationNode*>> related;
+    for (const auto& [caller, callees] : edges) {
+        for (auto* callee : callees) {
+            const bool tensorInput = std::any_of(callee->parameters.begin(), callee->parameters.end(), [](auto& arg) {
+                const auto* p = dynamic_cast<const ParameterNode*>(arg.get());
+                return p && TensorShape::tensor(p->type.get());
+            });
+            if (tensorInput || TensorShape::tensor(callee->returnType.get())) related[callee].push_back(caller);
+            if (TensorShape::tensor(callee->returnType.get()) ||
+                (callee->contracts && !callee->isSpecification)) related[caller].push_back(callee);
+        }
+    }
+    while (!pending.empty()) {
+        auto* current = pending.back();
+        pending.pop_back();
+        if (!info.shapeFunctions.insert(current).second) continue;
+        for (auto* next : related[current]) pending.push_back(next);
+    }
 }
 
 bool definedIn(const FunctionDeclarationNode& function, const std::string& mainFile) {
@@ -2029,23 +2426,26 @@ void analyzeFrames(ProgramNode& root, ProgramInfo& info, const frame::Bindings& 
 } // namespace
 
 int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bindings& bindings, bool automatic) {
+    const auto& options = verifierOptions();
+    const auto verificationStart = options.statistics ? Clock::now() : Clock::time_point{};
     ProgramInfo info;
     collectFunctions(program, info);
     buildCallGraph(info);
+    if (!info.shapeFunctions.empty()) info.directCalls = bindings;
     auto* root = dynamic_cast<ProgramNode*>(program);
     if (!root) return 1;
     const bool timed = std::getenv("TESS_FRAME_TIMING") != nullptr;
     auto start = timed ? Clock::now() : Clock::time_point{};
-    if (automatic) {
+    if (automatic || !info.shapeFunctions.empty()) {
         for (auto& [name, overloads] : info.functions)
             for (auto* fn : overloads)
-                if (fn->contracts && (fn->isExternal || !fn->body || !definedIn(*fn, mainFile)))
+                if ((fn->contracts || info.shapeFunctions.count(fn)) &&
+                    (fn->isExternal || !fn->body || !definedIn(*fn, mainFile)))
                     info.unverifiedContracts.insert(fn);
     }
     if (verifierOptions().framesEnabled()) analyzeFrames(*root, info, bindings, mainFile);
     if (timed) std::cerr << "summary_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
         Clock::now() - start).count() << std::endl;
-    const auto& options = verifierOptions();
     if (!options.frameIR.empty() || !options.checker.empty()) {
         try {
             std::string expected;
@@ -2072,7 +2472,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
     std::vector<std::pair<const FunctionDeclarationNode*, std::string>> verified;
     std::set<const FunctionDeclarationNode*> failed;
     SpecDefinitions specs;
-    specs.timed = timed;
+    specs.timed = timed || options.statistics;
     specs.automatic = automatic;
     auto verifyOne = [&](FunctionDeclarationNode& function, FunctionDeclarationNode* enclosing) {
         ++functionCount;
@@ -2087,14 +2487,19 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
             if (function.isSpecification && !function.isLemma) verifier.runSpecification();
             else verifier.run();
         }
+        catch (const ShapeUnsupported& e) {
+            diagnostics.push_back({Severity::Error, verifier.line(), "shape: inconclusive in '" + function.name +
+                                   "': " + e.reason, ""});
+        }
         catch (const z3::exception& e) {
-            diagnostics.push_back({verifierOptions().verifyFrame ? Severity::Error : Severity::Warning, function.line,
+            diagnostics.push_back({verifierOptions().verifyFrame || info.shapeFunctions.count(&function) ? Severity::Error : Severity::Warning, function.line,
                                    "verification of '" + function.name + "' stopped: " + std::string(e.msg()), ""});
         }
         obligations += verifier.obligations;
         bool hasError = false;
         for (size_t i = before; i < diagnostics.size(); ++i) hasError = hasError || diagnostics[i].severity == Severity::Error;
-        if (verifierOptions().verifyFrame && (hasError || verifier.failures)) failed.insert(&function);
+        if ((verifierOptions().verifyFrame || !info.shapeFunctions.empty()) && (hasError || verifier.failures))
+            failed.insert(&function);
         if (!hasError && verifier.obligations > 0) {
             verified.emplace_back(&function, function.name + " (" + std::to_string(verifier.obligations) + " check" +
                                (verifier.obligations == 1 ? "" : "s") + ")");
@@ -2119,6 +2524,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
         verifyOne(*function, nullptr);
     }
 
+    const auto verificationTime = options.statistics ? Clock::now() - verificationStart : Clock::duration{};
     std::stable_sort(diagnostics.begin(), diagnostics.end(),
                      [](const Diagnostic& a, const Diagnostic& b) { return a.line < b.line; });
     int errors = 0;
@@ -2133,7 +2539,7 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
     }
     if (timed) std::cerr << "solver_us=" << std::chrono::duration_cast<std::chrono::microseconds>(
         specs.solverTime).count() << std::endl;
-    if (verifierOptions().verifyFrame) {
+    if (verifierOptions().verifyFrame || !info.shapeFunctions.empty()) {
         size_t before;
         do {
             before = failed.size();
@@ -2143,6 +2549,18 @@ int verifyProgram(ASTNode* program, const std::string& mainFile, const frame::Bi
         } while (before != failed.size());
     }
     if (automatic) return errors || warnings ? 1 : 0;
+    if (options.statistics) {
+        auto micros = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::microseconds>(d).count(); };
+        unsigned major, minor, build, revision;
+        Z3_get_version(&major, &minor, &build, &revision);
+        std::ostringstream stats;
+        stats << "verify-stats: type_us=" << options.typeMicroseconds
+              << " verify_us=" << micros(verificationTime) << " solver_us=" << micros(specs.solverTime)
+              << " queries=" << specs.queries << " unknown=" << specs.unknown << " timeouts=" << specs.timeouts
+              << " simplified=" << specs.simplified << " timeout_ms=" << options.timeoutMilliseconds
+              << " z3=" << major << "." << minor << "." << build << "." << revision;
+        std::cerr << stats.str() << std::endl;
+    }
     for (const auto& [function, name] : verified)
         if (!failed.count(function)) std::cout << "verified: " << name << std::endl;
     std::cout << "verify: " << functionCount << " function(s), " << obligations << " check(s), " << errors

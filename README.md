@@ -30,16 +30,17 @@ Change the second matrix to 4 × 5 and [the call fails to compile](tests/semanti
 
 - **[Tensor dimensions](docs/named-runtime.md)** — When the compiler cannot
   establish that the two `:_k` sizes agree, the caller checks them at runtime
-  before entering `multiply`. Named axes currently work on direct calls to
-  non-overloaded top-level functions in the native compiler.
+  before entering `multiply`. Named axes work on direct calls to
+  non-overloaded top-level functions.
 - **[Ownership and borrowing](docs/memory-model-design.md)** — By default,
   the compiler rejects use after a move (`<-`) and conflicting borrows, such
   as taking `&mut` while a shared borrow is live. `--no-strict-ownership`
   disables strict checking. Unsafe code and native calls need separate review.
 - **[Function contracts](LANGUAGE_SPEC.md#12-contracts-and-static-verification-tess---verify)** —
   With Z3, `tess --verify` checks preconditions (`requires`), postconditions
-  (`ensures`), and loop invariants. It mainly covers integer and Boolean code
-  in top-level functions. Ordinary contracts generate no runtime checks.
+  (`ensures`), and loop invariants. A [tensor shape contract](#verifying-tensor-shapes)
+  can state `ensures extent(result, 0) == extent(a, 0)` so every returned matrix
+  has as many rows as `a`. Ordinary contracts generate no runtime checks.
   Use `assert` when a condition must be checked during execution.
 
 ## Strengths and trade-offs
@@ -336,6 +337,28 @@ From the build output directory:
 ./tess --emit-exe ../tests/native/003_posix_dynamic_symbol_default.csec -o out
 ./out
 ```
+
+### Verifying tensor shapes
+
+From the repository root, run these examples with a Z3-enabled `tess` on your `PATH`.
+
+```sh
+tess --verify --verify-stats examples/tensor_shape_contracts.csec
+tess --verify --experimental-verify-shapes examples/tensor_shape_reshape.csec
+```
+
+The [matrix product](examples/tensor_shape_contracts.csec) checks that the inner
+dimensions agree and that each output axis comes from the correct input.
+Change `product(3, 3)` to `product(3, 4)` to see a precondition violation.
+`--verify-stats` reports type checking, verification and solver times.
+
+The [reshape example](examples/tensor_shape_reshape.csec) needs the experimental
+flag because it multiplies two unknown axis lengths. Without the flag, verification
+reports an inconclusive result and exits with status 1. Shape proofs cover dimensions
+only. Compiled programs keep their runtime dimension checks.
+
+See the [supported operations](LANGUAGE_SPEC.md#1211-tensor-shape-contracts)
+and [benchmark results in Korean](docs/tensor-shape-verification-plan.md).
 
 ### Selfhost and interactive use
 

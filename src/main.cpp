@@ -351,9 +351,14 @@ int Invocation::target() {
 }
 
 int Invocation::types() {
+    using Clock = std::chrono::steady_clock;
+    const auto start = verifierOptions().statistics ? Clock::now() : Clock::time_point{};
     checker = std::make_unique<TypeChecker>();
-    if (verifierOptions().framesEnabled()) checker->frameTargets = &bindings;
+    if (outputMode == OutputMode::Verify) checker->frameTargets = &bindings;
     if (!dispatch::prepare(ast.get(), hostTarget.features) || !checkTypes(ast.get(), *checker)) return 1;
+    if (verifierOptions().statistics) {
+        verifierOptions().typeMicroseconds = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
+    }
     if (outputMode == OutputMode::Verify) return 0;
     if (dispatch::needsVerification()) return verify();
     return dispatch::finish() ? 0 : 1;

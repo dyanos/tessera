@@ -39,6 +39,8 @@ void printUsage(const char* programName) {
         << "  --verify-wrap       --verify with wrap-around (bit-vector) integers; overflow is not an error\n"
         << "  --verify-overflow   with --verify-wrap, still report possible integer overflow\n"
         << "  --verify-timeout <ms>  --verify with a per-check solver time limit (default 10000)\n"
+        << "  --verify-stats      With --verify, report type checking, verification and solver statistics\n"
+        << "  --experimental-verify-shapes  With --verify, enable broadcast, strided slices and symbolic products\n"
         << "  --experimental-deferred-lambda  Allow deferred initialization of function-typed val bindings\n"
         << "  --syntax-only, --parse-only  Parse only, no code generation\n"
         << "  --expand                     Print the program after macro expansion\n"
@@ -237,6 +239,14 @@ int Invocation::options(int argc, char** argv, bool positional, Driver driver) {
             outputMode = OutputMode::Verify;
             continue;
         }
+        if (arg == "--verify-stats") {
+            verifierOptions().statistics = true;
+            continue;
+        }
+        if (arg == "--experimental-verify-shapes") {
+            verifierOptions().experimentalShapes = true;
+            continue;
+        }
         if (arg == "--frame-ir" || arg == "--frame-checker") {
             if (++i == argc || !*argv[i]) {
                 std::cerr << "Missing path after " << arg << "\n";
@@ -408,6 +418,10 @@ int Invocation::options(int argc, char** argv, bool positional, Driver driver) {
     }
     if (verifierOptions().auditFrame && verifierOptions().verifyFrame) {
         std::cerr << "--audit-frame and --verify-frame are mutually exclusive\n";
+        return 1;
+    }
+    if ((verifierOptions().statistics || verifierOptions().experimentalShapes) && outputMode != OutputMode::Verify) {
+        std::cerr << "--verify-stats and --experimental-verify-shapes require --verify\n";
         return 1;
     }
     if (verifierOptions().framesEnabled() && outputMode != OutputMode::Verify) {

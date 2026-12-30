@@ -13,6 +13,9 @@ struct VerifierOptions {
     bool auditFrame = false;
     bool verifyFrame = false;
     bool extended = false;
+    bool experimentalShapes = false;
+    bool statistics = false;
+    long long typeMicroseconds = 0;
     std::string frameIR;
     std::string checker;
     bool framesEnabled() const { return auditFrame || verifyFrame; }

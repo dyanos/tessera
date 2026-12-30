@@ -133,7 +133,7 @@ std::unique_ptr<Type> tensorBuiltinType(FunctionCallNode& node) {
             const char* end = literal->value.data() + literal->value.size();
             const auto parsed = std::from_chars(literal->value.data(), end, extent);
             if (parsed.ec != std::errc{} || parsed.ptr != end || extent <= 0 ||
-                extent > (int64_t(1) << 59) / count) return nullptr;
+                extent > TensorLimits::maxElements / count) return nullptr;
             count *= extent;
             args.push_back(std::make_unique<TypeVariableType>(std::to_string(extent)));
         }

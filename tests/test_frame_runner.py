@@ -28,7 +28,8 @@ class Runner(unittest.TestCase):
                                    capture_output=True, text=True, errors="replace", timeout=120)
                 self.assertEqual(p.returncode == 0, success, p.stdout + p.stderr)
                 if success:
-                    self.assertIn("7 passed, 0 failed", p.stdout)
+                    fixtures = list(Path(__file__).with_name("verify").glob("*.csec"))
+                    self.assertIn(f"verify: {len(fixtures)} passed, 0 failed", p.stdout)
 
 
 if __name__ == "__main__":

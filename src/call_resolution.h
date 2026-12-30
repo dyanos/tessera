@@ -2,6 +2,7 @@
 
 #include "call_builtins.h"
 #include "type.h"
+#include <optional>
 
 class ASTNode;
 class FunctionCallNode;
@@ -19,6 +20,8 @@ struct Resolution {
     std::shared_ptr<const FunctionType> signature;
     Types templateArguments;
     bool shaped = false;
+    bool builtinCandidate = false;
+    std::optional<size_t> extentAxis;
 };
 
 bool contextualIntegerOperator(const std::string& op);

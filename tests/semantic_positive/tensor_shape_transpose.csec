@@ -1,0 +1,9 @@
+def flip(a: &Tensor<Float, :_m, :_n>): Tensor<Float, :_n, :_m> = transpose(a)
+
+def main(): Int {
+    var a = new Tensor<Float, 2, 3>(0.0);
+    a[0, 2] = 1.0;
+    val b: Tensor<Float, 3, 2> = flip(&a);
+    if (b[2, 0] == 1.0 and b[1, 0] == 0.0) { return 0; }
+    return 1;
+}

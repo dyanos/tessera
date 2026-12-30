@@ -207,6 +207,10 @@ private:
     int undefinedNameErrors = 0;
     std::set<std::tuple<int, int, std::string>> undefinedNameSites;
     int specificationDepth = 0;
+    enum class ExtentScope { None, Input, Output };
+    ExtentScope extentScope = ExtentScope::None;
+    std::set<const FunctionDeclarationNode*> extentFunctions;
+    std::unordered_map<const FunctionDeclarationNode*, std::pair<int, int>> functionValueUses;
     std::set<std::string> specificationFunctions;
     std::set<std::string> ghostVariables;
     const Type* currentReturnType = nullptr;  // declared return type of the function being checked
@@ -252,6 +256,7 @@ private:
     void forgetMutableShapes(bool expose = false);
     OwnershipState* findShapeBinding(const std::string& name);
     void checkTensorConstructor(ClassInstanceCreationNode& node);
+    void checkContractExtent(FunctionCallNode& node);
     void checkTensorReturn(ASTNode* expression);
     void checkTensorCall(FunctionCallNode& node, const FunctionType& signature, const FunctionDeclarationNode* declaration);
     std::vector<std::vector<std::vector<std::unordered_map<std::string, OwnershipState>>>> loopExitStates;

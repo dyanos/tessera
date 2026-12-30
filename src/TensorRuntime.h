@@ -1,6 +1,7 @@
 #pragma once
 
 #include "codegen.h"
+#include "tensor_limits.h"
 
 #include <cstdint>
 #include <string>
@@ -139,8 +140,8 @@ inline llvm::Value* allocateTensor(CodeGenerator& cg, llvm::Value* rank, llvm::V
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
 
     llvm::Value* tooLarge = cg.builder.CreateOr(
-        cg.builder.CreateICmpUGT(count, i64(cg, (int64_t(1) << 59)), "tensor.count.too.large"),
-        cg.builder.CreateICmpUGT(rank, i64(cg, 1 << 20), "tensor.rank.too.large"), "tensor.size.invalid");
+        cg.builder.CreateICmpUGT(count, i64(cg, TensorLimits::maxElements), "tensor.count.too.large"),
+        cg.builder.CreateICmpUGT(rank, i64(cg, TensorLimits::maxRank), "tensor.rank.too.large"), "tensor.size.invalid");
     tensorFailIf(cg, tooLarge, "Tensor error: tensor size is out of range");
     llvm::Value* tensor = mallocBytes(cg, i64(cg, 32), tensorPtrTy, "tensor");
     llvm::Value* dims = mallocBytes(

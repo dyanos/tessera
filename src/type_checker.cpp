@@ -12,6 +12,7 @@
 #include "tensor_builtins.h"
 
 #include <algorithm>
+#include <charconv>
 #include <iostream>
 #include <llvm/Support/SaveAndRestore.h>
 #include <set>
@@ -987,6 +988,49 @@ void TypeChecker::checkTensorConstructor(ClassInstanceCreationNode& node) {
     rememberTensor(&node, std::move(resolvedType));
 }
 
+void TypeChecker::checkContractExtent(FunctionCallNode& node) {
+    node.type = std::make_unique<BasicType>("Long");
+    if (extentScope == ExtentScope::None || !returnFunction || returnFunction->isSpecification ||
+        returnFunction->isAsync || returnFunction->isUnsafe || !returnFunction->body) {
+        reportError("Type error: extent is available only in contracts of direct, safe functions with a body");
+        return;
+    }
+    if (node.arguments.size() != 2 || !node.explicitTypeArgs.empty()) {
+        reportError("Type error: extent expects a tensor and a zero-based axis literal");
+        return;
+    }
+    const auto* id = dynamic_cast<const IdentifierNode*>(node.arguments[0].get());
+    const Type* type = nullptr;
+    if (id && id->value == "result" && extentScope == ExtentScope::Output) {
+        type = returnFunction->returnType.get();
+    } else if (id) {
+        for (const auto& argument : returnFunction->parameters) {
+            const auto* p = dynamic_cast<const ParameterNode*>(argument.get());
+            if (p && p->name == id->value && !p->isMutable) type = p->type.get();
+        }
+    }
+    const auto* tensor = TensorShape::tensor(type);
+    if (!tensor || type->getKind() == Type::Kind::MUTABLE_BORROW) {
+        reportError("Type error: extent requires a read-only tensor parameter or tensor result");
+        return;
+    }
+    const auto* literal = dynamic_cast<const ValueNode*>(node.arguments[1].get());
+    size_t axis = 0;
+    if (literal && literal->valueType == TokenType::INTEGER_LITERAL) {
+        const auto& text = literal->value;
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, axis);
+        if (parsed.ec == std::errc{} && parsed.ptr == end && axis < TensorShape::rank(*tensor)) {
+            node.resolution->extentAxis = axis;
+            extentFunctions.insert(returnFunction);
+            tensorBorrowCalls[&node] = nullptr;
+            return;
+        }
+    }
+    reportError("Type error: extent requires a zero-based integer literal below tensor rank " +
+                std::to_string(TensorShape::rank(*tensor)));
+}
+
 void TypeChecker::checkTensorReturn(ASTNode* expression) {
     if (!requiredReturnShape) return;
     const auto actual = provenTensor(expression);
@@ -1379,6 +1423,9 @@ void TypeChecker::visit(FunctionDeclarationNode& node) {
 
 void TypeChecker::checkFunctionBody(FunctionDeclarationNode& node, FunctionSymbol* symbol, bool shapeSignature) {
     auto& cg = tessera::currentSession().codegen();
+    const bool direct = node.contracts && !cg.symbolTable.getCurrentSymbol() &&
+                        cg.symbolTable.functionOverloads(node.name).size() == 1;
+    llvm::SaveAndRestore<ExtentScope> extent(extentScope, ExtentScope::None);
     llvm::SaveAndRestore<size_t> shapes(shapeScopeStart, ownershipScopes.size());
     llvm::SaveAndRestore<const Type*> resultShape(requiredReturnShape,
         shapeSignature && TensorShape::tensor(node.returnType.get()) ? node.returnType.get() : nullptr);
@@ -1414,13 +1461,17 @@ void TypeChecker::checkFunctionBody(FunctionDeclarationNode& node, FunctionSymbo
             local->accept(*this);
         }
         // `requires` sees the parameters; `ensures` also sees `result`, the returned value.
+        if (direct) extentScope = ExtentScope::Input;
         for (auto& clause : node.contracts->requiresClauses) checkContractClause(clause, "requires", true);
+        extentScope = ExtentScope::None;
         for (auto& clause : node.contracts->decreases) checkContractClause(clause, "decreases", false);
         cg.symbolTable.enterScope();
         if (node.returnType && !node.returnType->isVoidTy() && node.returnType->getName() != "Unit") {
             bindVariable("result", node.returnType, false);
         }
+        if (direct) extentScope = ExtentScope::Output;
         for (auto& clause : node.contracts->ensuresClauses) checkContractClause(clause, "ensures", true);
+        extentScope = ExtentScope::None;
         cg.symbolTable.exitScope();
     }
 
@@ -1953,6 +2004,13 @@ void TypeChecker::visit(ProgramNode& node) {
     }
     for (auto& instance : operatorInstances) node.statements.push_back(std::move(instance));
     operatorInstances.clear();
+    for (auto* fn : extentFunctions) {
+        const auto found = functionValueUses.find(fn);
+        if (found == functionValueUses.end()) continue;
+        llvm::SaveAndRestore<int> line(currentLine, found->second.first);
+        llvm::SaveAndRestore<int> column(currentColumn, found->second.second);
+        reportError("Type error: function '" + fn->name + "' has a tensor extent contract and must be called directly");
+    }
     ast_walk::walk(&node, nullptr, [](ASTNode* part, std::unique_ptr<ASTNode>* slot) {
         auto* stage = dynamic_cast<PipelineCallNode*>(part);
         if (slot && stage && stage->method) {
@@ -3340,6 +3398,10 @@ void TypeChecker::visit(IdentifierNode& node) {
             if (signature && TensorShape::hasSignature(*signature)) {
                 reportError("Type error: function '" + node.value + "' has named tensor dimensions and must be called directly");
             }
+            else if (auto found = tensorBorrowTargets.find(dynamic_cast<const FunctionSymbol*>(symbol));
+                     found != tensorBorrowTargets.end() && found->second->contracts) {
+                functionValueUses.try_emplace(found->second, currentLine, currentColumn);
+            }
         }
         return;
     }
@@ -3651,6 +3713,11 @@ void TypeChecker::visit(FunctionCallNode& node) {
     if (frameTargets) frameTargets->erase(&node);
     const FunctionSymbol* target = nullptr;
     auto& resolved = node.resolution.emplace(node.functionName);
+    resolved.builtinCandidate = !calledSymbol && !cg.symbolTable.getEnclosingClassSymbol();
+    if (resolved.builtinCandidate && node.functionName == "extent") {
+        checkContractExtent(node);
+        return;
+    }
     if (function) {
         target = cg.symbolTable.lookupFunction(node.functionName, call_resolution::argumentTypes(node.arguments));
         if (!target) {

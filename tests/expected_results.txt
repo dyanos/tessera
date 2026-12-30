@@ -321,7 +321,12 @@ tests/positive/11_tensor/130_tensor_view.csec 0 0
 tests/positive/11_tensor/131_add_axis.csec 0 0
 tests/positive/11_tensor/132_tensor_view_scope.csec 0 0
 tests/positive/11_tensor/133_view_reduction.csec 0 0
+tests/positive/11_tensor/134_gpu_kernel.csec 0 0
+tests/positive/11_tensor/135_latex_tensor.csec 0 0
+tests/positive/11_tensor/136_latex_products.csec 0 0
+tests/positive/11_tensor/137_latex_broadcast.csec 0 0
 tests/positive/11_tensor/138_latex_forall_assignments.csec 0 0
+tests/positive/11_tensor/139_math_block.csec 0 0
 tests/positive/12_native/120_stdout_functions.csec 0 0
 tests/positive/12_native/121_stdin_functions.csec 0 0
 tests/positive/12_native/122_math_functions.csec 0 0
@@ -404,6 +409,7 @@ tests/semantic_positive/preduce_emit_ir.csec 0 34
 tests/semantic_positive/raw_pointer_deref_in_unsafe_context.csec 0 0
 tests/semantic_positive/tensor_shape_branch_mutation.csec 0 0
 tests/semantic_positive/tensor_shape_shared_dimension.csec 0 0
+tests/semantic_positive/tensor_shape_transpose.csec 0 0
 tests/semantic_positive/tensor_shape_unrelated_dimensions.csec 0 0
 tests/semantic_positive/tensor_stack_allocation.csec 0 0
 tests/stdlib/data/alias_helper.csec 0 0
@@ -463,5 +469,6 @@ tests/stdlib/positive/44_file_pipeline.csec 0 0
 tests/stdlib/positive/45_dataframe_pipeline.csec 0 0
 tests/stdlib/positive/46_autodiff_pipeline.csec 0 0
 tests/stdlib/positive/47_binary.csec 0 0
+tests/stdlib/positive/48_matmul.csec 0 0
 tests/stdlib/positive/json_strict.csec 0 0
 tests/stdlib/positive/tui.csec 0 0

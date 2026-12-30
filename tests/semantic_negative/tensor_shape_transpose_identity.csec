@@ -1,0 +1,5 @@
+def flip(a: &Tensor<Float, :_m, :_n>): Tensor<Float, :_n, :_m> = a + 0
+
+def main(): Int {
+    return 0;
+}

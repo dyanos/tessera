@@ -1,0 +1,4 @@
+08_scalar_shape_contracts.csec:22: error: 'wrongRows' may return without satisfying 'ensures result == cols'
+verified: transposedRows (2 checks)
+verified: squareRows (2 checks)
+verify: 4 function(s), 6 check(s), 1 error(s), 0 warning(s)

@@ -1,0 +1,13 @@
+def packSix(a: &Tensor<Double, :_m, :_n>): Tensor<Double, 3, 2>
+    requires extent(a, 0) * extent(a, 1) == 6
+    ensures extent(result, 0) == 3
+    ensures extent(result, 1) == 2
+{
+    return reshape(a, 3, 2);
+}
+
+def main(): Int {
+    val input = new Tensor<Double, 2, 3>(1.0);
+    val output = packSix(&input);
+    return 0;
+}

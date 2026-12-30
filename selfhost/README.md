@@ -120,6 +120,11 @@ four stages. See [grammar coverage](../docs/grammar-coverage.md) for the
 per-input execution and diagnostic checks. Add `--require-verifier` for a
 build with Z3.
 
+The CMake drivers also share the native [tensor shape verifier](../LANGUAGE_SPEC.md#1211-tensor-shape-contracts).
+Run `python -B tests/verify_tensor_shapes.py x64/Release/tess-selfhost-stage2.exe`
+to check both default and experimental shape rules on the second stage.
+See the [test groups](../tests/README.md#tensor-shape-verification) for narrower checks.
+
 When the output directory is outside the project or more than two levels
 below the project root, the stage builder copies `lib/std` beside the stages.
 The runners select this copy so that `std.memory` resolves within the

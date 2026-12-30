@@ -33,3 +33,28 @@ Layout:
 Notes:
 - The suite is intentionally broad. Some programs target parser coverage, some target later semantic/codegen support.
 - Several files use overlapping syntax on purpose so regressions are easier to localize.
+
+## Tensor shape verification
+
+Run the shape suite from the repository root with a Z3-enabled compiler.
+Use the path to your native or CMake selfhost executable.
+
+```sh
+python -B tests/verify_tensor_shapes.py x64/Release/tess.exe
+python -B tests/verify_tensor_shapes.py x64/Release/tess-selfhost-stage2.exe --group runtime
+```
+
+[`run_suite.sh`](run_suite.sh) includes the shape suite when Z3 is available.
+Select a group with `--group` to isolate a failure.
+
+| Group | What it checks |
+| --- | --- |
+| `inputs`, `returns`, `calls` | Axis syntax and bounds, return paths, and contracts across direct calls |
+| `safety`, `operations` | Counterexamples, unsupported proofs, experimental gates and wrap-around arithmetic |
+| `runtime` | Both [matrix product](../examples/tensor_shape_contracts.csec) and [reshape](../examples/tensor_shape_reshape.csec) examples, including emitted guards and failing variants |
+| `stats`, `benchmark` | Solver statistics, timeout handling and matched scalar and tensor cases |
+
+On Windows, `./tests/run_tensor_shape_guards.ps1 -Compiler ./x64/Release/tess.exe`
+checks the type checker and emitted runtime guards without requiring Z3.
+See [benchmark instructions](../docs/compiler-benchmarks.md#텐서-shape-계약-검증)
+for repeated measurements.

@@ -868,6 +868,60 @@ counterexample: the parameters' values and the local variables at that point:
 `tess --verify` exits with status 1 when there is an error, 0 otherwise (warnings and notes do not
 fail). No code is generated in this mode.
 
+#### 12.1.1 Tensor shape contracts
+
+In `requires` and `ensures`, `extent(t, axis)` denotes the length of one axis as a `Long`.
+The first argument must name a read-only tensor parameter or, in `ensures`, a tensor
+`result`. The axis is a zero-based decimal integer literal strictly below the rank.
+Rank-zero tensors have no such axis. This form is available in safe, synchronous,
+non-overloaded top-level functions with a body. They must be called directly.
+A user declaration named `extent` keeps its ordinary meaning.
+
+```csec
+def flip(a: &Tensor<Double, :_m, :_n>): Tensor<Double, :_n, :_m>
+    ensures extent(result, 0) == extent(a, 1)
+    ensures extent(result, 1) == extent(a, 0)
+{
+    return transpose(a);
+}
+```
+
+`--verify` models shapes for these functions and the calls needed to check them.
+Repeated dimension names in a signature share an axis value within that function.
+Symbolic input lengths range from zero through 2^59. A slice can be empty, while a
+constructor requires positive lengths for its allocated axes. For at most one unknown
+axis, the input model uses the total element limit as well. With several unknown axes
+the bounds are independent, so a counterexample can include an infeasible total size.
+The verifier checks the axes of the actual return expression on each reachable path.
+At a direct call it checks the input rank, fixed and repeated dimensions and `requires`
+before using the signature's named bindings and the callee's `ensures`. State the
+axis relationships needed by callers explicitly, especially for a fixed-only return type.
+
+- The default rules cover tensor construction, shape-preserving operations, transpose,
+  adjoint, elementwise operations with equal shapes, matrix multiplication, `addAxis`,
+  unit-step slices and `reshape` with at most one unknown input axis and positive literal targets.
+  For two symbolic output dimensions, a zero axis or bounds of 2^29 and 2^30 in either
+  order suffice to prove the allocation limit without symbolic multiplication.
+- `--verify --experimental-verify-shapes` also allows prefix or suffix broadcasting in
+  LaTeX arithmetic and tensor `frac`, positive strided slices, multiple unknown input axes for
+  `reshape`, and symbolic products and divisors in extent clauses. Allocation and reshape
+  element counts are checked without wrap-around even under `--verify-wrap`.
+- An unsupported shape operation, an unresolved dependency, a solver timeout or more than
+  256 live paths makes the shape proof inconclusive and verification fails. A proof
+  concerns metadata only. It does not establish element values, memory availability or
+  termination. Ordinary compilation emits no `extent` call and retains runtime checks.
+
+The [matrix product](examples/tensor_shape_contracts.csec) runs under `--verify`.
+The [reshape example](examples/tensor_shape_reshape.csec) uses
+`--verify --experimental-verify-shapes` to check that the caller supplies six
+elements and that reshaping them to 3 × 2 preserves the element count.
+
+`--verify --verify-stats` prints one line to standard error for a completed verification.
+`type_us` measures the type-checking stage. `verify_us` includes analysis and solving before
+diagnostic output. `solver_us` counts time in solver checks, excluding dispatch probes.
+The line also reports query, unknown, timeout and simplification counts, the per-query
+timeout in milliseconds and the linked Z3 version.
+
 ### 12.2 Integer semantics
 
 - **Default:** integers are mathematical integers constrained to their type's range, and every
@@ -949,10 +1003,11 @@ conversion from mathematical integers to floating point produces an error.
 Modelled: `Int`, `Long`, `Short`, `Byte`, `Char`, `Bool` locals and parameters; literals;
 arithmetic, comparison, logical (`and`, `or`, `!`, `implies`, `iff`, `xor`), and bitwise operators;
 `val`/`var`, assignment (`=`, `op=`, `++`, `--`), `if`/`else` (also as an expression), `while`,
-range `for`, `return`, `assert`, calls to top-level functions. Everything else (other types,
-methods, fields, collections, globals) is an unknown value: the verifier may then report a check
-it cannot prove, but it never proves a false property. Such places are listed as notes. Methods of
-classes and structs are not verified yet.
+range `for`, `return`, `assert`, calls to top-level functions.
+[Tensor shape contracts](#1211-tensor-shape-contracts) also model axis lengths.
+An unsupported operation in a shape proof makes verification fail as inconclusive.
+The scalar verifier generally treats unmodelled values as unknown and lists them
+in notes. Methods of classes and structs are not verified yet.
 
 ### 12.5 Building with Z3
 
@@ -1598,7 +1653,8 @@ borrows (`val v = &m[:, 1]`) and explicit matrix/vector addition
 (`addAxis(m, bias, 1)`). Reading `m[:, 1]` by value still makes a copy.
 [Named dimensions](docs/named-runtime.md) impose equality constraints at
 direct calls. The caller checks unresolved equalities before entering the
-callee. Conflicting constants are compile errors.
+callee. Conflicting constants are compile errors. In `requires` and `ensures`,
+[`extent(t, axis)`](#1211-tensor-shape-contracts) gives the length of a zero-based axis.
 
 A local read-only view has two sets of bounds. Construction checks that the
 selected elements fit the source allocation. An index into the view must
