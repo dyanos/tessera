@@ -2,9 +2,11 @@ import "model.csec";
 
 external def clock(): Int;
 
+def benchmarkToken(i: Int): Int = i % 4;
+
 def main(): Int {
     val ids = new Tensor<Int, 9>();
-    for (i <- 0 until 9) { ids[i] = i % 4; }
+    $\forall_{i<9}{ids[i] = \operatorname{benchmarkToken}(i)}$;
     for (sample <- 0 until 6) {
         var w = initGPT(42);
         var total = 0.0;

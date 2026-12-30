@@ -2,11 +2,7 @@ def velocity(omega: Double, K: Double, field: Double): Double =
     $omega + K \cdot field$;
 
 def direct(phase: &Tensor<Double, 256>, field: &mut Tensor<Double, 256>, n: Int) {
-    for (i <- 0 until n) {
-        val angle = phase[i];
-        val total = $\sum_{j=1}^{n} \sin(phase[j-1] - angle)$;
-        field[i] = total / n;
-    }
+    $\forall_{i<n}{field[i] = \frac{\sum_{j=0}^{n-1} \sin(phase[j] - phase[i])}{n}}$;
 }
 
 def moments(phase: &Tensor<Double, 256>, n: Int): (Double, Double) {
@@ -25,10 +21,7 @@ def meanField(phase: &Tensor<Double, 256>, field: &mut Tensor<Double, 256>, n: I
     requires n >= 64
 {
     S, C = moments(&phase, n);
-    for (i <- 0 until n) {
-        val angle = phase[i];
-        field[i] = $S \cdot \cos(angle) - C \cdot \sin(angle)$;
-    }
+    $\forall_{i<n}{field[i] = S \cdot \cos(phase[i]) - C \cdot \sin(phase[i])}$;
 }
 
 def coherence(phase: &Tensor<Double, 256>, n: Int): Double {
@@ -44,10 +37,11 @@ def simulate(n: Int, K: Double): Double
     var mid = new Tensor<Double, 256>();
     var field = new Tensor<Double, 256>();
     var reference = new Tensor<Double, 256>();
-    for (i <- 0 until n) {
-        phase[i] = 2.399963229728653 * i;
-        omega[i] = (2.0 * i + 1.0) / n - 1.0;
-    }
+    val goldenAngle = 2.399963229728653;
+    $\forall_{i<n}{
+        phase[i] = goldenAngle * i;
+        omega[i] = (2.0 * i + 1.0) / n - 1.0
+    }$;
     val dt = 0.05;
     for (stepIndex <- 0 until 240) {
         coupling(&phase, &mut field, n);
@@ -58,13 +52,9 @@ def simulate(n: Int, K: Double): Double
             }
             println("N=" + n + " K=" + K + " t=" + dt * stepIndex + " R=" + coherence(&phase, n));
         }
-        for (i <- 0 until n) {
-            mid[i] = phase[i] + 0.5 * dt * velocity(omega[i], K, field[i]);
-        }
+        $\forall_{i<n}{mid[i] = phase[i] + 0.5 * dt * \operatorname{velocity}(omega[i], K, field[i])}$;
         coupling(&mid, &mut field, n);
-        for (i <- 0 until n) {
-            phase[i] = phase[i] + dt * velocity(omega[i], K, field[i]);
-        }
+        $\forall_{i<n}{phase[i] = phase[i] + dt * \operatorname{velocity}(omega[i], K, field[i])}$;
     }
     val R = coherence(&phase, n);
     println("N=" + n + " K=" + K + " t=12 R=" + R);

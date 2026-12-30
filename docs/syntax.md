@@ -1577,6 +1577,17 @@ $\forall_{i<n}{
 }$;
 ```
 
+Use `val` for a value local to one iteration. A guard applies only to the
+following assignment. When false, it skips the target and the right-hand side.
+This example sums each row locally and writes only positive totals.
+
+```csec
+$\forall_{i<m}{
+    val total = \sum_{j=0}^{n-1} a[i,j];
+    if (total > 0.0) y[i] = total
+}$;
+```
+
 Keep separate loops when a later operation needs the entire previous pass to
 finish. For example, [the DFT](../examples/fft_denoise.csec) computes all
 frequency bins before copying the results over its input.
@@ -1596,7 +1607,7 @@ Fusion requires matching axis names and bounds (integer literals or the same
 identifier). Each tensor must be a local `val` created with `new Tensor<Double, ...>`
 in the same block. Each access must use all loop indices in order, such as
 `a[i,j]`. The compiler accepts numeric literals and built-in addition, subtraction
-and multiplication. Calls, slices, shifted indices and transposes keep separate
+and multiplication. Local bindings, guards, calls, slices, shifted indices and transposes keep separate
 loops. Ordinary `for` statements are unaffected.
 
 ## Syntax Sugar

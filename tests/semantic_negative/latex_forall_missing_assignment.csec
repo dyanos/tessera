@@ -1,0 +1,4 @@
+def main(): Int {
+    $\forall_{i<4}{val x = i + 1.0}$;
+    return 0;
+}

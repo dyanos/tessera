@@ -67,6 +67,15 @@ check("transpose", 4, r"""
     if (b[0,1] != 1.0) { return 1; }
 """)
 
+check("guarded local reduction", 3, r"""
+    $\forall_{i<8}{x[i] = 1.0}$;
+    $\forall_{i<8}{
+        val total = \sum_{j=0}^{i} x[j];
+        if (total > 1.0) y[i] = total + x[i-1]
+    }$;
+    if (y[0] != 0.0 or y[1] != 3.0 or y[7] != 9.0) { return 1; }
+""")
+
 check("shifted read", 2, r"""
     $\forall_{i<7}{x[i] = 2.0}$;
     $\forall_{i<7}{y[i] = x[i+1]}$;

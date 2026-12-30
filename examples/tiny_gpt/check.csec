@@ -1,5 +1,7 @@
 import "model.csec";
 
+def checkToken(i: Int): Int = (i * 13) % 41;
+
 def main(): Int {
     val q = new Tensor<Double, 8, 16>(0.0);
     val k = new Tensor<Double, 8, 16>(0.0);
@@ -13,7 +15,7 @@ def main(): Int {
     if (y[7, 10] != 1.0 or y[7, 2] != 0.0) { return 3; }
     var w = initGPT(42);
     val ids = new Tensor<Int, 9>();
-    for (i <- 0 until 9) { ids[i] = (i * 13) % 41; }
+    $\forall_{i<9}{ids[i] = \operatorname{checkToken}(i)}$;
     ids[5] = ids[1];
     val g = $\nabla_{w} loss(w, ids)$;
     val initial = loss(&w, &ids);

@@ -1524,8 +1524,11 @@ be a scalar or match the slice shape after removing scalar indices.
 
 `$\forall_{i<m,j<n}{y[i,j] = expression}$;` iterates zero-based half-open
 ranges in source order, outermost first. Bounds may depend on earlier indices.
-Each index variable must be distinct. The body contains one or more indexed
-assignments separated by `;`, with an optional final `;`. For example,
+Each index variable must be distinct. The body contains statements separated
+by `;`, with an optional final `;`. It must include at least one indexed assignment.
+`val name = expression` binds an immutable local for the rest of the current
+iteration. In `if (condition) a[i] = expression`, a false condition skips both
+the target and the right-hand side. For example,
 `$\forall_{i<n}{x[i] = x[i] + 1.0; y[i] = x[i]}$;` copies the updated value.
 Assignments execute in source order for each index tuple before advancing.
 Writes are immediately visible to later assignments and iterations, including repeated writes to

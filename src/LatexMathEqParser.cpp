@@ -8,6 +8,7 @@
 #include "IdentifierNode.h"
 #include "ForStatementNode.h"
 #include "ForallStatementNode.h"
+#include "IfStatementNode.h"
 #include "ValueNode.h"
 #include "UnitNode.h"
 #include "UnaryExpressionNode.h"
@@ -488,12 +489,35 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseIndexedAssignment() {
 	expect("}");
 	expect("{");
 	auto body = std::make_unique<BlockNode>();
+	bool hasAssignment = false;
 	do {
+		if (match(TokenType::KEYWORD, "val")) {
+			if (!match(TokenType::IDENTIFIER)) throw std::runtime_error("Expected local name in \\forall.");
+			const auto name = previous().value;
+			expect("=");
+			body->statements.push_back(std::make_unique<VariableDeclarationNode>(name, nullptr, parseExpr()));
+			continue;
+		}
+		std::unique_ptr<ASTNode> condition;
+		if (match(TokenType::KEYWORD, "if")) {
+			expect("(");
+			condition = parseExpr();
+			expect(")");
+		}
 		auto target = parsePostfix();
 		if (!dynamic_cast<ArrayAccessNode*>(target.get())) throw std::runtime_error("Expected indexed target in \\forall.");
 		expect("=");
-		body->statements.push_back(std::make_unique<AssignmentExpressionNode>(std::move(target), parseExpr()));
+		auto assignment = std::make_unique<AssignmentExpressionNode>(std::move(target), parseExpr());
+		if (condition) {
+			auto branch = std::make_unique<BlockNode>();
+			branch->statements.push_back(std::move(assignment));
+			body->statements.push_back(std::make_unique<IfStatementNode>(std::move(condition), std::move(branch)));
+		} else {
+			body->statements.push_back(std::move(assignment));
+		}
+		hasAssignment = true;
 	} while (match(TokenType::OPERATOR, ";") && !check(TokenType::OPERATOR, "}"));
+	if (!hasAssignment) throw std::runtime_error("Expected indexed assignment in \\forall.");
 	expect("}");
 	while (axes.size() > 1) {
 		axes.back()->body = std::move(body);

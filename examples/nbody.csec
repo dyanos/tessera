@@ -48,10 +48,7 @@ def kickPairs(b: &mut Tensor<Double, 32, 4>, n: Int, dt: Double)
 }
 
 def drift(b: &mut Tensor<Double, 32, 4>, n: Int, dt: Double) {
-    for (i <- 0 until n) {
-        b[i, 0] = b[i, 0] + dt * b[i, 2];
-        b[i, 1] = b[i, 1] + dt * b[i, 3];
-    }
+    $\forall_{i<n,j<2}{b[i,j] = b[i,j] + dt \cdot b[i,j+2]}$;
 }
 
 def energy(b: &Tensor<Double, 32, 4>, n: Int): Double {
@@ -75,10 +72,12 @@ def figureEight() {
     b[0, 1] = -0.24308753;
     b[1, 0] = -b[0, 0];
     b[1, 1] = -b[0, 1];
-    for (i <- 0 until 2) {
-        b[i, 2] = 0.466203685;
-        b[i, 3] = 0.43236573;
-    }
+    val vx = 0.466203685;
+    val vy = 0.43236573;
+    $\forall_{i<2}{
+        b[i, 2] = vx;
+        b[i, 3] = vy
+    }$;
     b[2, 2] = -2.0 * b[0, 2];
     b[2, 3] = -2.0 * b[0, 3];
 
@@ -101,17 +100,14 @@ def figureEight() {
 def ring() {
     var b = new Tensor<Double, 32, 4>(0.0);
     val angle = 6.283185307179586 / 32.0;
-    var radial = 0.0;
-    for (j <- 1 until 32) {
-        radial = $radial + \frac{1.0}{4.0 \cdot \sin(j \cdot angle / 2.0)}$;
-    }
+    val radial = $\sum_{j=1}^{31} \frac{1.0}{4.0 \cdot \sin(j \cdot angle / 2.0)}$;
     val speed = sqrt(radial);
-    for (i <- 0 until 32) {
-        b[i, 0] = cos(i * angle);
-        b[i, 1] = sin(i * angle);
-        b[i, 2] = -speed * b[i, 1];
-        b[i, 3] = speed * b[i, 0];
-    }
+    $\forall_{i<32}{
+        b[i, 0] = \cos(i \cdot angle);
+        b[i, 1] = \sin(i \cdot angle);
+        b[i, 2] = -speed \cdot b[i, 1];
+        b[i, 3] = speed \cdot b[i, 0]
+    }$;
     val initial = energy(&b, 32);
     val dt = 0.0005;
     for (k <- 0 until 500) {

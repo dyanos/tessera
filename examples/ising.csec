@@ -12,23 +12,22 @@ def localDelta(spins: &Tensor<Double, :_l, :_l>, L: Int, x: Int, y: Int): Double
     return flipEnergy(spins[x, y], horizontal + vertical);
 }
 
+def accept(d: Double, T: Double): Bool = d <= 0.0 or random() < boltzmann(d, T);
+
+def acceptCached(d: Double, p4: Double, p8: Double): Bool {
+    val p = if (d == 4.0) { p4 } else { p8 };
+    return d <= 0.0 or random() < p;
+}
+
 [@Dispatch]
 def simulate(L: Int, T: Double, sweeps: Int): Double {
     val spins = new Tensor<Double, L, L>(1.0);
     var step = 0;
     while (step < sweeps) {
-        var x = 0;
-        while (x < L) {
-            var y = 0;
-            while (y < L) {
-                val d = localDelta(&spins, L, x, y);
-                if (d <= 0.0 or random() < boltzmann(d, T)) {
-                    spins[x, y] = 0.0 - spins[x, y];
-                }
-                y = y + 1;
-            }
-            x = x + 1;
-        }
+        $\forall_{x<L,y<L}{
+            val d = \operatorname{localDelta}(&spins, L, x, y);
+            if (\operatorname{accept}(d, T)) spins[x,y] = 0.0 - spins[x,y]
+        }$;
         step = step + 1;
     }
     return abs(mean(spins));
@@ -41,21 +40,20 @@ def checkerboard(L: Int, T: Double, sweeps: Int): Double
     val spins = new Tensor<Double, L, L>(1.0);
     val p4 = boltzmann(4.0, T);
     val p8 = boltzmann(8.0, T);
+    val stride = 2;
+    val half = L / stride;
     var step = 0;
     while (step < sweeps) {
         var color = 0;
         while (color < 2) {
             var x = 0;
             while (x < L) {
-                var y = (x + color) % 2;
-                while (y < L) {
-                    val d = localDelta(&spins, L, x, y);
-                    val p = if (d == 4.0) { p4 } else { p8 };
-                    if (d <= 0.0 or random() < p) {
-                        spins[x, y] = 0.0 - spins[x, y];
-                    }
-                    y = y + 2;
-                }
+                val start = (x + color) % 2;
+                $\forall_{j<half}{
+                    val y = start + stride * j;
+                    val d = \operatorname{localDelta}(&spins, L, x, y);
+                    if (\operatorname{acceptCached}(d, p4, p8)) spins[x,y] = 0.0 - spins[x,y]
+                }$;
                 x = x + 1;
             }
             color = color + 1;
