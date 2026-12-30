@@ -247,9 +247,18 @@ def tokenizeSlow(source: String): String {
             cursor = end;
         }
         else if (ch == '\'') {
-            end = lexQuoted(source, cursor);
-            appendTokenTo(builder, kindChar(), slice(source, cursor + 1, end - 1));
-            cursor = end;
+            end = cursor + 2;
+            if (cursor + 1 < source.length and source.charAt(cursor + 1) == '\\') {
+                end = end + 1;
+            }
+            if (end < source.length and source.charAt(end) == '\'') {
+                appendTokenTo(builder, kindChar(), slice(source, cursor + 1, end));
+                cursor = end + 1;
+            }
+            else {
+                appendTokenTo(builder, kindOperator(), "'");
+                cursor = cursor + 1;
+            }
         }
         else if (isDigit(ch)) {
             end = lexNumber(source, cursor);
@@ -1102,6 +1111,9 @@ def findDeclBodyEndSlow(tokens: String, bodyStart: Int): Int {
 def statementKind(tokens: String, ordinal: Int): String {
     val kind: Char = tokenKindAt(tokens, ordinal);
     val text: String = tokenTextAt(tokens, ordinal);
+    if (kind == kindIdentifier() and strEq(text, "math") and tokenIs(tokens, ordinal + 1, kindOperator(), "{")) {
+        return "math";
+    }
     if (kind == kindKeyword()) {
         if (strEq(text, "return")) { return "return"; }
         if (strEq(text, "val")) { return "value"; }
@@ -1720,6 +1732,9 @@ def advanceStatementSlow(tokens: String, ordinal: Int, bodyEnd: Int): Int {
 
 def generateStatementAST(tokens: String, start: Int, end: Int): String {
     val kind: String = statementKind(tokens, start);
+    if (strEq(kind, "math")) {
+        return "  Stmt math " + appendExpressionUntil(tokens, start + 1, end) + "\n";
+    }
     if (strEq(kind, "return")) {
         return "  Stmt return " + generateExpressionAST(tokens, start + 1, end) + "\n";
     }
@@ -2036,7 +2051,17 @@ def generateFunctionScopeSymbols(tokens: String, functionName: String, bodyStart
     while (cursor >= 0 and cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
         val next: Int = advanceStatement(tokens, cursor, bodyEnd);
         val kind: String = statementKind(tokens, cursor);
-        if (strEq(kind, "value") or strEq(kind, "variable")) {
+        if (strEq(kind, "math")) {
+            var i = cursor + 2;
+            while (i + 2 < next) {
+                if (tokenKindAt(tokens, i) == kindIdentifier() and
+                    tokenIs(tokens, i + 1, kindOperator(), ":") and tokenIs(tokens, i + 2, kindOperator(), "=")) {
+                    output = output + "  Local " + functionName + "." + tokenTextAt(tokens, i) + " mut=value type=unknown\n";
+                }
+                i = i + 1;
+            }
+        }
+        else if (strEq(kind, "value") or strEq(kind, "variable")) {
             output = output + "  Local " + functionName + "." + tokenTextAt(tokens, cursor + 1) +
                 " mut=" + kind + " type=" + localDeclarationType(tokens, cursor, next) + "\n";
         }

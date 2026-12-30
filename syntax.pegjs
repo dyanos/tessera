@@ -207,7 +207,8 @@ VariantPattern
   / Identifier _ "." _ Identifier
 
 Statement
-  = MacroCall StatementEnd?
+  = MathStatements
+  / MacroCall StatementEnd?
   / "constexpr" __ Statement
   / "unsafe" __ "access" _ "(" _ Identifier _ ")" _ Block _
   / "unsafe" _ ("{" _ Statement* _ "}" / FunctionDeclaration)
@@ -427,6 +428,25 @@ Literal
   / OctalLiteral
   / FloatLiteral
   / IntegerLiteral
+
+MathStatements
+  = "math" ![A-Za-z0-9_] _ "{" _ (MathLine _)* "}" _
+
+MathLine
+  = ("return" ![A-Za-z0-9_] / "\\"? Identifier [ \t]* (MathIndex [ \t]* "=" / ":"? "="))
+    [ \t]* MathPart+ (";" / [\r\n] / &"}")
+
+MathPart
+  = Comment / MathGroup / MathIndex / ![(){}[\];\r\n] .
+
+MathGroup
+  = "(" MathInner* ")" / "{" MathInner* "}"
+
+MathIndex
+  = "[" MathInner* "]"
+
+MathInner
+  = Comment / MathGroup / MathIndex / ![(){}[\]] .
 
 InlineMath
   = "$" (!"$" .)* "$"

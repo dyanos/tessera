@@ -122,6 +122,7 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
     let mut dsl_armed = false;
     // `$ ... $` LaTeX region.
     let mut in_latex = false;
+    let mut math_depth = None;
     let mut macro_depth = None;
     let mut typed_header = false;
     let mut typed_depth = None;
@@ -189,6 +190,11 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                 let after_dot = prev_text == ".";
                 Some(if prev_text == "\\" && prev.is_some_and(|p| p.range.end == t.range.start) {
                     Class::Macro
+                } else if crate::lexer::starts_math_block(prev_text, word, next_text) {
+                    math_depth = Some(brace_depth + 1);
+                    Class::Keyword
+                } else if math_depth.is_some() {
+                    Class::Variable
                 } else if !after_dot && ((matches!(word, "prefix" | "infix" | "postfix") && next_text == "operator")
                     || (word == "precedencegroup" && sig.get(si + 2).is_some_and(|&j| toks[j].text(src) == "{"))
                     || (matches!(word, "higherThan" | "lowerThan" | "associativity") && next_text == ":")) {
@@ -280,6 +286,9 @@ pub fn highlight(src: &str, toks: &[Tok]) -> Vec<(Range<usize>, Class)> {
                         def_armed = false;
                     }
                     "}" => {
+                        if math_depth == Some(brace_depth) {
+                            math_depth = None;
+                        }
                         if dsl_stack.last() == Some(&brace_depth) {
                             dsl_stack.pop();
                         }
@@ -345,6 +354,17 @@ mod tests {
 
     fn class_of(src: &str, word: &str) -> Option<Class> {
         classes(src).into_iter().find(|(w, _)| *w == word).map(|(_, c)| c)
+    }
+
+    #[test]
+    fn contextual_math_block() {
+        let src = "math { S := Q K' / \\sqrt{8.0}\n P := \\softmax_1(S) }\nval outside = 1;";
+        assert_eq!(class_of(src, "math"), Some(Class::Keyword));
+        assert_eq!(class_of(src, "'"), Some(Class::Operator));
+        assert_eq!(class_of(src, "softmax_1"), Some(Class::Macro));
+        assert_eq!(class_of(src, "P"), Some(Class::Variable));
+        assert_eq!(class_of(src, "outside"), None);
+        assert_eq!(class_of("val math = 1;", "math"), None);
     }
 
     #[test]

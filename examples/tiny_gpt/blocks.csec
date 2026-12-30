@@ -6,9 +6,11 @@ def projectAttention(u: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): Proje
     val W_q = linear16x16(&w, 880, 3952);
     val W_k = linear16x16(&w, 1136, 3968);
     val W_v = linear16x16(&w, 1392, 3984);
-    val q = $W_q u$;
-    val k = $W_k u$;
-    val v = $W_v u$;
+    math {
+        q := W_q u
+        k := W_k u
+        v := W_v u
+    }
     var p = new Tensor<Double, 2, 8, 8>();
     val context = attention(&q, &k, &v, &mut p);
     return new ProjectedAttention(<- q, <- k, <- v, <- p, <- context);
@@ -69,7 +71,9 @@ def projectMLPBack(state: &ProjectedMLP, z: &Tensor<Double, 8, 16>,
 def addEmbeddingGradient(tokens: &Tensor<Double, 8, 41>, dx: &Tensor<Double, 8, 16>,
     g: &mut Tensor<Double, 4096>): Int {
     val dE = reshape(g[0:656], 41, 16);
-    g[0:656] = $dE + tokens^{\top} dx$;
-    g[656:784] = dx;
+    math {
+        g[0:656] = dE + tokens' dx
+        g[656:784] = dx
+    }
     return 0;
 }

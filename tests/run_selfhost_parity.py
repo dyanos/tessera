@@ -24,6 +24,7 @@ SMOKE = {
     "positive/11_tensor/135_latex_tensor.csec",
     "positive/11_tensor/136_latex_products.csec",
     "positive/11_tensor/137_latex_broadcast.csec",
+    "positive/11_tensor/139_math_block.csec",
     "positive/14_language/220_escaping_closures.csec",
     "positive/14_language/245_option_shorthand.csec",
     "positive/14_language/249_array_chain.csec",

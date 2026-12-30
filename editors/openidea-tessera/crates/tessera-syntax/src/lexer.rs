@@ -31,6 +31,10 @@ pub fn is_keyword(word: &str) -> bool {
     KEYWORDS.contains(&word)
 }
 
+pub fn starts_math_block(prev: &str, word: &str, next: &str) -> bool {
+    prev != "." && word == "math" && next == "{"
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TokKind {
     Ident,

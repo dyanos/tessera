@@ -1,22 +1,17 @@
 import "layout.csec";
 
-def attentionSoftmax(S: &Tensor<Double, 8, 8>): Tensor<Double, 8, 8> {
-    val peak = max(S, 1);
-    val ex = $\exp(S - peak)$;
-    val total = sum(ex, 1);
-    return $\frac{ex}{total}$;
-}
-
 def head(q: &Tensor<Double, 8, 16>, k: &Tensor<Double, 8, 16>, v: &Tensor<Double, 8, 16>,
     h: Int, p: &mut Tensor<Double, 2, 8, 8>, y: &mut Tensor<Double, 8, 16>): Int {
     val Q = q[:,h*8:h*8+8];
     val K = k[:,h*8:h*8+8];
     val V = v[:,h*8:h*8+8];
     val M = causalMask();
-    val S = $\frac{Q K^{\top}}{\sqrt{8.0}} + M$;
-    val P = attentionSoftmax(&S);
-    p[h,:,:] = P;
-    y[:,h*8:h*8+8] = $P V$;
+    math {
+        S := Q K' / \sqrt{8.0} + M
+        P := \softmax_1(S)
+        p[h,:,:] = P
+        y[:,h*8:h*8+8] = P V
+    }
     return 0;
 }
 
@@ -35,12 +30,14 @@ def headBack(q: &Tensor<Double, 8, 16>, k: &Tensor<Double, 8, 16>, v: &Tensor<Do
     val V = v[:,h*8:h*8+8];
     val P = p[h,:,:];
     val dY = dy[:,h*8:h*8+8];
-    val dP = $dY V^{\top}$;
-    val projection = sum($P \odot dP$, 1);
-    val dS = $\frac{P \odot (dP - projection)}{\sqrt{8.0}}$;
-    dq[:,h*8:h*8+8] = $dS K$;
-    dk[:,h*8:h*8+8] = $dS^{\top} Q$;
-    dv[:,h*8:h*8+8] = $P^{\top} dY$;
+    math {
+        dP := dY V'
+        projection := \sum_1(P * dP)
+        dS := P * (dP - projection) / \sqrt{8.0}
+        dq[:,h*8:h*8+8] = dS K
+        dk[:,h*8:h*8+8] = dS' Q
+        dv[:,h*8:h*8+8] = P' dY
+    }
     return 0;
 }
 

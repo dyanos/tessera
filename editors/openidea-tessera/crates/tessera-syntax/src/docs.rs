@@ -104,6 +104,7 @@ pub fn keyword_doc(word: &str) -> Option<&'static str> {
         "decreases" => "Termination measure, checked by `tess --verify`. On a loop, `decreases n - i` must stay non-negative and shrink every iteration; on a recursive function, every recursive call must make it smaller and keep it non-negative. Several `decreases` clauses compare lexicographically.",
         "result" => "The function's return value inside an `ensures` clause.",
         "lemma" => "Inside a top-level `[% ... %]`: a fact (`ensures`) proved under `requires` by its ghost-code body. Calling it in ghost code (`[% lemmaName(x); %]`) adds the fact. Checked by `tess --verify`, never compiled.",
+        "math" => "Write LaTeX equations one per line in `math { ... }`. Use `:=` for immutable bindings, `=` for assignments, `Q K'` for a matrix product with a transpose and `*` for elementwise multiplication.",
         "molecule" => "Molecular-dynamics simulation block (`atom`, `bond`, `steps`, `dt`, `temperature`).",
         "cfd" => "Computational fluid dynamics block (`grid`, `viscosity`, `velocity`, `steps`, `dt`).",
         "ode" => "ODE integration block (`euler`, `from`, `to`, `step`).",

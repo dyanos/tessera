@@ -1504,6 +1504,35 @@ are math expressions or explicit `&` and `&mut` borrows. Existing overload,
 ownership and specialization rules apply. In `x[i,j]` and index bounds, integer
 literals keep their integer types. Other formula literals retain math semantics.
 
+A statement beginning with the contextual word `math` and an opening brace
+groups formulas without individual dollar delimiters.
+
+```ts
+math {
+    S := Q K' / \sqrt{8} + M
+    P := \softmax_1(S)
+    p[h,:,:] = P
+    y[:,h*8:h*8+8] = P V
+}
+```
+
+Each line starts with `name :=`, `target =` or `return` followed by a
+formula on that line. End a formula with a newline, a semicolon or the
+closing brace. Parentheses, brackets and braces allow continuation lines.
+Bindings have the same scope and ownership rules as `val` in the surrounding
+block. `=` writes an existing variable, element or slice using ordinary
+assignment rules. `return` exits the enclosing function. Statements execute
+in order. Outside this form, `math` remains available as an identifier.
+
+In formulas, `A'` is `A^{\top}` and `A^{\odot 2}` squares each element.
+`\rsqrt(x)` computes `1.0 / \sqrt{x}`. `\mean_1(x)`, `\sum_0(x)` and
+`\max_1(x)` call the corresponding reductions. The decimal suffix is the
+zero-based axis removed from the result. `\softmax_1(S)` computes row-wise
+softmax for matrices by subtracting each row maximum, exponentiating and
+dividing by the row sum of exponentials. Other softmax axes are unsupported.
+The [LaTeX tool](docs/math_latex.md) exports blocks to amsmath displays
+and reads its own display format back into blocks.
+
 In a standalone math statement, `$xn = x - mu$;` assigns to an existing
 mutable variable. An indexed target is also allowed. In a value position,
 `val same = $a = b$;` still compares values.

@@ -103,7 +103,9 @@ syn region  tesseraDocComment   start=+/\*\*\%(/\)\@!+ end=+\*/+ contains=tesser
 " ---- attributes, operators, LaTeX math ----
 syn match   tesseraAttribute    /\[@\h\w*/ display
 syn region  tesseraMath         matchgroup=tesseraMathDelim start=/\$\$\=/ end=/\$\$\=/ contains=tesseraMacro,tesseraNumber,tesseraOperator
-syn match   tesseraMacro        /\\\a\+/ contained display
+syn match   tesseraDeclaration  /\.\@<!\<math\>\ze\s*{/ display
+syn match   tesseraOperator     /:=\|\%(\w\|]\|)\|}\)\@<='/ display
+syn match   tesseraMacro        /\\\a\+\%(_\d\+\)\=/ display
 
 syn match   tesseraMacroVar     /\$\$\|\$\h\w*/ contained containedin=tesseraMacroBody
 

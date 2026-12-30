@@ -32,6 +32,34 @@ std::unique_ptr<BinaryExpressionNode> mathBinary(std::unique_ptr<ASTNode> left, 
 	node->latexArithmetic = op == "+" || op == "-" || op == "*" || op == "/" || op == "implicit*";
 	return node;
 }
+
+std::unique_ptr<ASTNode> mathReduction(const std::string& name, const std::string& axis, std::unique_ptr<ASTNode> arg) {
+	auto reduce = [&](const std::string& fn, std::unique_ptr<ASTNode> value) {
+		auto call = std::make_unique<FunctionCallNode>();
+		call->functionName = fn;
+		call->arguments.push_back(std::move(value));
+		call->arguments.push_back(std::make_unique<ValueNode>(axis, TokenType::INTEGER_LITERAL));
+		return call;
+	};
+	if (name != "softmax") return reduce(name, std::move(arg));
+	if (axis != "1") throw std::runtime_error("Only row-wise \\softmax_1 is supported.");
+	auto block = std::make_unique<BlockNode>();
+	auto bind = [&](const std::string& id, std::unique_ptr<ASTNode> expr) {
+		block->statements.push_back(std::make_unique<VariableDeclarationNode>(id, nullptr, std::move(expr)));
+	};
+	auto ref = [](const std::string& id) { return std::make_unique<IdentifierNode>(id); };
+	std::string input = "$scores";
+	if (arg->nodeType == ASTNodeType::IDENTIFIER) input = static_cast<IdentifierNode*>(arg.get())->value;
+	else bind(input, std::move(arg));
+	bind("$peak", reduce("max", ref(input)));
+	auto ex = std::make_unique<FunctionCallNode>();
+	ex->functionName = "exp";
+	ex->arguments.push_back(mathBinary(ref(input), "-", ref("$peak")));
+	bind("$ex", std::move(ex));
+	bind("$total", reduce("sum", ref("$ex")));
+	block->statements.push_back(mathBinary(ref("$ex"), "/", ref("$total")));
+	return block;
+}
 }
 
 std::unique_ptr<ASTNode> LatexMathEqParser::parse() {
@@ -416,18 +444,33 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 
 	// ^와 _는 동일 항에 모두 붙을 수 있음: x_i^2, x^2_i
 	while (true) {
-		if (check(TokenType::OPERATOR, "^")) {
-			advance(); // consume '^'
+		const bool prime = match(TokenType::OPERATOR, "'");
+		if (prime || match(TokenType::OPERATOR, "^")) {
+			if (!prime && check(TokenType::OPERATOR, "{") && peek(1).value == "\\" &&
+				peek(2).value == "odot" && peek(3).value == "2" && peek(4).value == "}") {
+				for (int i = 0; i < 5; ++i) advance();
+				if (node->nodeType == ASTNodeType::IDENTIFIER) {
+					auto rhs = node->clone();
+					node = mathBinary(std::move(node), "*", std::move(rhs));
+				} else {
+					auto block = std::make_unique<BlockNode>();
+					block->statements.push_back(std::make_unique<VariableDeclarationNode>("$base", nullptr, std::move(node)));
+					block->statements.push_back(mathBinary(std::make_unique<IdentifierNode>("$base"), "*",
+						std::make_unique<IdentifierNode>("$base")));
+					node = std::move(block);
+				}
+				continue;
+			}
 			const bool bracedTop = check(TokenType::OPERATOR, "{") &&
 				peek(1).type == TokenType::OPERATOR && peek(1).value == "\\" &&
 				peek(2).type == TokenType::IDENTIFIER && peek(2).value == "top" &&
 				peek(3).type == TokenType::OPERATOR && peek(3).value == "}";
-			if (bracedTop || tryPeekLatexCommand() == "top") {
+			if (prime || bracedTop || tryPeekLatexCommand() == "top") {
 				auto call = std::make_unique<FunctionCallNode>();
 				call->functionName = "transpose";
 				call->line = previous().line;
 				call->column = previous().column;
-				for (int i = 0; i < (bracedTop ? 4 : 2); ++i) advance();
+				for (int i = 0; i < (prime ? 0 : bracedTop ? 4 : 2); ++i) advance();
 				call->arguments.push_back(std::move(node));
 				node = std::move(call);
 				continue;
@@ -533,6 +576,22 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 	if (match(TokenType::OPERATOR, "\\")) {
 		if (check(TokenType::IDENTIFIER)) {
 			std::string command = advance().value;
+			const auto split = command.find('_');
+			const auto name = command.substr(0, split);
+			if (command == "rsqrt") {
+				auto root = std::make_unique<FunctionCallNode>();
+				root->functionName = "sqrt";
+				root->arguments.push_back(parseSimpleExpr());
+				return mathBinary(std::make_unique<ValueNode>("1.0", TokenType::FLOAT_LITERAL), "/", std::move(root));
+			}
+			if (split != std::string::npos && split + 1 < command.size() &&
+				(name == "sum" || name == "mean" || name == "max" || name == "softmax")) {
+				const auto axis = command.substr(split + 1);
+				if (axis.find_first_not_of("0123456789") != std::string::npos || !check(TokenType::OPERATOR, "("))
+					throw std::runtime_error("Expected a numeric axis and a parenthesized expression in \\" + command);
+				auto arg = parseSimpleExpr();
+				return mathReduction(name, axis, std::move(arg));
+			}
 			if (command == "operatorname") {
 				if (!match(TokenType::OPERATOR, "{") || !match(TokenType::IDENTIFIER))
 					throw std::runtime_error("Expected a function name in \\operatorname{...}.");

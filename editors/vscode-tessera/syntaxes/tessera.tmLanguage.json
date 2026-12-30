@@ -99,6 +99,14 @@
     "contextual": {
       "patterns": [
         {
+          "name": "keyword.control.math.tessera",
+          "match": "(?<!\\.)\\bmath(?=\\s*\\{)"
+        },
+        {
+          "name": "support.function.math.tessera",
+          "match": "\\\\[a-zA-Z]+(?:_[0-9]+)?"
+        },
+        {
           "name": "keyword.control.tessera",
           "match": "(?<!\\.)\\bunsafe\\s+(?:region|access)\\b"
         },

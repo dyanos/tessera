@@ -170,11 +170,81 @@ std::unique_ptr<ASTNode> Parser::parse(bool recover) {
 	return program;
 }
 
+namespace {
+size_t expandMathBlock(std::vector<Token>& tokens, size_t start) {
+    std::vector<Token> result;
+    size_t i = start + 2;
+    auto op = [&](const char* value) {
+        return i < tokens.size() && tokens[i].type == TokenType::OPERATOR && tokens[i].value == value;
+    };
+    auto emit = [&](TokenType type, const char* value, const Token& at) {
+        result.push_back({type, value, at.line, at.column, at.expansion});
+    };
+    auto fail = [&](const char* reason) {
+        throw std::runtime_error("math block at line " + std::to_string(tokens[std::min(i, tokens.size()-1)].line) + ": " + reason);
+    };
+    while (!op("}")) {
+        if (i >= tokens.size() || tokens[i].type == TokenType::END_OF_FILE) fail("expected '}'");
+        if (op(";")) { ++i; continue; }
+        const auto& first = tokens[i];
+        const bool returning = first.type == TokenType::KEYWORD && first.value == "return";
+        if (returning) result.push_back(tokens[i++]);
+        else {
+            if (op("\\")) ++i;
+            if (i >= tokens.size() || tokens[i].type != TokenType::IDENTIFIER) fail("expected a variable or return");
+            size_t target = i++;
+            if (op("[")) {
+                int brackets = 0;
+                do {
+                    if (i >= tokens.size() || op("}")) fail("expected ']'");
+                    if (op("[")) ++brackets;
+                    if (op("]")) --brackets;
+                    ++i;
+                } while (brackets);
+            }
+            const size_t targetEnd = i;
+            if (op(":")) {
+                if (i != target + 1) fail("cannot declare a slice");
+                emit(TokenType::KEYWORD, "val", first);
+                ++i;
+            }
+            if (!op("=")) fail("expected ':=' or '='");
+            result.insert(result.end(), tokens.begin()+target, tokens.begin()+targetEnd);
+            result.push_back(tokens[i++]);
+        }
+        emit(TokenType::OPERATOR, "$", first);
+        const size_t begin = i;
+        if (i < tokens.size() && tokens[i].line != tokens[i-1].line) fail("expected expression on the same line");
+        std::vector<std::string> closing;
+        while (i < tokens.size() && tokens[i].type != TokenType::END_OF_FILE) {
+            if (closing.empty() && (op("}") || op(";") || (i > begin && tokens[i].line != tokens[i-1].line))) break;
+            if (op("(")) closing.push_back(")");
+            else if (op("[")) closing.push_back("]");
+            else if (op("{")) closing.push_back("}");
+            else if (op(")") || op("]") || op("}")) {
+                if (closing.empty() || closing.back() != tokens[i].value) fail("mismatched delimiter");
+                closing.pop_back();
+            }
+            result.push_back(tokens[i++]);
+        }
+        if (!closing.empty() || begin == i) fail("incomplete expression");
+        emit(TokenType::OPERATOR, "$", tokens[i-1]);
+        emit(TokenType::OPERATOR, ";", tokens[i-1]);
+    }
+    tokens.erase(tokens.begin()+start, tokens.begin()+i+1);
+    tokens.insert(tokens.begin()+start, result.begin(), result.end());
+    return result.size();
+}
+}
+
 std::unique_ptr<ASTNode> Parser::parseNextStatement(bool topLevel) {
 	const size_t start = position;
 	const size_t savedStack = positionStack.size();
 	const int savedDepth = specificationParseDepth;
 	try {
+        if (check(TokenType::IDENTIFIER, "math") && peek(1).type == TokenType::OPERATOR && peek(1).value == "{") {
+            if (!expandMathBlock(tokens, position)) return nullptr;
+        }
 		return topLevel ? parseLocated(&Parser::parseTopStatement) : parseStatement();
 	}
 	catch (const SyntaxError&) {

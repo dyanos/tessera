@@ -1,0 +1,7 @@
+def main(): Int {
+    math {
+        x :=
+        y := 1
+    }
+    return 0;
+}

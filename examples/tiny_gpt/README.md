@@ -15,20 +15,25 @@ tensors used by the corresponding backward method.
 | Optimized decoder and block functions | [model.csec](model.csec), [blocks.csec](blocks.csec) |
 | Shape-specialized projections | [projections.csec](projections.csec) |
 
-These excerpts show how normalization feeds the query projection and how
-the query weight gradient is written back.
+In a `math` block, each line is a formula. Use `:=` to bind an immutable
+value in the enclosing function and `=` to write an existing variable or
+slice. A single inline formula can still use `$...$`. For example, the
+LayerNorm forward pass in [equation_layers.csec](equation_layers.csec)
+uses `\mean_1` to reduce the feature axis and `\rsqrt` for the reciprocal
+square root.
 
 ```ts
-val mu = mean(x, 1);
-var xn = new Tensor<Double, 8, 16>();
-$xn = x - mu$;
-val variance = mean($xn \odot xn$, 1);
-val inv = $\frac{1.0}{\sqrt{variance + 0.00001}}$;
-val N = $xn \odot inv$;
-val u = $N \odot (1.0 + scale) + bias$;
-val Q = $u W_q + b_q$;
-g[880:1136] = $u^{\top} dQ$;
+math {
+    mu := \mean_1(x)
+    xn := x - mu
+    variance := \mean_1(xn * xn)
+    inv := \rsqrt(variance + 0.00001)
+    N := xn * inv
+}
 ```
+
+To [export the formulas](../../docs/math_latex.md) as LaTeX, run
+`python scripts/math_latex.py examples/tiny_gpt/attention.csec -o attention.tex`.
 
 A length-8 mean varies by row and a length-16 bias by column. When
 both dimensions match, the row rule wins. Matrix products select the
@@ -106,21 +111,30 @@ as executable formulas. Each head adds a mask with −1e30 above the diagonal
 and subtracts the row maximum before exponentiation.
 
 ```ts
-val q = $W_q u$;
-val k = $W_k u$;
-val v = $W_v u$;
-val S = $\frac{Q K^{\top}}{\sqrt{8.0}} + M$;
-val peak = max(S, 1);
-val ex = $\exp(S - peak)$;
-val total = sum(ex, 1);
-val P = $\frac{ex}{total}$;
-y[:,h*8:h*8+8] = $P V$;
+math {
+    q := W_q u
+    k := W_k u
+    v := W_v u
+}
+```
+
+After slicing out one head, [attention.csec](attention.csec) computes
+its masked scores and stores the probabilities for backpropagation.
+The postfix `'` transposes a matrix, just like `^{\top}`.
+
+```ts
+math {
+    S := Q K' / \sqrt{8.0} + M
+    P := \softmax_1(S)
+    p[h,:,:] = P
+    y[:,h*8:h*8+8] = P V
+}
 ```
 
 The projection objects contain weights and biases. With row-major token
 batches, the mathematical application `W_q u` computes `u @ weight + bias`
 and borrows `u` so that K and V can reuse it. For ordinary tensors `A B`
-is matrix multiplication, `A \odot B` is elementwise and `A \otimes B` is the
+is matrix multiplication, `A * B` (or `A \odot B`) is elementwise and `A \otimes B` is the
 outer tensor product. Separate names with a space. `AB` is one identifier.
 
 The backward pass is explicit reverse-mode differentiation. Attention uses

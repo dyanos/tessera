@@ -244,9 +244,18 @@ def tokenizeSlow(source: String): String {
             cursor = end;
         }
         else if (ch == '\'') {
-            end = lexQuoted(source, cursor);
-            appendTokenTo(builder, kindChar(), slice(source, cursor + 1, end - 1));
-            cursor = end;
+            end = cursor + 2;
+            if (cursor + 1 < source.length and source.charAt(cursor + 1) == '\\') {
+                end = end + 1;
+            }
+            if (end < source.length and source.charAt(end) == '\'') {
+                appendTokenTo(builder, kindChar(), slice(source, cursor + 1, end));
+                cursor = end + 1;
+            }
+            else {
+                appendTokenTo(builder, kindOperator(), "'");
+                cursor = cursor + 1;
+            }
         }
         else if (isDigit(ch)) {
             end = lexNumber(source, cursor);

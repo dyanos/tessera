@@ -12,11 +12,13 @@ def crossEntropy(logits: &Tensor<Double, 8, 41>, ids: &Tensor<Int, 9>,
     ensures result >= 0.0
 {
     val labels = oneHot(&ids, 1);
-    val peak = max(logits, 1);
-    val ex = $\exp(logits - peak)$;
-    val total = sum(ex, 1);
-    val target = sum($logits \odot labels$, 1);
-    val terms = $peak - target + \ln(total)$;
+    math {
+        peak := \max_1(logits)
+        ex := \exp(logits - peak)
+        total := \sum_1(ex)
+        target := \sum_1(logits * labels)
+        terms := peak - target + \ln(total)
+    }
     if (backward) {
         dl[:] = $\frac{ex / total - labels}{8.0}$;
     }
