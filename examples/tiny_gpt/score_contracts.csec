@@ -1,0 +1,20 @@
+def largerScore(a: Double, b: Double): Double
+    requires a == a and b == b
+    ensures result >= a and result >= b
+    ensures result == a or result == b
+{
+    if (a > b) { return a; }
+    return b;
+}
+
+def winningIndex(score: Double, best: Double, candidate: Int, previous: Int): Int
+    requires score == score and best == best
+    requires 0 <= candidate and candidate < 41
+    requires 0 <= previous and previous < 41
+    ensures 0 <= result and result < 41
+    ensures (score > best) implies result == candidate
+    ensures (score <= best) implies result == previous
+{
+    if (score > best) { return candidate; }
+    return previous;
+}

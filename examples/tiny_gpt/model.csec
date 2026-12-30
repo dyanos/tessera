@@ -1,0 +1,94 @@
+import "initial.csec";
+import "blocks.csec";
+import "output.csec";
+
+def runGPT(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>, g: &mut Tensor<Double, 4096>, backward: Bool): (Double, Long)
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+{
+    assert(min(ids) >= 0.0 and max(ids) < 41.0);
+    val tokens = oneHot(&ids, 0);
+    val E = reshape(w[0:656], 41, 16);
+    val x = embedTokens(&tokens, &E, &w);
+
+    val u = norm(&x, &w, 784);
+    val attn = projectAttention(&u, &w);
+    val r = attn.residual(&x, &w);
+
+    val z = norm(&r, &w, 816);
+    val mlp = projectMLP(&z, &w);
+    val out = mlp.residual(&r, &w);
+
+    val finalState = norm(&out, &w, 848);
+    val W_vocab = linear16x41(&w, 0);
+    val logits = $W_vocab finalState$;
+    var dl = new Tensor<Double, 8, 41>();
+    val loss = crossEntropy(&logits, &ids, backward, &mut dl);
+    if (backward) {
+        val df = linear16x41Back(&finalState, &w, 0, &dl, &mut g);
+        val dout = normBack(&out, &w, 848, &df, &mut g);
+        val dz = projectMLPBack(&mlp, &z, &w, &dout, &mut g);
+        val dr = dout + normBack(&r, &w, 816, &dz, &mut g);
+        val du = projectAttentionBack(&attn, &u, &w, &dr, &mut g);
+        val dx = dr + normBack(&x, &w, 784, &du, &mut g);
+        addEmbeddingGradient(&tokens, &dx, &mut g);
+    }
+    val best = nextToken(&logits);
+    assert(loss >= 0.0 and best >= 0 and best < 41);
+    return loss, best;
+}
+
+def lossGrad(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>, g: &mut Tensor<Double, 4096>): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    ensures result >= 0.0
+{
+    loss, _ = runGPT(&w, &ids, &mut g, true);
+    return loss;
+}
+
+def predictNext(w: &Tensor<Double, 4096>, tokens: &Tensor<Int, 8>): Long
+    requires min(tokens) >= 0.0 and max(tokens) < 41.0
+    ensures 0 <= result and result < 41
+{
+    val ids = new Tensor<Int, 9>(0);
+    ids[0:8] = tokens;
+    var scratch = new Tensor<Double, 4096>();
+    _, prediction = runGPT(&w, &ids, &mut scratch, false);
+    return prediction;
+}
+
+def trainStep(w: &mut Tensor<Double, 4096>, ids: &Tensor<Int, 9>, rate: Double): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    requires rate > 0.0
+    ensures result >= 0.0
+{
+    assert(rate > 0.0);
+    var g = new Tensor<Double, 4096>();
+    val loss = lossGrad(&w, &ids, &mut g);
+    w[:] = $w - rate \cdot g$;
+    return loss;
+}
+
+def evaluate(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    ensures result >= 0.0
+{
+    var scratch = new Tensor<Double, 4096>();
+    loss, _ = runGPT(&w, &ids, &mut scratch, false);
+    return loss;
+}
+
+
+def loss(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    ensures result >= 0.0
+{
+    return evaluate(&w, &ids);
+}
+
+def lossGradient(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>): Tensor<Double, 4096>
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+{
+    var g = new Tensor<Double, 4096>();
+    lossGrad(&w, &ids, &mut g);
+    return <- g;
+}

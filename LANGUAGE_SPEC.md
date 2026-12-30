@@ -1482,6 +1482,80 @@ It rejects returning a closure that would retain a stack-backed object.
 
 ## 17. Numerics
 
+### Tensor expressions in LaTeX
+
+Inline and display math accept indexed access, named calls, and ordered
+indexed assignment. They lower to ordinary language operations.
+
+```ts
+import std.matmul
+def main(): Int {
+    val a = new Tensor<Double, 8, 16>(2.0);
+    val b = new Tensor<Double, 16, 8>(1.0);
+    val c = $\operatorname{mm}(&a, &b)$;
+    $\forall_{i<8,j<i+1}{c[i,j] = \frac{c[i,j]}{2.0}}$;
+    if (c[0,0] == 16.0 and c[0,1] == 32.0) { return 0; }
+    return 1;
+}
+```
+
+`\operatorname{name}(args)` calls an ordinary named function. Its arguments
+are math expressions or explicit `&` and `&mut` borrows. Existing overload,
+ownership and specialization rules apply. In `x[i,j]` and index bounds, integer
+literals keep their integer types. Other formula literals retain math semantics.
+
+In a standalone math statement, `$xn = x - mu$;` assigns to an existing
+mutable variable. An indexed target is also allowed. In a value position,
+`val same = $a = b$;` still compares values.
+
+For LaTeX elementwise arithmetic with different tensor ranks, match the
+smaller shape against the leading axes first, then the trailing axes.
+For an 8×16 matrix, subtracting a length-8 vector subtracts one value per
+row and adding a length-16 bias adds one value per column. On an 8×8
+matrix a length-8 vector varies by row. Equal ranks require equal shapes.
+There is no singleton expansion. Ordinary arithmetic outside math mode
+keeps its existing shape checks. Double tensors support elementwise
+`\exp`, `\ln`, `\sqrt`, `\tanh` and `\frac`.
+
+`reshape(t, 8, 16)` copies row-major elements into a new tensor. Positive
+literal dimensions must preserve the element count. For a multi-axis
+write such as `y[:,0:8] = $P V$;`, specify every axis. The right side must
+be a scalar or match the slice shape after removing scalar indices.
+
+`$\forall_{i<m,j<n}{y[i,j] = expression}$;` iterates zero-based half-open
+ranges in source order, outermost first. Bounds may depend on earlier indices.
+The target must be indexed and each index variable must be distinct. Writes
+are immediately visible to later iterations, including repeated writes to
+the same element for gradient accumulation. Bounds checks and
+mutability rules match ordinary indexed assignment.
+
+Juxtaposition multiplies at the same precedence as `*`. Separate identifiers
+with whitespace. `AB` is a single name. `A B` for two matrices performs
+matrix multiplication with the contiguous CPU kernel or tiled GPU path.
+`2x` and `2(x+1)` use scalar multiplication. A class on the left can implement
+`operator *`. If an ordinary multiplication overload does not match, a named
+Tensor on the right can bind to an immutable tensor borrow parameter of a
+member operator. For example, both `$W_q u$` and `$W_q * u$` apply the
+projection in the GPT example while preserving `u`.
+
+| Formula | Meaning with plain tensor operands |
+|---|---|
+| `$A B$` | Matrix product, inner dimensions must match |
+| `$A^{\top}$` | Matrix transpose |
+| `$A \otimes B$` | Tensor product, the axes of B follow the axes of A |
+| `$A \odot B$`, `$A * B$`, `$A \cdot B$`, `$A \times B$` | Elementwise product |
+
+`$\nabla_{w} loss(w, ids)$` calls `lossGradient(&w, &ids)`. This convention
+requires a named gradient function. The differentiated variable must be
+the first argument, and all arguments must be variable names. There is no
+automatic derivation of arbitrary function bodies.
+
+`std.matmul` exposes `mm(&a, &b, fast = true)` for rank-two Double tensors.
+Static shapes select implementations by default. `--experimental-dispatch`
+also uses `requires fast == true` to select a higher-priority implementation.
+Passing `false` or disabling dispatch keeps the `a @ b` path. See
+[the worked model](examples/tiny_gpt/README.md).
+
 ### 17.1 Tensor builtins
 
 The [tensor syntax guide](docs/syntax.md#read-only-tensor-views) specifies read-only local slice
@@ -1499,6 +1573,14 @@ allocated memory. In a free function, the native `sum(v)` and
 The inner product uses the shorter length. Both reductions visit elements
 in increasing logical index order and return zero for an empty range.
 See the [executable example](tests/positive/11_tensor/133_view_reduction.csec).
+
+The native compiler's `gpuKernel(a, b, [](x: Double, y: Double) -> { return x + y; })`
+builtin maps a single arithmetic return expression over one to 64 equally shaped
+`Tensor<Double, ...>` inputs. Each input supplies one scalar parameter. An extra
+final `Double` parameter receives the zero-based row-major linear index.
+Captures are disallowed. The result is a fresh tensor of the first input's shape.
+The call completes synchronously and can use a CPU fallback. See
+[GPU kernels](docs/gpu-kernels.md) for the expression subset and execution policy.
 
 For a tensor `t`: `sum`/`mean`/`max`/`min`/`prod(t, axis)` reduce along a constant axis (negative
 counts from the last) to a tensor without that axis (a rank-1 tensor gives one element);

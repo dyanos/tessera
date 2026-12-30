@@ -514,7 +514,14 @@ value (after `=`, `(`, `,`, `:`, `[`, `<-`, or `return`); otherwise it is a bloc
 type is `Dict<K, V>`, with `K` and `V` the common types of its keys and values, or the declared
 type when it initializes an annotated declaration.
 
-In LaTeX expressions, `=` denotes equality. The commands `\leq`, `\geq`
+LaTeX accepts juxtaposition (`A B`), transpose (`A^{\top}`), tensor product
+(`A \otimes B`), elementwise product (`A \odot B`), named gradient calls
+(`\nabla_{w} loss(w, ids)`), `x[i,j]`, `\operatorname{f}(&x, y)` and ordered
+`\forall_{i<m,j<n}{z[i,j] = x[i,j] + y[i,j]}` statements.
+See [tensor expressions](../LANGUAGE_SPEC.md#tensor-expressions-in-latex).
+Standalone `$xn = x - mu$;` assigns to a variable, with row or column
+broadcasting for compatible tensor operands. Indexed targets also work.
+In value expressions `=` denotes equality. The commands `\leq`, `\geq`
 and `\neq` denote `<=`, `>=` and `!=`. Groups must close with a matching
 delimiter. Both limits of `\sum`, `\prod` and `\int` are required and may
 appear in either order. The lower limit of a sum or product binds a name

@@ -66,6 +66,8 @@
 #include "native_runtime/script_runtime.inc"
 #include "native_runtime/bigint_runtime.inc"
 #include "native_runtime/tensor_runtime.inc"
+#include "native_runtime/gpu_runtime.inc"
+#include "native_runtime/gpu_matmul.inc"
 #include "native_runtime/process_runtime.inc"
 #include "native_runtime/thread_runtime.inc"
 #include "native_runtime/ipc_runtime.inc"

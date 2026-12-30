@@ -6,6 +6,7 @@
 #include "builtin_structs.h"
 #include "ASTVisitor.h"
 #include "TensorRuntime.h"
+#include "GpuTensor.h"
 #include "fixed_integer_ir.h"
 
 #include <iostream>
@@ -18,7 +19,7 @@ bool isArithmeticOperator(const std::string& op) {
 }
 
 bool isTensorOperator(const std::string& op) {
-    return op == "@" || op == "inner" || op == "outer" || op == "tensor";
+    return op == "@" || op == "@implicit" || op == "inner" || op == "outer" || op == "tensor";
 }
 
 bool isTensorArithmeticOperator(const std::string& op) {
@@ -603,6 +604,12 @@ llvm::Value* BinaryExpressionNode::codegen() {
     {
         auto leftSetType = left->getType();
         auto rightSetType = right->getType();
+        if (isTensorArithmeticOperator(op) && leftSetType && rightSetType &&
+            (TensorRuntime::isTensorTypeName(leftSetType->getName()) ||
+             TensorRuntime::isTensorTypeName(rightSetType->getName()))) {
+            if (auto* result = GpuTensor::emitAutomatic(tessera::currentSession().codegen(), *this))
+                return result;
+        }
         if (isSetType(leftSetType.get()) && isSetType(rightSetType.get()) && isSetBinaryOperator(op)) {
             return codegenSetBinary(op, left.get(), right.get());
         }
@@ -839,7 +846,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
     auto borrowTensorOperands = [&](llvm::Value* result) { return cg.borrowTensors({ leftValue, rightValue }, result); };
     if (isTensorArithmeticOperator(op) && (leftIsTensor || rightIsTensor)) {
         if (leftIsTensor && rightIsTensor) {
-            return borrowTensorOperands(TensorRuntime::elementwiseTensorTensor(cg, leftValue, rightValue, op));
+            return borrowTensorOperands(TensorRuntime::elementwiseTensorTensor(cg, leftValue, rightValue, op, -1, latexArithmetic));
         }
         if (leftIsTensor && isNumericTypeName(rightTypeName)) {
             return borrowTensorOperands(TensorRuntime::elementwiseTensorScalar(cg, leftValue, rightValue, op, true));
@@ -862,7 +869,7 @@ llvm::Value* BinaryExpressionNode::codegen() {
         if (op == "outer" || op == "tensor") {
             return borrowTensorOperands(TensorRuntime::outerProduct(cg, leftValue, rightValue));
         }
-        return borrowTensorOperands(TensorRuntime::matrixProduct(cg, leftValue, rightValue));
+        return borrowTensorOperands(TensorRuntime::matrixProduct(cg, leftValue, rightValue, op == "@implicit"));
     }
 
     if (fixedIntegerWidth(leftTypeName) && leftTypeName == rightTypeName) {
@@ -1160,7 +1167,22 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
         return std::make_unique<UnknownType>();
     }
 
-    if (op == "@") {
+    if (latexArithmetic && isTensorArithmeticOperator(op)) {
+        auto* lhs = TensorShape::tensor(leftType.get());
+        auto* rhs = TensorShape::tensor(rightType.get());
+        if (lhs && rhs && TensorShape::rank(*lhs) < TensorShape::rank(*rhs)) return rightType;
+    }
+    if (op == "tensor" || op == "outer") {
+        auto* a = dynamic_cast<GenericType*>(leftType.get());
+        auto* b = dynamic_cast<GenericType*>(rightType.get());
+        if (a && b && a->getName() == "Tensor" && b->getName() == "Tensor") {
+            auto result = std::make_unique<GenericType>(*a);
+            for (size_t i = 1; i < b->typeArguments.size(); ++i)
+                result->typeArguments.push_back(b->typeArguments[i]->clone());
+            return result;
+        }
+    }
+    if (op == "@" || op == "@implicit" || op == "implicit*") {
         auto matrixType = [](Type* operand) {
             if (auto* borrow = dynamic_cast<BorrowType*>(operand)) operand = borrow->baseType.get();
             auto* tensor = dynamic_cast<GenericType*>(operand);
@@ -1293,7 +1315,7 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
             return leftType;
         }
         if (TensorRuntime::isTensorTypeName(leftType->getName()) && isTensorArithmeticOperator(op)) {
-            return left->getType();
+            return leftType;
         }
         if (op == "**") {
             if (isNumericTypeName(leftType->getName())) {
@@ -1311,7 +1333,7 @@ std::unique_ptr<Type> BinaryExpressionNode::getType() {
             || leftType->getName() == "Long" || leftType->getName() == "Natural" || leftType->getName() == "Integer"
             || leftType->getName() == "Real" || leftType->getName() == "Complex" || leftType->getName() == "Rational"
             || leftType->getName() == "Quaternion") {
-            return left->getType();
+            return leftType;
         }
         else {
             return std::make_unique<UnknownType>();

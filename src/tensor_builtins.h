@@ -3,6 +3,7 @@
 #include "ast.h"
 
 class FunctionCallNode;
+std::string validateGpuKernel(FunctionCallNode& node);
 
 // The result type when `node` calls one of these builtins on a tensor; null otherwise.
 std::unique_ptr<Type> tensorBuiltinType(FunctionCallNode& node);

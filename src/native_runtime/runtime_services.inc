@@ -1094,6 +1094,20 @@ void csec_parallel_set_num_threads(int count) {
     setConfiguredParallelThreads(count);
 }
 
+int csec_gpu_policy(long long count, int ops) {
+    const char* mode = std::getenv("TESS_GPU");
+    if (mode && std::strcmp(mode, "off") == 0) return 0;
+    if (mode && std::strcmp(mode, "force") == 0) return 2;
+    if (count < 0) return 1;
+    if (const char* threshold = std::getenv("TESS_GPU_MIN_ELEMENTS")) {
+        long long n = 0;
+        const char* end = threshold + std::strlen(threshold);
+        auto parsed = std::from_chars(threshold, end, n);
+        if (parsed.ec == std::errc{} && parsed.ptr == end && n >= 0) return count >= n;
+    }
+    return count >= 262144 && ops >= 32;
+}
+
 int csec_parallel_backend_available(const char* name) {
     if (!name) return 0;
     if (std::strcmp(name, "cpu") == 0) return 1;
@@ -1103,6 +1117,7 @@ int csec_parallel_backend_available(const char* name) {
 #else
     if (std::strcmp(name, "openmp") == 0) return 0;
 #endif
+    if (std::strcmp(name, "tensor-gpu") == 0) return csec_gpu_available();
     if (std::strcmp(name, "gpu") == 0) return 0;
     return 0;
 }
@@ -1116,6 +1131,7 @@ int csec_parallel_backend_implemented(const char* name) {
 #else
     if (std::strcmp(name, "openmp") == 0) return 0;
 #endif
+    if (std::strcmp(name, "tensor-gpu") == 0) return 1;
     if (std::strcmp(name, "gpu") == 0) return 0;
     return 0;
 }

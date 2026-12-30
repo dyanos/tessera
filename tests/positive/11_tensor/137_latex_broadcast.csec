@@ -1,0 +1,44 @@
+def main(): Int {
+    val x = new Tensor<Double, 2, 3>(5.0);
+    x[0, 2] = 9.0;
+    x[1, 1] = 12.0;
+    val mu = new Tensor<Double, 2>(1.0);
+    mu[1] = 3.0;
+    var xn = new Tensor<Double, 2, 3>(0.0);
+    $xn = x - mu$;
+    if (xn[0, 2] != 8.0 or xn[1, 0] != 2.0 or xn[1, 1] != 9.0) { return 1; }
+    val column = new Tensor<Double, 3>(2.0);
+    column[1] = 4.0;
+    column[2] = 8.0;
+    val reversed = $column - xn$;
+    if (reversed[0, 0] != -2.0 or reversed[1, 1] != -5.0 or reversed[1, 2] != 6.0) { return 2; }
+    val square = new Tensor<Double, 2, 2>(6.0);
+    val prefix = $square / mu$;
+    if (prefix[0, 1] != 6.0 or prefix[1, 0] != 2.0) { return 3; }
+    val ratio = $\frac{xn}{column}$;
+    if (ratio[0, 0] != 2.0 or ratio[1, 1] != 2.25 or ratio[1, 2] != 0.25) { return 4; }
+    val root = $\sqrt{xn}$;
+    val activation = $\tanh{ratio}$;
+    val roundtrip = $\ln{\exp{ratio}}$;
+    if (root[1, 1] != 3.0 or !approxEq(activation[1, 2], 0.24491866240370913, 0.000000001)) { return 5; }
+    if (!approxEq(roundtrip[1, 1], 2.25, 0.000000001)) { return 6; }
+    val product = $xn xn^{\top}$;
+    if (product[0, 1] != 60.0 or product[1, 1] != 89.0) { return 7; }
+    var t = 2.0;
+    $t = t - 1.0$;
+    val same = $t = 1.0$;
+    if (!same or t != 1.0) { return 8; }
+    val packed = reshape(xn, 3, 2);
+    var heads = new Tensor<Double, 2, 4, 4>(1.0);
+    heads[1, 1:4, 1:3] = packed;
+    if (heads[1, 2, 1] != 8.0 or heads[1, 3, 1] != 9.0 or heads[1, 3, 2] != 2.0) { return 9; }
+    if (heads[1, 2, 0] != 1.0 or heads[1, 3, 3] != 1.0 or heads[0, 2, 1] != 1.0) { return 10; }
+    val restored = reshape(heads[1, 1:4, 1:3], 2, 3);
+    if (sum(restored) != 29.0 or restored[1, 1] != 9.0) { return 11; }
+    val head = heads[1,:,:];
+    val totals = sum(head, 1);
+    val scores = new Tensor<Double, 4, 4>(10.0);
+    val adjusted = $scores - totals$;
+    if (adjusted[0, 2] != 6.0 or adjusted[2, 3] != -2.0) { return 12; }
+    return 0;
+}

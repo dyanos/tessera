@@ -1437,7 +1437,11 @@ std::unique_ptr<Type> FunctionCallNode::getType() {
             if ((functionName == "transpose" || functionName == "conjugate" || functionName == "adjoint") &&
                 argTypes.size() == 1 &&
                 TensorRuntime::isTensorTypeName(argTypes[0]->getName())) {
-                return argTypes[0]->clone();
+                auto result = argTypes[0]->clone();
+                auto* tensor = dynamic_cast<GenericType*>(result.get());
+                if (functionName != "conjugate" && tensor && tensor->typeArguments.size() == 3)
+                    std::swap(tensor->typeArguments[1], tensor->typeArguments[2]);
+                return result;
             }
             if ((functionName == "relu" || functionName == "softmax") &&
                 argTypes.size() == 1 &&

@@ -1,0 +1,6 @@
+def main(): Int {
+    val a = new Tensor<Double, 5>(2.0);
+    val k = 3.0;
+    val out = gpuKernel(a, [=](x: Double) -> { return x + k; });
+    return 0;
+}

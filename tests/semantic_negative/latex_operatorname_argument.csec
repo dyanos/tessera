@@ -1,0 +1,6 @@
+def combine(a: Double, b: Double): Double = a + b
+
+def main(): Int {
+    val malformed = $\operatorname{combine}(1,)$;
+    return 0;
+}

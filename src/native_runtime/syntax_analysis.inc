@@ -195,6 +195,13 @@ int csec_advance_statement(const char* tokens, int ordinal, int bodyEnd) {
     while (cursor < bodyEnd && csec_token_kind_at(tokens, cursor) != 'E') {
         const char* text = csec_token_text_at(tokens, cursor);
         if (csec_token_kind_at(tokens, cursor) == 'O') {
+            if (std::strcmp(text, "$") == 0 || std::strcmp(text, "$$") == 0) {
+                const char* delimiter = text[1] == '$' ? "$$" : "$";
+                ++cursor;
+                while (cursor < bodyEnd && !csec_native_token_is(tokens, cursor, 'O', delimiter)) ++cursor;
+                if (cursor < bodyEnd) ++cursor;
+                continue;
+            }
             if (std::strcmp(text, "(") == 0) {
                 ++paren;
             }

@@ -1,0 +1,25 @@
+[@Dispatch]
+def mm(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>, fast: Bool = true): Tensor<Double, :_m, :_n> = a @ b
+
+[@Specialize(mm, 90, _m >= 32 and _k >= 16 and _n >= 32 and _m * _k * _n >= 16777216)]
+def mmTiledGPUByShape(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>, fast: Bool = true): Tensor<Double, :_m, :_n> = a @ b
+
+[@Specialize(mm, 40, _n >= 4)]
+def mmContiguousCPUByShape(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>, fast: Bool = true): Tensor<Double, :_m, :_n> {
+    if (fast) { return mmContiguous(a, b); }
+    return a @ b;
+}
+
+[@Specialize(mm, 100, _m >= 32 and _k >= 16 and _n >= 32 and _m * _k * _n >= 16777216)]
+def mmTiledGPU(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>, fast: Bool = true): Tensor<Double, :_m, :_n>
+    requires fast == true
+{
+    return a @ b;
+}
+
+[@Specialize(mm, 50, _n >= 4)]
+def mmContiguousCPU(a: &Tensor<Double, :_m, :_k>, b: &Tensor<Double, :_k, :_n>, fast: Bool = true): Tensor<Double, :_m, :_n>
+    requires fast == true
+{
+    return mmContiguous(a, b);
+}

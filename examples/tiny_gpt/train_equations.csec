@@ -1,0 +1,31 @@
+import "initial.csec";
+import "equations.csec";
+
+def fitEquations(w: Tensor<Double, 4096>, ids: &Tensor<Int, 9>, steps: Int): Tensor<Double, 4096>
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    requires steps >= 0
+    decreases steps
+{
+    if (steps <= 0) { return <- w; }
+    val $\eta$ = 0.05;
+    val next = $w - \eta \nabla_{w} equationLoss(w, ids)$;
+    return fitEquations(<- next, &ids, steps - 1);
+}
+
+def main(): Int {
+    val w = initGPT(42);
+    val tokens: Vector[Int] = [0, 1, 2, 3, 0, 1, 2, 3, 0];
+    val ids = trainingWindow(&tokens, 0);
+    val start = equationLoss(&w, &ids);
+    val trained = fitEquations(<- w, &ids, 100);
+    var scratch = new Tensor<Double, 4096>();
+    finish, prediction = equationGPT(&trained, &ids, &mut scratch, false);
+    println("Initial loss");
+    println(start);
+    println("Loss after 100 updates");
+    println(finish);
+    println("Next token");
+    println(prediction);
+    if (finish < start and prediction == ids[8]) { return 0; }
+    return 1;
+}

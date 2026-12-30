@@ -5,6 +5,7 @@ class BinaryExpressionNode : public ASTNode {
 public:
     bool customOperator = false;
     bool globalOperator = false;
+    bool latexArithmetic = false;
     BinaryExpressionNode() {
         nodeType = ASTNodeType::BINARY_EXPRESSION;
     }
@@ -16,6 +17,7 @@ public:
 	}
     BinaryExpressionNode(const BinaryExpressionNode& other)
         : customOperator(other.customOperator), globalOperator(other.globalOperator),
+          latexArithmetic(other.latexArithmetic),
           left(other.left ? other.left->clone() : nullptr),
           op(other.op),
           right(other.right ? other.right->clone() : nullptr) {
@@ -25,6 +27,7 @@ public:
         if (this != &other) {
             customOperator = other.customOperator;
             globalOperator = other.globalOperator;
+            latexArithmetic = other.latexArithmetic;
             left = other.left ? other.left->clone() : nullptr;
             op = other.op;
             right = other.right ? other.right->clone() : nullptr;

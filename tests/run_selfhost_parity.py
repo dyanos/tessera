@@ -21,6 +21,9 @@ SMOKE = {
     "positive/11_tensor/130_tensor_view.csec",
     "positive/11_tensor/131_add_axis.csec",
     "positive/11_tensor/133_view_reduction.csec",
+    "positive/11_tensor/135_latex_tensor.csec",
+    "positive/11_tensor/136_latex_products.csec",
+    "positive/11_tensor/137_latex_broadcast.csec",
     "positive/14_language/220_escaping_closures.csec",
     "positive/14_language/245_option_shorthand.csec",
     "positive/14_language/249_array_chain.csec",
@@ -317,6 +320,10 @@ def main():
                                 return f"{mode} status {dump.returncode}, output {output.exists()}, {diagnostics(dump)[:300]!r}"
                             if not a.returncode and header not in output.read_bytes().splitlines():
                                 return f"missing {mode} header"
+                            if mode == "ast" and source.name == "135_latex_tensor.csec":
+                                formulas = [line for line in output.read_bytes().splitlines() if b"$" in line]
+                                if len(formulas) != 4 or any(line.count(b"$") != 2 for line in formulas):
+                                    return f"incomplete LaTeX statements: {formulas!r}"
                     return None
                 left = Path(tmp) / "native.ll"
                 right = Path(tmp) / "selfhost.ll"

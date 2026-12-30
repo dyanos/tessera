@@ -9,6 +9,7 @@
 #include "type_utils.h"
 #include "dict_support.h"
 #include "tensor_shape.h"
+#include "tensor_builtins.h"
 
 #include <algorithm>
 #include <iostream>
@@ -1588,7 +1589,32 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
         node.right->accept(*this);
     }
     if (shortCircuit) forgetMutableShapes();
+    if (node.op == "implicit*") {
+        auto lhs = node.left->getType();
+        auto rhs = node.right->getType();
+        node.op = TensorShape::tensor(lhs.get()) && TensorShape::tensor(rhs.get()) ? "@implicit" : "*";
+    }
     if (resolveOperator(node, node.op, node.customOperator, node.globalOperator, node.left.get(), node.right.get())) return;
+    if (node.op == "*" && node.left && dynamic_cast<IdentifierNode*>(node.right.get())) {
+        auto left = node.left->getType();
+        auto right = node.right->getType();
+        if (left && left->getKind() == Type::Kind::CLASS && right && right->getName() == "Tensor") {
+            auto& table = tessera::currentSession().codegen().symbolTable;
+            bool ambiguous, member;
+            table.lookupOperator(node.op, *left, right.get(), ambiguous, member);
+            if (!member && !ambiguous) {
+                BorrowType borrowed(right, false);
+                table.lookupOperator(node.op, *left, &borrowed, ambiguous, member);
+                if (member) {
+                    auto operand = std::make_unique<PrefixExpressionNode>("&", std::move(node.right));
+                    operand->line = operand->expression->line;
+                    operand->column = operand->expression->column;
+                    node.right = std::move(operand);
+                    node.right->accept(*this);
+                }
+            }
+        }
+    }
     if (node.left && node.right) {
         auto lhs = node.left->getType();
         auto rhs = node.right->getType();
@@ -1611,7 +1637,7 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
     }
     narrowFloatOperands(node);
     visitBinaryExpression(node);
-    if (node.op == "@" || node.op == "inner" || node.op == "outer" || node.op == "tensor" ||
+    if (node.op == "@" || node.op == "@implicit" || node.op == "inner" || node.op == "outer" || node.op == "tensor" ||
         node.op == "+" || node.op == "-" || node.op == "*" || node.op == "/") {
         auto isTensorOperand = [](ASTNode* operand) {
             auto type = operand ? operand->getType() : nullptr;
@@ -1627,7 +1653,7 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
     const auto leftShape = provenTensor(node.left.get());
     const auto rightShape = provenTensor(node.right.get());
     if (!leftShape && !rightShape) return;
-    if (node.op == "@") {
+    if (node.op == "@" || node.op == "@implicit") {
         const auto* left = TensorShape::tensor(leftShape.get());
         const auto* right = TensorShape::tensor(rightShape.get());
         if (left && right && TensorShape::rank(*left) == 2 && TensorShape::rank(*right) == 2 &&
@@ -1639,7 +1665,11 @@ void TypeChecker::visit(BinaryExpressionNode& node) {
     }
     else if (node.op == "+" || node.op == "-" || node.op == "*" || node.op == "/") {
         if (leftShape && rightShape) {
-            if (TensorShape::match(leftShape.get(), rightShape.get()).empty()) rememberTensor(&node, leftShape);
+            auto* lhs = TensorShape::tensor(leftShape.get());
+            auto* rhs = TensorShape::tensor(rightShape.get());
+            if (node.latexArithmetic && lhs && rhs && TensorShape::rank(*lhs) != TensorShape::rank(*rhs))
+                rememberTensor(&node, TensorShape::rank(*lhs) > TensorShape::rank(*rhs) ? leftShape : rightShape);
+            else if (TensorShape::match(leftShape.get(), rightShape.get()).empty()) rememberTensor(&node, leftShape);
         }
         else if (auto* scalar = leftShape ? node.right.get() : node.left.get()) {
             const auto type = scalar->getType();
@@ -3656,6 +3686,65 @@ void TypeChecker::visit(FunctionCallNode& node) {
         node.type = std::make_unique<BasicType>(node.functionName);
         return;
     }
+    if (!calledSymbol && node.arguments.size() == 1 &&
+        (node.functionName == "sqrt" || node.functionName == "exp" ||
+         node.functionName == "ln" || node.functionName == "tanh")) {
+        auto source = provenTensor(node.arguments.front().get());
+        if (source) {
+            rememberTensor(&node, source);
+            tensorBorrowCalls[&node] = nullptr;
+        }
+    }
+    if ((node.functionName == "transpose" || node.functionName == "adjoint") &&
+        !calledSymbol && node.arguments.size() == 1) {
+        auto source = provenTensor(node.arguments.front().get());
+        auto* matrix = TensorShape::tensor(source.get());
+        if (matrix && TensorShape::rank(*matrix) == 2) {
+            auto shape = std::make_shared<GenericType>(*matrix);
+            std::swap(shape->typeArguments[1], shape->typeArguments[2]);
+            rememberTensor(&node, shape);
+        }
+    }
+    if (node.functionName == "reshape" && !calledSymbol) {
+        node.type = tensorBuiltinType(node);
+        if (!node.type) {
+            reportError("Type error: reshape expects a tensor and positive literal dimensions");
+            return;
+        }
+        rememberTensor(&node, node.type->clone());
+        tensorBorrowCalls[&node] = nullptr;
+    }
+    if (node.functionName == "mmContiguous" && !calledSymbol) {
+        node.type = tensorBuiltinType(node);
+        if (!node.type) {
+            reportError("Type error: mmContiguous expects two Double matrices");
+            return;
+        }
+        auto lhs = provenTensor(node.arguments[0].get());
+        auto rhs = provenTensor(node.arguments[1].get());
+        auto* a = TensorShape::tensor(lhs.get());
+        auto* b = TensorShape::tensor(rhs.get());
+        if (a && b && TensorShape::rank(*a) == 2 && TensorShape::rank(*b) == 2) {
+            auto k = TensorShape::literal(a->typeArguments[2].get());
+            auto l = TensorShape::literal(b->typeArguments[1].get());
+            if (k && l && k != l) reportError("Type error: mmContiguous inner dimensions differ");
+            auto result = std::make_shared<GenericType>(*a);
+            result->typeArguments[2] = b->typeArguments[2]->clone();
+            rememberTensor(&node, std::move(result));
+        }
+        tensorBorrowCalls[&node] = nullptr;
+    }
+    if (node.functionName == "gpuKernel" && !calledSymbol) {
+        const auto error = validateGpuKernel(node);
+        if (!error.empty()) {
+            reportError("Type error: gpuKernel " + error);
+            return;
+        }
+        node.type = node.arguments.front()->getType();
+        auto actual = provenTensor(node.arguments.front().get());
+        rememberTensor(&node, actual);
+        tensorBorrowCalls[&node] = nullptr;
+    }
     if (node.functionName == "addAxis" && !calledSymbol) {
         auto* axis = node.arguments.size() == 3 ? dynamic_cast<ValueNode*>(node.arguments[2].get()) : nullptr;
         auto left = axis ? node.arguments[0]->getType() : nullptr;
@@ -3702,6 +3791,8 @@ void TypeChecker::visit(FunctionCallNode& node) {
               node.functionName == "norm" || node.functionName == "zerosLike" || node.functionName == "onesLike" ||
               node.functionName == "fullLike" || node.functionName == "argmin" || node.functionName == "argmax" ||
               node.functionName == "max" || node.functionName == "min" || node.functionName == "prod" ||
+              node.functionName == "sqrt" || node.functionName == "exp" || node.functionName == "frac" ||
+              node.functionName == "ln" || node.functionName == "tanh" ||
               node.functionName == "transpose" || node.functionName == "adjoint" ||
               node.functionName == "conjugate" || node.functionName == "relu" || node.functionName == "softmax" ||
               node.functionName == "fillUniform" || node.functionName == "fillNormal" ||

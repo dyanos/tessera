@@ -1,0 +1,11 @@
+import std.random
+import "layout.csec";
+
+def initGPT(seed: Int): Tensor<Double, 4096> {
+    val rng = newRng(seed);
+    val w = new Tensor<Double, 4096>();
+    fillNormal(w, 0.0, 0.05, rng.handle);
+    w[784:880] = 0.0;
+    w[3952:4096] = 0.0;
+    return <- w;
+}

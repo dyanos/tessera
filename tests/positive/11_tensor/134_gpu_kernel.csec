@@ -1,0 +1,19 @@
+def main(): Int {
+    val a = new Tensor<Double, 257>(2.0);
+    val b = new Tensor<Double, 257>(4.0);
+    val avg = (a + b) * 0.5;
+    val shifted = gpuKernel(a, b, [](x: Double, y: Double, i: Double) -> {
+        return -(x - y) * 0.5 + i;
+    });
+    val squared = gpuKernel(shifted, [](x: Double) -> { return x * x; });
+    if (sum(avg) != 771.0) { return 1; }
+    if (sum(shifted) != 33153.0) { return 2; }
+    if (sum(squared) != 5691265.0) { return 3; }
+    val left = new Tensor<Double, 17, 19>(2.0);
+    val right = new Tensor<Double, 19, 33>(3.0);
+    left[16, 18] = 5.0;
+    right[18, 32] = 7.0;
+    val product = left @ right;
+    if (product[0, 0] != 114.0 or product[16, 32] != 143.0) { return 4; }
+    return 0;
+}

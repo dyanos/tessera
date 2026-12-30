@@ -1,0 +1,24 @@
+def tensorEntry(a: &Tensor<Double, 2, 3>, b: &Tensor<Double, 2, 3>): Double {
+    return a[0, 1] + b[1, 2];
+}
+
+def advanceEntry(a: &mut Tensor<Double, 2, 3>, amount: Double): Double {
+    a[0, 0] = a[0, 0] + amount;
+    return a[0, 0];
+}
+
+def main(): Int {
+    var x = new Tensor<Double, 2, 3>(2.0);
+    var y = new Tensor<Double, 2, 3>(0.0);
+    x[0, 1] = 4.0;
+    x[1, 2] = 5.0;
+    $\forall_{i<2,j<3}{y[i,j] = x[i,j] + 1.0}$;
+    if (sum(y) != 23.0) { return 1; }
+    val combined = $2.0 * \operatorname{tensorEntry}(&x, &y) + y[1,2]$;
+    if (combined != 26.0) { return 2; }
+    val updated = $\operatorname{advanceEntry}(&mut x, 3.0)$;
+    if (updated != 5.0 or x[0, 0] != 5.0) { return 3; }
+    $\forall_{i<2,j<3}{x[0,0] = x[0,0] * 2.0 + y[i,j]}$;
+    if (x[0, 0] != 544.0) { return 4; }
+    return 0;
+}

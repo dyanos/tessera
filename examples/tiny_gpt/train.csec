@@ -1,0 +1,32 @@
+import "model.csec";
+
+def fit(w: Tensor<Double, 4096>, ids: &Tensor<Int, 9>, steps: Int): Tensor<Double, 4096>
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    requires steps >= 0
+    decreases steps
+{
+    if (steps <= 0) { return <- w; }
+    val $\eta$ = 0.05;
+    val next = $w - \eta \nabla_{w} loss(w, ids)$;
+    return fit(<- next, &ids, steps - 1);
+}
+
+def main(): Int {
+    val initial = initGPT(42);
+    val sequence: Vector[Int] = [0, 1, 2, 3, 0, 1, 2, 3, 0];
+    val ids = trainingWindow(&sequence, 0);
+    val start = evaluate(&initial, &ids);
+    println("Initial loss");
+    println(start);
+    val model = fit(<- initial, &ids, 100);
+    val finish = evaluate(&model, &ids);
+    println("Loss after 100 updates");
+    println(finish);
+    val prompt = ids[0:8];
+    val prediction = predictNext(&model, &prompt);
+    println("Next token");
+    println(prediction);
+
+    if (finish < start and prediction == 0) { return 0; }
+    return 1;
+}

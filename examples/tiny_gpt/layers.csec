@@ -1,0 +1,44 @@
+def standardize(x: &Tensor<Double, 8, 16>, inv: &mut Tensor<Double, 8>): Tensor<Double, 8, 16> {
+    val mu = mean(x, 1);
+    val centered = $x - mu$;
+    val variance = mean($centered \cdot centered$, 1);
+    inv[:] = $\frac{1.0}{\sqrt{variance + 0.00001}}$;
+    return $centered \cdot inv$;
+}
+
+def norm(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int): Tensor<Double, 8, 16> {
+    var inv = new Tensor<Double, 8>();
+    val z = standardize(&x, &mut inv);
+    val scale = w[off:off+16];
+    val bias = w[off+16:off+32];
+    return $z \cdot (1.0 + scale) + bias$;
+}
+
+def normBack(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int, dy: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    var inv = new Tensor<Double, 8>();
+    val z = standardize(&x, &mut inv);
+    val scale = w[off:off+16];
+    val grad = $dy \cdot (1.0 + scale)$;
+    val total = sum(grad, 1);
+    val projection = sum($z \cdot grad$, 1);
+    val dscale = sum($dy \cdot z$, 0);
+    val dbias = sum(dy, 0);
+    g[off:off+16] = dscale;
+    g[off+16:off+32] = dbias;
+    return $(grad - \frac{z \cdot projection + total}{16.0}) \cdot inv$;
+}
+
+def geluTanh(a: &Tensor<Double, 8, 64>): Tensor<Double, 8, 64> {
+    return $\tanh(0.7978845608028654 \cdot (a + 0.044715 \cdot a \cdot a \cdot a))$;
+}
+
+def gelu(x: &Tensor<Double, 8, 64>): Tensor<Double, 8, 64> {
+    val t = geluTanh(&x);
+    return $\frac{x}{2.0} \cdot (1.0 + t)$;
+}
+
+def geluBack(x: &Tensor<Double, 8, 64>, dy: &Tensor<Double, 8, 64>): Tensor<Double, 8, 64> {
+    val t = geluTanh(&x);
+    val dt = $(1.0 - t \cdot t) \cdot 0.7978845608028654 \cdot (1.0 + 0.134145 \cdot x \cdot x)$;
+    return $dy \cdot \frac{1.0 + t + x \cdot dt}{2.0}$;
+}

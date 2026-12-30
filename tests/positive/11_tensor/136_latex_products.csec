@@ -1,0 +1,31 @@
+def quadraticGradient(w: &Tensor<Double, 2, 2>, target: &Tensor<Double, 2, 2>): Tensor<Double, 2, 2> {
+    return w - target;
+}
+
+def main(): Int {
+    val W_q = new Tensor<Double, 2, 3>(2.0);
+    val u = new Tensor<Double, 3, 2>(1.0);
+    W_q[1, 2] = 4.0;
+    u[2, 1] = 3.0;
+    val projected = $W_q u$;
+    if (projected[0, 1] != 10.0 or projected[1, 1] != 16.0) { return 1; }
+    val gram = $W_q W_q^{\top}$;
+    if (gram[1, 0] != 16.0 or gram[1, 1] != 24.0) { return 2; }
+    val A = new Tensor<Double, 2, 2>(2.0);
+    val B = new Tensor<Double, 2, 2>(3.0);
+    val product = $(A + B) B$;
+    val hadamard = $A \cdot B$;
+    val explicit = $A * B$;
+    val times = $A \times B$;
+    val outerResult = $A \otimes B$;
+    if (sum(product) != 120.0 or sum(hadamard) != 24.0) { return 3; }
+    if (sum(explicit) != 24.0 or sum(times) != 24.0) { return 4; }
+    if (sum(outerResult) != 96.0 or outerResult[1,0,0,1] != 6.0) { return 5; }
+    val component = $A \odot B$;
+    if (component[0,1] != 6.0) { return 8; }
+    val x = 3.0;
+    if ($2x + 2(x + 1)$ != 14.0) { return 6; }
+    val gradient = $\nabla_{A} quadratic(A, B)$;
+    if (sum(gradient) != -4.0) { return 7; }
+    return 0;
+}

@@ -353,7 +353,19 @@ std::unique_ptr<ASTNode> Parser::parseStatementWithoutLine() {
 			}
 			restoreTokenPosition();
 		}
+		const auto start = position;
 		auto expr = parseExpression();
+		if (marker.type == TokenType::OPERATOR && (marker.value == "$" || marker.value == "$$") &&
+		    previous().type == TokenType::OPERATOR && previous().value == ";") {
+			auto* equality = dynamic_cast<BinaryExpressionNode*>(expr.get());
+			if (equality && equality->op == "==" &&
+			    (dynamic_cast<IdentifierNode*>(equality->left.get()) || dynamic_cast<ArrayAccessNode*>(equality->left.get()))) {
+				size_t close = start + 1;
+				while (close < position && tokens[close].value != marker.value) ++close;
+				if (close + 2 == position)
+					expr = std::make_unique<AssignmentExpressionNode>(std::move(equality->left), std::move(equality->right));
+			}
+		}
 		match(TokenType::OPERATOR, ";");
 		return expr;
 	}

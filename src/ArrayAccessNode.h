@@ -110,10 +110,17 @@ public:
         }
 
         if (resolvedArrayType->getName() == "Tensor") {
-            if (containsSlice) {
-                return resolvedArrayType->clone();
-            }
             auto* tensorType = dynamic_cast<GenericType*>(resolvedArrayType.get());
+            if (containsSlice) {
+                if (tensorType && indices.size() < tensorType->typeArguments.size()) {
+                    auto& args = tensorType->typeArguments;
+                    for (size_t i = indices.size(); i > 0; --i) {
+                        const auto& axis = indices[i - 1];
+                        if (axis && !axis->isSlice) args.erase(args.begin() + i);
+                    }
+                }
+                return resolvedArrayType;
+            }
             if (tensorType && !tensorType->typeArguments.empty() &&
                 (viewRank || indices.size() + 1 >= tensorType->typeArguments.size())) {
                 return tensorType->typeArguments[0]

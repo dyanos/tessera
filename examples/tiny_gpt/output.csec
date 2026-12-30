@@ -1,0 +1,31 @@
+import "layout.csec";
+
+def embedTokens(tokens: &Tensor<Double, 8, 41>, E: &Tensor<Double, 41, 16>,
+    w: &Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    val positions = reshape(w[656:784], 8, 16);
+    return $tokens E + positions$;
+}
+
+def crossEntropy(logits: &Tensor<Double, 8, 41>, ids: &Tensor<Int, 9>,
+    backward: Bool, dl: &mut Tensor<Double, 8, 41>): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    ensures result >= 0.0
+{
+    val labels = oneHot(&ids, 1);
+    val peak = max(logits, 1);
+    val ex = $\exp(logits - peak)$;
+    val total = sum(ex, 1);
+    val target = sum($logits \odot labels$, 1);
+    val terms = $peak - target + \ln(total)$;
+    if (backward) {
+        dl[:] = $\frac{ex / total - labels}{8.0}$;
+    }
+    return mean(terms);
+}
+
+def nextToken(logits: &Tensor<Double, 8, 41>): Long
+    ensures 0 <= result and result < 41
+{
+    val last = logits[7,:];
+    return argmax(last);
+}

@@ -1,0 +1,96 @@
+import std.matmul
+
+class Projection16x16(matrix: Tensor<Double, 16, 16>, shift: Tensor<Double, 16>) {
+    def operator *(x: &Tensor<Double, 8, 16>): Tensor<Double, 8, 16> {
+        val input = new Tensor<Double, 8, 16>();
+        val weight = new Tensor<Double, 16, 16>();
+        input[:] = x;
+        weight[:] = matrix;
+        val y = $\operatorname{mm}(&input, &weight)$;
+        return $y + shift$;
+    }
+}
+
+def linear16x16(w: &Tensor<Double, 4096>, off: Int, bias: Int): Projection16x16 {
+    val weight = reshape(w[off:off+256], 16, 16);
+    val shift = w[bias:bias+16];
+    return new Projection16x16(<- weight, <- shift);
+}
+
+def linear16x16Back(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int, bias: Int, dy: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    val W = reshape(w[off:off+256], 16, 16);
+    g[off:off+256] = $x^{\top} dy$;
+    g[bias:bias+16] = sum(dy, 0);
+    return $dy W^{\top}$;
+}
+
+class Projection16x64(matrix: Tensor<Double, 16, 64>, shift: Tensor<Double, 64>) {
+    def operator *(x: &Tensor<Double, 8, 16>): Tensor<Double, 8, 64> {
+        val input = new Tensor<Double, 8, 16>();
+        val weight = new Tensor<Double, 16, 64>();
+        input[:] = x;
+        weight[:] = matrix;
+        val y = $\operatorname{mm}(&input, &weight)$;
+        return $y + shift$;
+    }
+}
+
+def linear16x64(w: &Tensor<Double, 4096>, off: Int, bias: Int): Projection16x64 {
+    val weight = reshape(w[off:off+1024], 16, 64);
+    val shift = w[bias:bias+64];
+    return new Projection16x64(<- weight, <- shift);
+}
+
+def linear16x64Back(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int, bias: Int, dy: &Tensor<Double, 8, 64>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    val W = reshape(w[off:off+1024], 16, 64);
+    g[off:off+1024] = $x^{\top} dy$;
+    g[bias:bias+64] = sum(dy, 0);
+    return $dy W^{\top}$;
+}
+
+class Projection64x16(matrix: Tensor<Double, 64, 16>, shift: Tensor<Double, 16>) {
+    def operator *(x: &Tensor<Double, 8, 64>): Tensor<Double, 8, 16> {
+        val input = new Tensor<Double, 8, 64>();
+        val weight = new Tensor<Double, 64, 16>();
+        input[:] = x;
+        weight[:] = matrix;
+        val y = $\operatorname{mm}(&input, &weight)$;
+        return $y + shift$;
+    }
+}
+
+def linear64x16(w: &Tensor<Double, 4096>, off: Int, bias: Int): Projection64x16 {
+    val weight = reshape(w[off:off+1024], 64, 16);
+    val shift = w[bias:bias+16];
+    return new Projection64x16(<- weight, <- shift);
+}
+
+def linear64x16Back(x: &Tensor<Double, 8, 64>, w: &Tensor<Double, 4096>, off: Int, bias: Int, dy: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 64> {
+    val W = reshape(w[off:off+1024], 64, 16);
+    g[off:off+1024] = $x^{\top} dy$;
+    g[bias:bias+16] = sum(dy, 0);
+    return $dy W^{\top}$;
+}
+
+class Projection16x41(matrix: Tensor<Double, 16, 41>) {
+    def operator *(x: &Tensor<Double, 8, 16>): Tensor<Double, 8, 41> {
+        val input = new Tensor<Double, 8, 16>();
+        val weight = new Tensor<Double, 16, 41>();
+        input[:] = x;
+        weight[:] = matrix;
+        val y = $\operatorname{mm}(&input, &weight)$;
+        return <- y;
+    }
+}
+
+def linear16x41(w: &Tensor<Double, 4096>, off: Int): Projection16x41 {
+    val E = reshape(w[off:off+656], 41, 16);
+    val weight = $E^{\top}$;
+    return new Projection16x41(<- weight);
+}
+
+def linear16x41Back(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int, dy: &Tensor<Double, 8, 41>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    val E = reshape(w[off:off+656], 41, 16);
+    g[off:off+656] = $dy^{\top} x$;
+    return $dy E$;
+}

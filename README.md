@@ -68,6 +68,9 @@ grammar see [docs/grammar.md](docs/grammar.md).
   [examples/openai_chat.csec](examples/openai_chat.csec), and
   [examples/openai_web_agent.csec](examples/openai_web_agent.csec) (an LLM that browses
   through tool calls; works with OpenAI, Ollama, LM Studio, vLLM, ...).
+- [Tiny GPT-2](examples/tiny_gpt/README.md) with trainable weights, causal
+  attention, [forward and backward matrix equations](examples/tiny_gpt/equations.csec),
+  row and column broadcasting and shape-specialized matrix multiplication.
 - Tensor reductions along an axis, argmax/argmin and random fills; `std.random`
   (xoshiro256** generators) and `std.autodiff` (forward-mode automatic differentiation).
 - `-g` emits debug information (functions and source lines; CodeView/PDB on Windows, DWARF
@@ -500,13 +503,14 @@ Runtime parallel configuration helpers:
 val n = parallelThreads();
 setParallelThreads(8);
 val hasOpenMp = parallelBackendAvailable("openmp");
-val gpuReady = parallelBackendImplemented("gpu");
+val gpuReady = parallelBackendAvailable("tensor-gpu");
 ```
 
 `parallelBackendAvailable` answers whether a backend is plausible on the current
 platform. `parallelBackendImplemented` answers whether this compiler/runtime path
-is wired today. `gpu` is reserved syntax and currently fails during semantic
-analysis/code generation instead of silently falling back to CPU execution.
+is wired today. The native compiler supports [FP64 tensor kernels](docs/gpu-kernels.md)
+on OpenCL GPUs through automatic fusion, tiled matrix products and explicit
+`gpuKernel` lambdas. Array `pmap(gpu, ...)` still runs on the CPU.
 
 Reduction can name its accumulator explicitly through `preduce`:
 

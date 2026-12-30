@@ -1,0 +1,57 @@
+import "equation_layers.csec";
+
+def equationGPT(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>, g: &mut Tensor<Double, 4096>, backward: Bool): (Double, Long)
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+{
+    assert(min(ids) >= 0.0 and max(ids) < 41.0);
+    val tokens = oneHot(&ids, 0);
+    val E = reshape(w[0:656], 41, 16);
+    val x = embedTokens(&tokens, &E, &w);
+
+    val preAttention = layerNorm(&x, &w, 784);
+    val u = preAttention.output();
+    val attn = selfAttention(&u, &w);
+    val r = attn.residual(&x);
+
+    val preMLP = layerNorm(&r, &w, 816);
+    val z = preMLP.output();
+    val mlp = feedForward(&z, &w);
+    val out = mlp.residual(&r);
+
+    val finalNorm = layerNorm(&out, &w, 848);
+    val F = finalNorm.output();
+    val logits = $F E^{\top}$;
+    var dl = new Tensor<Double, 8, 41>();
+    val loss = crossEntropy(&logits, &ids, backward, &mut dl);
+    if (backward) {
+        val dF = $dl E$;
+        val dout = layerNormBack(&finalNorm, &dF, &mut g);
+        val dz = feedForwardBack(&mlp, &z, &dout, &mut g);
+        val dResidual = layerNormBack(&preMLP, &dz, &mut g);
+        val dr = $dout + dResidual$;
+        val du = selfAttentionBack(&attn, &u, &dr, &mut g);
+        val dInput = layerNormBack(&preAttention, &du, &mut g);
+        val dx = $dr + dInput$;
+        embeddingBack(&tokens, &F, &dl, &dx, &mut g);
+    }
+    val prediction = nextToken(&logits);
+    assert(loss >= 0.0 and prediction >= 0 and prediction < 41);
+    return loss, prediction;
+}
+
+def equationLoss(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>): Double
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+    ensures result >= 0.0
+{
+    var scratch = new Tensor<Double, 4096>();
+    cost, _ = equationGPT(&w, &ids, &mut scratch, false);
+    return cost;
+}
+
+def equationLossGradient(w: &Tensor<Double, 4096>, ids: &Tensor<Int, 9>): Tensor<Double, 4096>
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+{
+    var g = new Tensor<Double, 4096>();
+    equationGPT(&w, &ids, &mut g, true);
+    return <- g;
+}

@@ -4,6 +4,7 @@
 
 #include "BinaryExpressionNode.h"
 #include "FunctionCallNode.h"
+#include "PrefixExpressionNode.h"
 #include "IdentifierNode.h"
 #include "ForStatementNode.h"
 #include "ValueNode.h"
@@ -11,6 +12,7 @@
 #include "UnaryExpressionNode.h"
 #include "RangeExpressionNode.h"
 #include "ArrayLiteralNode.h"
+#include "ArrayAccessNode.h"
 #include "AssignmentExpressionNode.h"
 #include "BlockNode.h"
 #include "VariableDeclarationNode.h"
@@ -20,6 +22,15 @@
 
 #include <charconv>
 #include <iostream>
+
+namespace {
+std::unique_ptr<BinaryExpressionNode> mathBinary(std::unique_ptr<ASTNode> left, const std::string& op,
+                                                 std::unique_ptr<ASTNode> right) {
+	auto node = std::make_unique<BinaryExpressionNode>(std::move(left), op, std::move(right));
+	node->latexArithmetic = op == "+" || op == "-" || op == "*" || op == "/" || op == "implicit*";
+	return node;
+}
+}
 
 std::unique_ptr<ASTNode> LatexMathEqParser::parse() {
 	if (isAtEnd()) {
@@ -315,7 +326,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseAdditive() {
 		}
 
 		auto right = parseMultiplicative();
-		left = std::make_unique<BinaryExpressionNode>(std::move(left), op, std::move(right));
+		left = mathBinary(std::move(left), op, std::move(right));
 	}
 
 	return left;
@@ -348,18 +359,29 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMultiplicative() {
 		}
 		else {
 			std::string cmd = tryPeekLatexCommand();
-			if (cmd == "times" || cmd == "div" || cmd == "cdot") {
+			if (cmd == "otimes") {
+				advance();
+				advance();
+				op = "tensor";
+			}
+			else if (cmd == "times" || cmd == "div" || cmd == "cdot" || cmd == "odot") {
 				advance(); // consume '\'
 				op = advance().value; // "times" / "div" / "cdot"
 				// In math these are ordinary arithmetic: \cdot and \times multiply, \div divides.
 				// Emit the standard operators so codegen evaluates them (the raw command names have
 				// no codegen handler and would evaluate to 0).
-				if (op == "cdot" || op == "times") {
+				if (op == "cdot" || op == "times" || op == "odot") {
 					op = "*";
 				}
 				else {
 					op = "/";
 				}
+			}
+			else if ((check(TokenType::IDENTIFIER) && !check(TokenType::IDENTIFIER, "_")) ||
+				check(TokenType::OPERATOR, "(") || check(TokenType::OPERATOR, "{") ||
+				(!cmd.empty() && cmd != "right" && !isRelationalOperator(cmd) &&
+				 !isBinaryOperator(cmd) && !isArrow(cmd) && !isLogicalOperator(cmd))) {
+				op = "implicit*";
 			}
 			else {
 				break;
@@ -367,7 +389,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMultiplicative() {
 		}
 
 		auto right = parsePostfix();
-		left = std::make_unique<BinaryExpressionNode>(std::move(left), op, std::move(right));
+		left = mathBinary(std::move(left), op, std::move(right));
 	}
 
 	return left;
@@ -376,11 +398,38 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseMultiplicative() {
 // ===== 후위 연산자: ^(거듭제곱), _(첨자) =====
 std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 	auto node = parseSimpleExpr();
+	while (match(TokenType::OPERATOR, "[")) {
+		auto access = std::make_unique<ArrayAccessNode>();
+		access->array = std::move(node);
+		++indexDepth;
+		do {
+			auto axis = std::make_unique<ArrayIndexSpec>();
+			axis->index = parseExpr();
+			access->indices.push_back(std::move(axis));
+		} while (match(TokenType::OPERATOR, ","));
+		--indexDepth;
+		if (!match(TokenType::OPERATOR, "]")) throw std::runtime_error("Expected ']' after tensor index.");
+		node = std::move(access);
+	}
 
 	// ^와 _는 동일 항에 모두 붙을 수 있음: x_i^2, x^2_i
 	while (true) {
 		if (check(TokenType::OPERATOR, "^")) {
 			advance(); // consume '^'
+			const bool bracedTop = check(TokenType::OPERATOR, "{") &&
+				peek(1).type == TokenType::OPERATOR && peek(1).value == "\\" &&
+				peek(2).type == TokenType::IDENTIFIER && peek(2).value == "top" &&
+				peek(3).type == TokenType::OPERATOR && peek(3).value == "}";
+			if (bracedTop || tryPeekLatexCommand() == "top") {
+				auto call = std::make_unique<FunctionCallNode>();
+				call->functionName = "transpose";
+				call->line = previous().line;
+				call->column = previous().column;
+				for (int i = 0; i < (bracedTop ? 4 : 2); ++i) advance();
+				call->arguments.push_back(std::move(node));
+				node = std::move(call);
+				continue;
+			}
 			auto exponent = parseArg();
 			if (exponent->nodeType == ASTNodeType::UNIT) throw std::runtime_error("Expected an exponent after '^'.");
 			// In math `^` is exponentiation; emit the power operator `**` (CSEC's `^` is bitwise XOR,
@@ -411,10 +460,76 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parsePostfix() {
 	return node;
 }
 
+std::unique_ptr<ASTNode> LatexMathEqParser::parseIndexedAssignment() {
+	auto expect = [&](const char* symbol) {
+		if (!match(TokenType::OPERATOR, symbol))
+			throw std::runtime_error(std::string("Expected '") + symbol + "' in indexed assignment.");
+	};
+	expect("_");
+	expect("{");
+	std::vector<std::unique_ptr<ForStatementNode>> axes;
+	do {
+		if (!match(TokenType::IDENTIFIER)) throw std::runtime_error("Expected index variable in \\forall.");
+		auto loop = std::make_unique<ForStatementNode>();
+		loop->variable = previous().value;
+		for (auto& axis : axes) {
+			if (axis->variable == loop->variable) throw std::runtime_error("Duplicate index variable in \\forall.");
+		}
+		expect("<");
+		++indexDepth;
+		auto upper = parseAdditive();
+		--indexDepth;
+		loop->iterableExpr = std::make_unique<RangeExpressionNode>(
+			std::make_unique<ValueNode>("0", TokenType::INTEGER_LITERAL), std::move(upper), false);
+		loop->isRange = true;
+		axes.push_back(std::move(loop));
+	} while (match(TokenType::OPERATOR, ","));
+	expect("}");
+	expect("{");
+	auto target = parsePostfix();
+	if (!dynamic_cast<ArrayAccessNode*>(target.get())) throw std::runtime_error("Expected indexed target in \\forall.");
+	expect("=");
+	std::unique_ptr<ASTNode> step = std::make_unique<AssignmentExpressionNode>(std::move(target), parseExpr());
+	expect("}");
+	while (!axes.empty()) {
+		auto block = std::make_unique<BlockNode>();
+		block->statements.push_back(std::move(step));
+		axes.back()->body = std::move(block);
+		step = std::move(axes.back());
+		axes.pop_back();
+	}
+	return step;
+}
+
 std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 	if (match(TokenType::OPERATOR, "\\")) {
 		if (check(TokenType::IDENTIFIER)) {
 			std::string command = advance().value;
+			if (command == "operatorname") {
+				if (!match(TokenType::OPERATOR, "{") || !match(TokenType::IDENTIFIER))
+					throw std::runtime_error("Expected a function name in \\operatorname{...}.");
+				auto call = std::make_unique<FunctionCallNode>();
+				call->functionName = previous().value;
+				call->line = previous().line;
+				call->column = previous().column;
+				if (!match(TokenType::OPERATOR, "}") || !match(TokenType::OPERATOR, "("))
+					throw std::runtime_error("Expected \\operatorname{name}(arguments).");
+				if (match(TokenType::OPERATOR, ")")) return call;
+				do {
+					if (check(TokenType::OPERATOR, ",") || check(TokenType::OPERATOR, ")"))
+						throw std::runtime_error("Missing argument in \\operatorname call.");
+					if (match(TokenType::OPERATOR, "&")) {
+						const bool mut = match(TokenType::KEYWORD, "mut");
+						call->arguments.push_back(std::make_unique<PrefixExpressionNode>(
+							mut ? "&mut" : "&", parsePostfix()));
+					} else {
+						call->arguments.push_back(parseExpr());
+					}
+				} while (match(TokenType::OPERATOR, ","));
+				if (!match(TokenType::OPERATOR, ")"))
+					throw std::runtime_error("Expected ')' after \\operatorname arguments.");
+				return call;
+			}
 
 			// 명령어가 '_'로 끝나는 경우, 명령어에서 제거하고, 다음 token을 첨자 인자로 처리
 			if (!command.empty() && command.back() == '_') {
@@ -424,6 +539,31 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 			}
 
 			// \left 구분자 처리
+			if (command == "nabla" && match(TokenType::OPERATOR, "_")) {
+				if (!match(TokenType::OPERATOR, "{") || !match(TokenType::IDENTIFIER))
+					throw std::runtime_error("Expected a variable in \\nabla_{variable}.");
+				const std::string variable = previous().value;
+				if (!match(TokenType::OPERATOR, "}") || !match(TokenType::IDENTIFIER))
+					throw std::runtime_error("Expected a function name after \\nabla_{variable}.");
+				auto call = std::make_unique<FunctionCallNode>();
+				call->functionName = previous().value + "Gradient";
+				call->line = previous().line;
+				call->column = previous().column;
+				if (!match(TokenType::OPERATOR, "("))
+					throw std::runtime_error("Expected '(' after the differentiated function name.");
+				do {
+					if (!match(TokenType::IDENTIFIER))
+						throw std::runtime_error("Expected a variable argument in the differentiated call.");
+					if (call->arguments.empty() && previous().value != variable)
+						throw std::runtime_error("The first argument must match the variable in \\nabla_{variable}.");
+					auto id = std::make_unique<IdentifierNode>(previous().value);
+					call->arguments.push_back(std::make_unique<PrefixExpressionNode>("&", std::move(id)));
+				} while (match(TokenType::OPERATOR, ","));
+				if (!match(TokenType::OPERATOR, ")"))
+					throw std::runtime_error("Expected ')' after the differentiated arguments.");
+				return call;
+			}
+			if (command == "forall" && check(TokenType::OPERATOR, "_")) return parseIndexedAssignment();
 			if (command == "left") {
 				const auto opening = peek(0).value;
 				const std::string expected = opening == "(" ? ")" : opening == "[" ? "]" :
@@ -552,12 +692,12 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 				auto sample = [&](const char* op) {
 					auto call = std::make_unique<FunctionCallNode>();
 					call->functionName = function;
-					call->arguments.push_back(std::make_unique<BinaryExpressionNode>(
+					call->arguments.push_back(mathBinary(
 						std::make_unique<IdentifierNode>(at), op, std::make_unique<ValueNode>("1.0e-6", TokenType::EXPONENTIAL_LITERAL)));
 					return call;
 				};
-				auto average = std::make_unique<BinaryExpressionNode>(
-					std::make_unique<BinaryExpressionNode>(sample("+"), "+", sample("-")), "/",
+				auto average = mathBinary(
+					mathBinary(sample("+"), "+", sample("-")), "/",
 					std::make_unique<ValueNode>("2.0e0", TokenType::EXPONENTIAL_LITERAL));
 				auto pointDecl = std::make_unique<VariableDeclarationNode>(at, std::make_unique<BasicType>("Double"), std::move(bound->right));
 				pointDecl->hasExplicitType = true;
@@ -669,7 +809,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 						node->isRange = true;
 						auto& accumulatorCount = tessera::currentSession().names.latexAccumulator;
 						const std::string accumulator = "__latex_" + command + "_" + std::to_string(accumulatorCount++);
-						auto step = std::make_unique<BinaryExpressionNode>(
+						auto step = mathBinary(
 							std::make_unique<IdentifierNode>(accumulator), command == "sum" ? "+" : "*", parseMultiplicative());
 						auto blockNode = std::make_unique<BlockNode>();
 						blockNode->statements.push_back(
@@ -726,6 +866,7 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {
 		if (token.type == TokenType::FLOAT_LITERAL || token.type == TokenType::EXPONENTIAL_LITERAL) {
 			return std::make_unique<ValueNode>(token.value, TokenType::FLOAT_LITERAL);
 		}
+		if (indexDepth) return std::make_unique<ValueNode>(token.value, token.type);
 		const IntegerLiteral literal(token.type, token.value);
 		const int base = literal.base ? literal.base : (literal.digits[0] == '0' ? 8 : 10);
 		const auto end = token.value.data() + token.value.size();

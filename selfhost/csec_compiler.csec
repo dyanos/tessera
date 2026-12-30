@@ -1663,6 +1663,14 @@ def advanceStatementSlow(tokens: String, ordinal: Int, bodyEnd: Int): Int {
     while (cursor < bodyEnd and tokenKindAt(tokens, cursor) != kindEof()) {
         val text: String = tokenTextAt(tokens, cursor);
         if (tokenKindAt(tokens, cursor) == kindOperator()) {
+            if (strEq(text, "$") or strEq(text, "$$")) {
+                cursor = cursor + 1;
+                while (cursor < bodyEnd and !tokenIs(tokens, cursor, kindOperator(), text)) {
+                    cursor = cursor + 1;
+                }
+                if (cursor < bodyEnd) { cursor = cursor + 1; }
+                continue;
+            }
             if (strEq(text, "(")) {
                 paren = paren + 1;
             }

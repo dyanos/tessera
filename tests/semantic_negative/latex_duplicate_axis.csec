@@ -1,0 +1,5 @@
+def main(): Int {
+    val a = new Tensor<Double, 2, 2>();
+    $\forall_{i<2,i<2}{a[i,i] = 1.0}$;
+    return 0;
+}

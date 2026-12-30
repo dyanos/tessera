@@ -189,7 +189,77 @@ llvm::Value* ArrayAccessNode::codegenSliceAssign(llvm::Value* rhs, const Type* r
         tessera::codegenError() << "Error: slice assignment is only supported for Tensor values" << std::endl;
         return nullptr;
     }
-    // Single-axis section: `t[:]`, `t[i:j]`, `t[i:j:k]`. Multi-axis section assignment is not supported.
+    if (indices.size() > 1 && hasSlice()) {
+        auto* tensor = array->codegen();
+        if (!tensor) return nullptr;
+        auto& b = cg.builder;
+        auto* word = b.getInt64Ty();
+        auto* real = b.getDoubleTy();
+        std::vector<bool> slices;
+        std::vector<llvm::Value*> starts, ends, steps;
+        size_t rank = 0;
+        for (const auto& axis : indices) {
+            if (!axis || (!axis->isSlice && !axis->index)) return nullptr;
+            slices.push_back(axis->isSlice);
+            if (axis->isSlice) ++rank;
+            auto* first = axis->isSlice ? axis->start.get() : axis->index.get();
+            starts.push_back(first ? toTensorIndex(cg, first->codegen()) : nullptr);
+            ends.push_back(axis->end ? toTensorIndex(cg, axis->end->codegen()) : nullptr);
+            steps.push_back(axis->step ? toTensorIndex(cg, axis->step->codegen()) : nullptr);
+            if ((first && !starts.back()) || (axis->end && !ends.back()) || (axis->step && !steps.back()))
+                return nullptr;
+        }
+        auto* view = TensorRuntime::sliceTensor(cg, tensor, slices, starts, ends, steps, true);
+        auto* layout = llvm::StructType::get(cg.context, {b.getPtrTy(), word, llvm::ArrayType::get(word, 2 * rank)});
+        auto* axes = b.CreateStructGEP(layout, view, 2);
+        auto* data = b.CreateLoad(b.getPtrTy(), b.CreateStructGEP(layout, view, 0));
+        auto* base = b.CreateLoad(word, b.CreateStructGEP(layout, view, 1));
+        if (const auto* borrow = dynamic_cast<const BorrowType*>(rhsType)) rhsType = borrow->baseType.get();
+        const bool matrix = rhsType && TensorRuntime::isTensorTypeName(rhsType->getName());
+        if (!matrix && !rhs->getType()->isIntegerTy() && !rhs->getType()->isFloatingPointTy()) {
+            tessera::codegenError() << "Error: tensor slice assignment requires a numeric value or tensor" << std::endl;
+            return nullptr;
+        }
+        if (matrix) {
+            TensorRuntime::tensorFailIf(cg, b.CreateICmpNE(TensorRuntime::loadRank(cg, rhs), b.getInt64(rank)),
+                                        "Tensor error: slice assignment rank mismatch");
+        }
+        auto* dims = matrix ? TensorRuntime::loadDims(cg, rhs) : nullptr;
+        auto* source = matrix ? TensorRuntime::loadData(cg, rhs) : nullptr;
+        auto* scalar = matrix ? nullptr : TensorRuntime::toDouble(cg, rhs);
+        std::vector<llvm::Value*> lengths, strides;
+        for (size_t i = 0; i < rank; ++i) {
+            auto* length = b.CreateLoad(word, b.CreateGEP(word, axes, b.getInt64(2 * i)));
+            lengths.push_back(length);
+            strides.push_back(b.CreateLoad(word, b.CreateGEP(word, axes, b.getInt64(2 * i + 1))));
+            if (matrix) {
+                auto* extent = b.CreateLoad(word, b.CreateGEP(word, dims, b.getInt64(i)));
+                TensorRuntime::tensorFailIf(cg, b.CreateICmpNE(length, extent),
+                                            "Tensor error: slice assignment shape mismatch");
+            }
+        }
+        auto write = [&](auto&& self, size_t axis, llvm::Value* offset, llvm::Value* input) -> void {
+            auto* start = b.CreateMul(input, lengths[axis]);
+            if (matrix && axis + 1 == rank && slices.back() && !steps.back()) {
+                b.CreateMemMove(b.CreateGEP(real, data, offset), llvm::MaybeAlign(8),
+                                b.CreateGEP(real, source, start), llvm::MaybeAlign(8),
+                                b.CreateMul(lengths[axis], b.getInt64(8)));
+                return;
+            }
+            TensorRuntime::emitCountedLoop(cg, lengths[axis], "slice.write", [&](llvm::Value* i) {
+                auto* at = b.CreateAdd(offset, b.CreateMul(i, strides[axis]));
+                auto* index = b.CreateAdd(start, i);
+                if (axis + 1 < rank) {
+                    self(self, axis + 1, at, index);
+                    return;
+                }
+                auto* value = matrix ? b.CreateLoad(real, b.CreateGEP(real, source, index)) : scalar;
+                b.CreateStore(value, b.CreateGEP(real, data, at));
+            });
+        };
+        write(write, 0, base, b.getInt64(0));
+        return rhs;
+    }
     if (indices.size() != 1 || !indices[0] || !indices[0]->isSlice) {
         tessera::codegenError() << "Error: only a single-axis tensor section can be assigned" << std::endl;
         return nullptr;

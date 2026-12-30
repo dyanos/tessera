@@ -1,0 +1,19 @@
+import "model.csec";
+import "equations.csec";
+
+def main(): Int {
+    val w = initGPT(42);
+    val tokens: Vector[Int] = [0, 13, 26, 39, 11, 13, 37, 9, 22];
+    val ids = trainingWindow(&tokens, 0);
+    var refGrad = new Tensor<Double, 4096>(1.0);
+    var grad = new Tensor<Double, 4096>(-1.0);
+    refLoss, refToken = runGPT(&w, &ids, &mut refGrad, true);
+    cost, token = equationGPT(&w, &ids, &mut grad, true);
+    if (refToken != token or !(abs(cost - refLoss) < 1.0e-12)) { return 1; }
+    val differences = $grad - refGrad$;
+    val largest = max(abs(min(differences)), abs(max(differences)));
+    println("Maximum absolute gradient difference");
+    println(largest);
+    if (!(largest < 1.0e-12)) { return 2; }
+    return 0;
+}

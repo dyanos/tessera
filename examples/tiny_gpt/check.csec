@@ -1,0 +1,43 @@
+import "model.csec";
+
+def main(): Int {
+    val q = new Tensor<Double, 8, 16>(0.0);
+    val k = new Tensor<Double, 8, 16>(0.0);
+    val v = new Tensor<Double, 8, 16>(0.0);
+    v[7, 10] = 8.0;
+    var p = new Tensor<Double, 2, 8, 8>(0.0);
+    val y = attention(&q, &k, &v, &mut p);
+    for (i <- 0 until 7) {
+        if (y[i, 10] != 0.0) { return 2; }
+    }
+    if (y[7, 10] != 1.0 or y[7, 2] != 0.0) { return 3; }
+    var w = initGPT(42);
+    val ids = new Tensor<Int, 9>();
+    for (i <- 0 until 9) { ids[i] = (i * 13) % 41; }
+    ids[5] = ids[1];
+    val g = $\nabla_{w} loss(w, ids)$;
+    val initial = loss(&w, &ids);
+    val eps = 0.00001;
+    var largest = 0.0;
+    for (j <- 0 until 4096) {
+        val old = w[j];
+        w[j] = old + eps;
+        val plus = evaluate(&w, &ids);
+        w[j] = old - eps;
+        val minus = evaluate(&w, &ids);
+        w[j] = old;
+        val numeric = $\frac{plus - minus}{2.0 \cdot eps}$;
+        val error = abs(numeric - g[j]);
+        if (error > largest) { largest = error; }
+        if (!(error < 0.000001)) {
+            println(j);
+            println(error);
+            return 1;
+        }
+    }
+    println("Loss");
+    println(initial);
+    println("Maximum absolute gradient error");
+    println(largest);
+    return 0;
+}

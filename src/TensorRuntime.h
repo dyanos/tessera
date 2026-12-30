@@ -282,7 +282,7 @@ inline llvm::Function* getOrCreateUnaryDoubleRuntime(CodeGenerator& cg, const st
     return llvm::Function::Create(functionTy, llvm::Function::ExternalLinkage, name, cg.module.get());
 }
 
-inline llvm::Value* mapTensor(CodeGenerator& cg, llvm::Value* source, const std::string& op) {
+inline llvm::Value* mapTensor(CodeGenerator& cg, llvm::Value* source, const std::string& op, llvm::Function* unary = nullptr) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     llvm::Value* rank = loadRank(cg, source);
@@ -302,7 +302,9 @@ inline llvm::Value* mapTensor(CodeGenerator& cg, llvm::Value* source, const std:
     emitCountedLoop(cg, count, "tensor.map.data", [&](llvm::Value* index) {
         llvm::Value* value = cg.builder.CreateLoad(f64Ty, cg.builder.CreateGEP(f64Ty, srcData, index, "tensor.map.src"), "tensor.map.value");
         llvm::Value* mapped = value;
-        if (op == "relu") {
+        if (unary) {
+            mapped = cg.builder.CreateCall(unary, {value}, "tensor." + op);
+        } else if (op == "relu") {
             mapped = cg.builder.CreateSelect(
                 cg.builder.CreateFCmpOGT(value, llvm::ConstantFP::get(f64Ty, 0.0), "tensor.relu.gt0"),
                 value,
@@ -431,7 +433,63 @@ inline void checkSameShape(CodeGenerator& cg, llvm::Value* left, llvm::Value* ri
     });
 }
 
-inline llvm::Value* elementwiseTensorTensor(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, const std::string& op, int biasAxis = -1) {
+inline llvm::Value* broadcastTensorTensor(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, const std::string& op) {
+    auto& b = cg.builder;
+    auto* reversed = b.CreateICmpULT(loadRank(cg, left), loadRank(cg, right));
+    auto* large = b.CreateSelect(reversed, right, left);
+    auto* small = b.CreateSelect(reversed, left, right);
+    auto* rank = loadRank(cg, large);
+    auto* smallRank = loadRank(cg, small);
+    auto* dims = loadDims(cg, large);
+    auto* smallDims = loadDims(cg, small);
+    auto* offset = b.CreateSub(rank, smallRank);
+    auto* prefixFlag = cg.createEntryAlloca(b.getInt1Ty(), "tensor.prefix");
+    auto* suffixFlag = cg.createEntryAlloca(b.getInt1Ty(), "tensor.suffix");
+    b.CreateStore(b.getTrue(), prefixFlag);
+    b.CreateStore(b.getTrue(), suffixFlag);
+    auto axisSize = [&](llvm::Value* shape, llvm::Value* index) {
+        return b.CreateLoad(b.getInt64Ty(), b.CreateGEP(b.getInt64Ty(), shape, index));
+    };
+    emitCountedLoop(cg, smallRank, "tensor.broadcast.shape", [&](llvm::Value* axis) {
+        auto* size = axisSize(smallDims, axis);
+        auto update = [&](llvm::Value* flag, llvm::Value* pos) {
+            auto* matches = b.CreateICmpEQ(size, axisSize(dims, pos));
+            b.CreateStore(b.CreateAnd(b.CreateLoad(b.getInt1Ty(), flag), matches), flag);
+        };
+        update(prefixFlag, axis);
+        update(suffixFlag, b.CreateAdd(offset, axis));
+    });
+    auto* prefix = b.CreateLoad(b.getInt1Ty(), prefixFlag);
+    auto* suffix = b.CreateLoad(b.getInt1Ty(), suffixFlag);
+    tensorFailIf(cg, b.CreateNot(b.CreateOr(prefix, suffix)), "Tensor error: tensor shapes do not match");
+    auto* count = loadCount(cg, large);
+    auto* smallCount = loadCount(cg, small);
+    auto* empty = b.CreateICmpEQ(count, b.getInt64(0));
+    auto* repetitions = b.CreateUDiv(count, b.CreateSelect(empty, b.getInt64(1), smallCount));
+    auto* blocks = b.CreateSelect(empty, b.getInt64(0), b.CreateSelect(prefix, smallCount, repetitions));
+    auto* width = b.CreateSelect(prefix, repetitions, smallCount);
+    auto* result = allocateTensor(cg, rank, count);
+    b.CreateMemCpy(loadDims(cg, result), llvm::MaybeAlign(8), dims, llvm::MaybeAlign(8), b.CreateMul(rank, b.getInt64(8)));
+    auto* f64 = b.getDoubleTy();
+    auto* largeData = loadData(cg, large);
+    auto* smallData = loadData(cg, small);
+    auto* dst = loadData(cg, result);
+    emitCountedLoop(cg, blocks, "tensor.broadcast.block", [&](llvm::Value* block) {
+        auto* base = b.CreateMul(block, width);
+        emitCountedLoop(cg, width, "tensor.broadcast.column", [&](llvm::Value* column) {
+            auto* idx = b.CreateAdd(base, column);
+            auto* sub = b.CreateSelect(prefix, block, column);
+            auto* x = b.CreateLoad(f64, b.CreateGEP(f64, largeData, idx));
+            auto* y = b.CreateLoad(f64, b.CreateGEP(f64, smallData, sub));
+            auto* value = applyElementwiseOp(cg, op, b.CreateSelect(reversed, y, x), b.CreateSelect(reversed, x, y));
+            b.CreateStore(value, b.CreateGEP(f64, dst, idx));
+        });
+    });
+    return result;
+}
+
+inline llvm::Value* elementwiseTensorTensor(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, const std::string& op, int biasAxis = -1, bool broadcast = false) {
+    if (broadcast && biasAxis < 0) return broadcastTensorTensor(cg, left, right, op);
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     llvm::Value* width = nullptr;
@@ -813,7 +871,7 @@ inline llvm::Value* outerProduct(CodeGenerator& cg, llvm::Value* left, llvm::Val
     return result;
 }
 
-inline llvm::Value* matrixProduct(CodeGenerator& cg, llvm::Value* left, llvm::Value* right) {
+inline llvm::Value* matrixProduct(CodeGenerator& cg, llvm::Value* left, llvm::Value* right, bool contiguous = false) {
     auto* i64Ty = llvm::Type::getInt64Ty(cg.context);
     auto* f64Ty = llvm::Type::getDoubleTy(cg.context);
     tensorFailIf(cg, cg.builder.CreateOr(
@@ -829,7 +887,11 @@ inline llvm::Value* matrixProduct(CodeGenerator& cg, llvm::Value* left, llvm::Va
     llvm::Value* rows = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, leftDims, i64(cg, 0), "tensor.matmul.rows.ptr"), "tensor.matmul.rows");
     llvm::Value* shared = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, leftDims, i64(cg, 1), "tensor.matmul.shared.ptr"), "tensor.matmul.shared");
     llvm::Value* cols = cg.builder.CreateLoad(i64Ty, cg.builder.CreateGEP(i64Ty, rightDims, i64(cg, 1), "tensor.matmul.cols.ptr"), "tensor.matmul.cols");
-    llvm::Value* count = cg.builder.CreateMul(rows, cols, "tensor.matmul.count");
+    auto* wide = llvm::Type::getInt128Ty(cg.context);
+    auto* productSize = cg.builder.CreateMul(cg.builder.CreateZExt(rows, wide), cg.builder.CreateZExt(cols, wide));
+    tensorFailIf(cg, cg.builder.CreateICmpUGT(productSize, llvm::ConstantInt::get(wide, UINT64_MAX)),
+                 "Tensor error: tensor size is out of range");
+    llvm::Value* count = cg.builder.CreateTrunc(productSize, i64Ty, "tensor.matmul.count");
     llvm::Value* result = allocateTensor(cg, i64(cg, 2), count);
     llvm::Value* dstDims = loadDims(cg, result);
     cg.builder.CreateStore(rows, cg.builder.CreateGEP(i64Ty, dstDims, i64(cg, 0), "tensor.matmul.dst.rows"));
@@ -838,6 +900,49 @@ inline llvm::Value* matrixProduct(CodeGenerator& cg, llvm::Value* left, llvm::Va
     llvm::Value* leftData = loadData(cg, left);
     llvm::Value* rightData = loadData(cg, right);
     llvm::Value* dstData = loadData(cg, result);
+    cg.requireSystemNative();
+    auto* ptr = cg.builder.getPtrTy();
+    auto matmul = cg.module->getOrInsertFunction("csec_gpu_matmul", cg.builder.getInt32Ty(),
+                                                 i64Ty, i64Ty, i64Ty, ptr, ptr, ptr);
+    auto* status = cg.builder.CreateCall(matmul, {rows, shared, cols, leftData, rightData, dstData}, "tensor.matmul.status");
+    tensorFailIf(cg, cg.builder.CreateICmpSLT(status, cg.builder.getInt32(0)),
+                 "Tensor error: requested GPU matrix product failed");
+    auto* function = cg.builder.GetInsertBlock()->getParent();
+    auto* cpu = llvm::BasicBlock::Create(cg.context, "tensor.matmul.cpu", function);
+    auto* done = llvm::BasicBlock::Create(cg.context, "tensor.matmul.done", function);
+    cg.builder.CreateCondBr(cg.builder.CreateICmpEQ(status, cg.builder.getInt32(1)), done, cpu);
+    cg.builder.SetInsertPoint(cpu);
+    if (contiguous) {
+        auto& b = cg.builder;
+        auto* vectorTy = llvm::FixedVectorType::get(f64Ty, 4);
+        auto* groups = b.CreateLShr(cols, 2);
+        auto* tail = b.CreateAnd(cols, i64(cg, 3));
+        b.CreateMemSet(dstData, b.getInt8(0), b.CreateMul(count, i64(cg, 8)), llvm::MaybeAlign(8));
+        emitCountedLoop(cg, rows, "mm.row", [&](llvm::Value* row) {
+            auto* dst = b.CreateGEP(f64Ty, dstData, b.CreateMul(row, cols));
+            auto* a = b.CreateGEP(f64Ty, leftData, b.CreateMul(row, shared));
+            emitCountedLoop(cg, shared, "mm.k", [&](llvm::Value* k) {
+                auto* scale = b.CreateLoad(f64Ty, b.CreateGEP(f64Ty, a, k));
+                auto* scales = b.CreateVectorSplat(4, scale);
+                auto* src = b.CreateGEP(f64Ty, rightData, b.CreateMul(k, cols));
+                auto update = [&](llvm::Value* j, llvm::Type* ty, llvm::Value* factor) {
+                    auto* slot = b.CreateGEP(f64Ty, dst, j);
+                    auto* old = b.CreateAlignedLoad(ty, slot, llvm::Align(8));
+                    auto* value = b.CreateAlignedLoad(ty, b.CreateGEP(f64Ty, src, j), llvm::Align(8));
+                    b.CreateAlignedStore(b.CreateFAdd(old, b.CreateFMul(factor, value)), slot, llvm::Align(8));
+                };
+                emitCountedLoop(cg, groups, "mm.vector", [&](llvm::Value* j) {
+                    update(b.CreateShl(j, 2), vectorTy, scales);
+                });
+                emitCountedLoop(cg, tail, "mm.tail", [&](llvm::Value* j) {
+                    update(b.CreateAdd(b.CreateShl(groups, 2), j), f64Ty, scale);
+                });
+            });
+        });
+        b.CreateBr(done);
+        b.SetInsertPoint(done);
+        return result;
+    }
     emitCountedLoop(cg, rows, "tensor.matmul.i", [&](llvm::Value* row) {
         emitCountedLoop(cg, cols, "tensor.matmul.j", [&](llvm::Value* col) {
             llvm::Value* sumPtr = cg.createEntryAlloca(f64Ty, "tensor.matmul.sum.ptr");
@@ -858,6 +963,8 @@ inline llvm::Value* matrixProduct(CodeGenerator& cg, llvm::Value* left, llvm::Va
                 cg.builder.CreateGEP(f64Ty, dstData, dstIndex, "tensor.matmul.dst"));
         });
     });
+    cg.builder.CreateBr(done);
+    cg.builder.SetInsertPoint(done);
     return result;
 }
 

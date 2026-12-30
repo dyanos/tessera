@@ -17,6 +17,8 @@ public:
 private:
     std::vector<Token>* tokens;
     size_t* position;
+    unsigned indexDepth = 0;
+    std::unique_ptr<ASTNode> parseIndexedAssignment();
 
 public:
     bool isAtEnd() const;

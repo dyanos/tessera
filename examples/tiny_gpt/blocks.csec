@@ -1,0 +1,75 @@
+import "projections.csec";
+import "layers.csec";
+import "attention.csec";
+
+def projectAttention(u: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): ProjectedAttention {
+    val W_q = linear16x16(&w, 880, 3952);
+    val W_k = linear16x16(&w, 1136, 3968);
+    val W_v = linear16x16(&w, 1392, 3984);
+    val q = $W_q u$;
+    val k = $W_k u$;
+    val v = $W_v u$;
+    var p = new Tensor<Double, 2, 8, 8>();
+    val context = attention(&q, &k, &v, &mut p);
+    return new ProjectedAttention(<- q, <- k, <- v, <- p, <- context);
+}
+
+class ProjectedAttention(q: Tensor<Double, 8, 16>, k: Tensor<Double, 8, 16>,
+    v: Tensor<Double, 8, 16>, p: Tensor<Double, 2, 8, 8>, context: Tensor<Double, 8, 16>) {
+    def residual(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        val W_o = linear16x16(&w, 1648, 4000);
+        return $x + W_o context$;
+    }
+
+    def backward(u: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>,
+        dr: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        val dc = linear16x16Back(&context, &w, 1648, 4000, &dr, &mut g);
+        var dq = new Tensor<Double, 8, 16>(0.0);
+        var dk = new Tensor<Double, 8, 16>(0.0);
+        var dv = new Tensor<Double, 8, 16>(0.0);
+        attentionBack(&q, &k, &v, &p, &dc, &mut dq, &mut dk, &mut dv);
+        val duq = linear16x16Back(&u, &w, 880, 3952, &dq, &mut g);
+        val duk = linear16x16Back(&u, &w, 1136, 3968, &dk, &mut g);
+        val duv = linear16x16Back(&u, &w, 1392, 3984, &dv, &mut g);
+        return $duq + duk + duv$;
+    }
+}
+
+def projectAttentionBack(state: &ProjectedAttention, u: &Tensor<Double, 8, 16>,
+    w: &Tensor<Double, 4096>, dr: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    return state.backward(&u, &w, &dr, &mut g);
+}
+
+def projectMLP(z: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): ProjectedMLP {
+    val W_up = linear16x64(&w, 1904, 4016);
+    val hidden = $W_up z$;
+    val act = gelu(&hidden);
+    return new ProjectedMLP(<- hidden, <- act);
+}
+
+class ProjectedMLP(hidden: Tensor<Double, 8, 64>, act: Tensor<Double, 8, 64>) {
+    def residual(r: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        val W_down = linear64x16(&w, 2928, 4080);
+        return $r + W_down act$;
+    }
+
+    def backward(z: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>,
+        dout: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        val da = linear64x16Back(&act, &w, 2928, 4080, &dout, &mut g);
+        val dh = geluBack(&hidden, &da);
+        return linear16x64Back(&z, &w, 1904, 4016, &dh, &mut g);
+    }
+}
+
+def projectMLPBack(state: &ProjectedMLP, z: &Tensor<Double, 8, 16>,
+    w: &Tensor<Double, 4096>, dout: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    return state.backward(&z, &w, &dout, &mut g);
+}
+
+def addEmbeddingGradient(tokens: &Tensor<Double, 8, 41>, dx: &Tensor<Double, 8, 16>,
+    g: &mut Tensor<Double, 4096>): Int {
+    val dE = reshape(g[0:656], 41, 16);
+    g[0:656] = $dE + tokens^{\top} dx$;
+    g[656:784] = dx;
+    return 0;
+}

@@ -1,0 +1,6 @@
+def main(): Int {
+    val a = new Tensor<Double, 2>();
+    val b = new Tensor<Double, 2>();
+    val g = $\nabla_{b} loss(a, b)$;
+    return 0;
+}

@@ -1,0 +1,25 @@
+import "model.csec";
+
+external def clock(): Int;
+
+def main(): Int {
+    val ids = new Tensor<Int, 9>();
+    for (i <- 0 until 9) { ids[i] = i % 4; }
+    for (sample <- 0 until 6) {
+        var w = initGPT(42);
+        var total = 0.0;
+        val start = clock();
+        for (i <- 0 until 2000) { total = total + evaluate(&w, &ids); }
+        val forward = clock();
+        for (i <- 0 until 1000) {
+            w = $w - 0.005 \nabla_{w} loss(w, ids)$;
+        }
+        val end = clock();
+        if (!(total > 0.0 and evaluate(&w, &ids) < 1.0)) { return 1; }
+        if (sample > 0) {
+            println((forward - start) * 0.5);
+            println(end - forward);
+        }
+    }
+    return 0;
+}

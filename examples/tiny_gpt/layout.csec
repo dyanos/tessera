@@ -1,0 +1,23 @@
+def trainingWindow(tokens: &Vector[Int], start: Int): Tensor<Int, 9>
+    requires start >= 0 and start <= tokens.length - 9
+{
+    assert(start >= 0 and start <= tokens.length - 9);
+    val ids = new Tensor<Int, 9>();
+    $\forall_{i<9}{ids[i] = tokens[start+i]}$;
+    return <- ids;
+}
+
+def oneHot(ids: &Tensor<Int, 9>, offset: Int): Tensor<Double, 8, 41>
+    requires offset == 0 or offset == 1
+    requires min(ids) >= 0.0 and max(ids) < 41.0
+{
+    val rows = new Tensor<Double, 8, 41>(0.0);
+    $\forall_{i<8}{rows[i,ids[i+offset]] = 1.0}$;
+    return <- rows;
+}
+
+def causalMask(): Tensor<Double, 8, 8> {
+    val mask = new Tensor<Double, 8, 8>(0.0);
+    $\forall_{i<8,j<7-i}{mask[i,i+1+j] = -1.0e30}$;
+    return <- mask;
+}

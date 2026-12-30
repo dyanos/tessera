@@ -1,0 +1,136 @@
+import "attention.csec";
+import "output.csec";
+
+def layerNorm(x: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>, off: Int): LayerNormState {
+    val mu = mean(x, 1);
+    var xn = new Tensor<Double, 8, 16>();
+    $xn = x - mu$;
+    val variance = mean($xn \odot xn$, 1);
+    val inv = $\frac{1.0}{\sqrt{variance + 0.00001}}$;
+    val N = $xn \odot inv$;
+    val scale = w[off:off+16];
+    val bias = w[off+16:off+32];
+    return new LayerNormState(<- N, <- inv, <- scale, <- bias, off);
+}
+
+class LayerNormState(N: Tensor<Double, 8, 16>, inv: Tensor<Double, 8>,
+    scale: Tensor<Double, 16>, bias: Tensor<Double, 16>, off: Int) {
+    def output(): Tensor<Double, 8, 16> {
+        return $N \odot (1.0 + scale) + bias$;
+    }
+
+    def backward(dy: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        g[off:off+16] = sum($dy \odot N$, 0);
+        g[off+16:off+32] = sum(dy, 0);
+        val dN = $dy \odot (1.0 + scale)$;
+        val avg = mean(dN, 1);
+        val proj = mean($dN \odot N$, 1);
+        return $inv \odot (dN - avg - N \odot proj)$;
+    }
+}
+
+def selfAttention(u: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): AttentionState {
+    val W_q = reshape(w[880:1136], 16, 16);
+    val b_q = w[3952:3968];
+    val W_k = reshape(w[1136:1392], 16, 16);
+    val b_k = w[3968:3984];
+    val W_v = reshape(w[1392:1648], 16, 16);
+    val b_v = w[3984:4000];
+    val Q = $u W_q + b_q$;
+    val K = $u W_k + b_k$;
+    val V = $u W_v + b_v$;
+    var P = new Tensor<Double, 2, 8, 8>();
+    val H = attention(&Q, &K, &V, &mut P);
+    val W_o = reshape(w[1648:1904], 16, 16);
+    val b_o = w[4000:4016];
+    return new AttentionState(<- Q, <- K, <- V, <- P, <- H, <- W_q, <- W_k, <- W_v, <- W_o, <- b_o);
+}
+
+class AttentionState(Q: Tensor<Double, 8, 16>, K: Tensor<Double, 8, 16>, V: Tensor<Double, 8, 16>,
+    P: Tensor<Double, 2, 8, 8>, H: Tensor<Double, 8, 16>, W_q: Tensor<Double, 16, 16>,
+    W_k: Tensor<Double, 16, 16>, W_v: Tensor<Double, 16, 16>,
+    W_o: Tensor<Double, 16, 16>, b_o: Tensor<Double, 16>) {
+    def residual(x: &Tensor<Double, 8, 16>): Tensor<Double, 8, 16> {
+        return $x + H W_o + b_o$;
+    }
+
+    def backward(u: &Tensor<Double, 8, 16>,
+        dr: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        g[1648:1904] = $H^{\top} dr$;
+        g[4000:4016] = sum(dr, 0);
+        val dH = $dr W_o^{\top}$;
+        var dQ = new Tensor<Double, 8, 16>();
+        var dK = new Tensor<Double, 8, 16>();
+        var dV = new Tensor<Double, 8, 16>();
+        attentionBack(&Q, &K, &V, &P, &dH, &mut dQ, &mut dK, &mut dV);
+        g[880:1136] = $u^{\top} dQ$;
+        g[3952:3968] = sum(dQ, 0);
+        g[1136:1392] = $u^{\top} dK$;
+        g[3968:3984] = sum(dK, 0);
+        g[1392:1648] = $u^{\top} dV$;
+        g[3984:4000] = sum(dV, 0);
+        return $dQ W_q^{\top} + dK W_k^{\top} + dV W_v^{\top}$;
+    }
+}
+
+def geluActivation(A: &Tensor<Double, 8, 64>, T: &Tensor<Double, 8, 64>): Tensor<Double, 8, 64> {
+    return $\frac{A}{2.0} \odot (1.0 + T)$;
+}
+
+def geluGradient(A: &Tensor<Double, 8, 64>, T: &Tensor<Double, 8, 64>,
+    dB: &Tensor<Double, 8, 64>): Tensor<Double, 8, 64> {
+    val dT = $(1.0 - T \odot T) \cdot 0.7978845608028654 \odot (1.0 + 0.134145 \cdot A \odot A)$;
+    return $dB \odot \frac{1.0 + T + A \odot dT}{2.0}$;
+}
+
+def feedForward(z: &Tensor<Double, 8, 16>, w: &Tensor<Double, 4096>): FeedForwardState {
+    val W_up = reshape(w[1904:2928], 16, 64);
+    val b_up = w[4016:4080];
+    val A = $z W_up + b_up$;
+    val T = $\tanh(0.7978845608028654 \cdot (A + 0.044715 \cdot A \odot A \odot A))$;
+    val B = geluActivation(&A, &T);
+    val W_down = reshape(w[2928:3952], 64, 16);
+    val b_down = w[4080:4096];
+    return new FeedForwardState(<- A, <- T, <- B, <- W_up, <- W_down, <- b_down);
+}
+
+class FeedForwardState(A: Tensor<Double, 8, 64>, T: Tensor<Double, 8, 64>,
+    B: Tensor<Double, 8, 64>, W_up: Tensor<Double, 16, 64>,
+    W_down: Tensor<Double, 64, 16>, b_down: Tensor<Double, 16>) {
+    def residual(r: &Tensor<Double, 8, 16>): Tensor<Double, 8, 16> {
+        return $r + B W_down + b_down$;
+    }
+
+    def backward(z: &Tensor<Double, 8, 16>,
+        dout: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+        g[2928:3952] = $B^{\top} dout$;
+        g[4080:4096] = sum(dout, 0);
+        val dB = $dout W_down^{\top}$;
+        val dA = geluGradient(&A, &T, &dB);
+        g[1904:2928] = $z^{\top} dA$;
+        g[4016:4080] = sum(dA, 0);
+        return $dA W_up^{\top}$;
+    }
+}
+
+def embeddingBack(tokens: &Tensor<Double, 8, 41>, F: &Tensor<Double, 8, 16>,
+    dl: &Tensor<Double, 8, 41>, dx: &Tensor<Double, 8, 16>, g: &mut Tensor<Double, 4096>): Int {
+    g[0:656] = $dl^{\top} F + tokens^{\top} dx$;
+    g[656:784] = dx;
+    return 0;
+}
+
+def layerNormBack(state: &LayerNormState, dy: &Tensor<Double, 8, 16>,
+    g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    return state.backward(&dy, &mut g);
+}
+
+def feedForwardBack(state: &FeedForwardState, z: &Tensor<Double, 8, 16>, dout: &Tensor<Double, 8, 16>,
+    g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    return state.backward(&z, &dout, &mut g);
+}
+
+def selfAttentionBack(state: &AttentionState, u: &Tensor<Double, 8, 16>, dr: &Tensor<Double, 8, 16>,
+    g: &mut Tensor<Double, 4096>): Tensor<Double, 8, 16> {
+    return state.backward(&u, &dr, &mut g);
+}

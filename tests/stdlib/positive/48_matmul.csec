@@ -1,0 +1,20 @@
+import std.matmul
+
+def main(): Int {
+    val a = new Tensor<Double, 8, 16>(1.0);
+    val b = new Tensor<Double, 16, 7>(2.0);
+    a[7, 15] = 3.0;
+    b[15, 6] = 5.0;
+    val y = $\operatorname{mm}(&a, &b)$;
+    val refResult = mm(&a, &b, false);
+    if (y[7, 6] != 45.0) { return 1; }
+    for (i <- 0 until 8) {
+        for (j <- 0 until 7) {
+            if (y[i, j] != refResult[i, j]) { return 2; }
+        }
+    }
+    val c = new Tensor<Double, 16, 2>(1.0);
+    val narrow = mm(&a, &c);
+    if (narrow[7, 1] != 18.0) { return 3; }
+    return 0;
+}
