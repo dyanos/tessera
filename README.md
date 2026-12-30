@@ -68,6 +68,10 @@ grammar see [docs/grammar.md](docs/grammar.md).
   [examples/openai_chat.csec](examples/openai_chat.csec), and
   [examples/openai_web_agent.csec](examples/openai_web_agent.csec) (an LLM that browses
   through tool calls; works with OpenAI, Ollama, LM Studio, vLLM, ...).
+- [FFT denoising](examples/simulations.md#fft-denoising) with a direct DFT fallback.
+- [Physics simulations](examples/simulations.md) with inline LaTeX equations
+  and size-dependent dispatch for coupled oscillators, Ising spins, orbital motion
+  and cosmic structure growth.
 - [Tiny GPT-2](examples/tiny_gpt/README.md) with trainable weights, causal
   attention, [forward and backward matrix equations](examples/tiny_gpt/equations.csec),
   row and column broadcasting and shape-specialized matrix multiplication.

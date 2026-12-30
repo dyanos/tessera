@@ -1,0 +1,136 @@
+import std.random
+
+def power(re: Double, im: Double): Double = $re^2 + im^2$;
+
+def cutoff(n: Int, sigma: Double): Double =
+    $12.0 \cdot n \cdot sigma^2$;
+
+def bin(k: Int, j: Int, n: Int): Int = (k * j) % n;
+
+def dft(re: &mut Tensor<Double, 1024>, im: &mut Tensor<Double, 1024>, n: Int, sign: Double) {
+    val realPart = new Tensor<Double, 1024>();
+    val imagPart = new Tensor<Double, 1024>();
+    val c = new Tensor<Double, 1024>();
+    val s = new Tensor<Double, 1024>();
+    val unit = sign * 6.283185307179586 / n;
+    $\forall_{j<n}{
+        c[j] = \cos(unit * j);
+        s[j] = \sin(unit * j)
+    }$;
+    $\forall_{k<n}{
+        realPart[k] = \sum_{j=0}^{n-1} (re[j] * c[\operatorname{bin}(k,j,n)] - im[j] * s[\operatorname{bin}(k,j,n)]);
+        imagPart[k] = \sum_{j=0}^{n-1} (re[j] * s[\operatorname{bin}(k,j,n)] + im[j] * c[\operatorname{bin}(k,j,n)])
+    }$;
+    $\forall_{k<n}{
+        re[k] = realPart[k];
+        im[k] = imagPart[k]
+    }$;
+}
+
+def reverseStep(parent: Int, i: Int, halfN: Int): Int = parent / 2 + (i % 2) * halfN;
+
+[@Dispatch]
+def transform(re: &mut Tensor<Double, 1024>, im: &mut Tensor<Double, 1024>, n: Int, sign: Double) {
+    dft(&mut re, &mut im, n, sign);
+}
+
+[@Specialize(transform, 100)]
+def fft(re: &mut Tensor<Double, 1024>, im: &mut Tensor<Double, 1024>, n: Int, sign: Double)
+    requires n >= 64
+{
+    var size = 1;
+    while (size < n) { size = size * 2; }
+    if (size != n) {
+        dft(&mut re, &mut im, n, sign);
+        return;
+    }
+    val halfN = n / 2;
+    val rev = new Tensor<Int, 1024>(0);
+    val x = new Tensor<Double, 1024>();
+    val y = new Tensor<Double, 1024>();
+    val c = new Tensor<Double, 512>();
+    val s = new Tensor<Double, 512>();
+    val unit = sign * 6.283185307179586 / n;
+    $\forall_{i<n}{
+        rev[i] = \operatorname{reverseStep}(rev[i/2],i,halfN);
+        x[i] = re[rev[i]];
+        y[i] = im[rev[i]]
+    }$;
+    $\forall_{k<halfN}{
+        c[k] = \cos(unit * k);
+        s[k] = \sin(unit * k)
+    }$;
+    var width = 2;
+    while (width <= n) {
+        val half = width / 2;
+        val stride = n / width;
+        var base = 0;
+        while (base < n) {
+            val right = base + half;
+            $\forall_{k<half}{
+                re[base+k] = x[right+k] * c[k*stride] - y[right+k] * s[k*stride];
+                im[base+k] = x[right+k] * s[k*stride] + y[right+k] * c[k*stride];
+                x[right+k] = x[base+k] - re[base+k];
+                y[right+k] = y[base+k] - im[base+k];
+                x[base+k] = x[base+k] + re[base+k];
+                y[base+k] = y[base+k] + im[base+k]
+            }$;
+            base = base + width;
+        }
+        width = width * 2;
+    }
+    $\forall_{i<n}{
+        re[i] = x[i];
+        im[i] = y[i]
+    }$;
+}
+
+def denoise(samples: &mut Tensor<Double, 1024>, n: Int, sigma: Double)
+    requires 1 <= n and n <= 1024
+{
+    var im = new Tensor<Double, 1024>(0.0);
+    transform(&mut samples, &mut im, n, -1.0);
+    val limit = cutoff(n, sigma);
+    for (k <- 0 until n) {
+        if (power(samples[k], im[k]) < limit) {
+            samples[k] = 0.0;
+            im[k] = 0.0;
+        }
+    }
+    transform(&mut samples, &mut im, n, 1.0);
+    for (i <- 0 until n) {
+        samples[i] = samples[i] / n;
+    }
+}
+
+def signal(angle: Double): Double =
+    $\sin(3.0 \cdot angle) + 0.6 \cdot \cos(7.0 \cdot angle)$;
+
+def demo(n: Int, sigma: Double)
+    requires 1 <= n and n <= 1024
+{
+    var samples = new Tensor<Double, 1024>();
+    val unit = 6.283185307179586 / n;
+    var before = 0.0;
+    for (i <- 0 until n) {
+        val noise = randomNormal(0.0, sigma);
+        samples[i] = signal(unit * i) + noise;
+        before = before + noise * noise;
+    }
+    denoise(&mut samples, n, sigma);
+    var after = 0.0;
+    for (i <- 0 until n) {
+        val error = samples[i] - signal(unit * i);
+        after = after + error * error;
+    }
+    println("N=" + n + " RMSE before=" + sqrt(before / n) + " after=" + sqrt(after / n));
+    assert(after < before);
+}
+
+def main(): Int {
+    setRandomSeed(42);
+    demo(32, 0.2);
+    demo(96, 0.5);
+    demo(1024, 0.5);
+    return 0;
+}

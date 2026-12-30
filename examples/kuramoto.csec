@@ -1,0 +1,80 @@
+def velocity(omega: Double, K: Double, field: Double): Double =
+    $omega + K \cdot field$;
+
+def direct(phase: &Tensor<Double, 256>, field: &mut Tensor<Double, 256>, n: Int) {
+    for (i <- 0 until n) {
+        val angle = phase[i];
+        val total = $\sum_{j=1}^{n} \sin(phase[j-1] - angle)$;
+        field[i] = total / n;
+    }
+}
+
+def moments(phase: &Tensor<Double, 256>, n: Int): (Double, Double) {
+    val S = $\sum_{j=1}^{n} \sin(phase[j-1])$;
+    val C = $\sum_{j=1}^{n} \cos(phase[j-1])$;
+    return S / n, C / n;
+}
+
+[@Dispatch]
+def coupling(phase: &Tensor<Double, 256>, field: &mut Tensor<Double, 256>, n: Int) {
+    direct(&phase, &mut field, n);
+}
+
+[@Specialize(coupling, 100)]
+def meanField(phase: &Tensor<Double, 256>, field: &mut Tensor<Double, 256>, n: Int)
+    requires n >= 64
+{
+    S, C = moments(&phase, n);
+    for (i <- 0 until n) {
+        val angle = phase[i];
+        field[i] = $S \cdot \cos(angle) - C \cdot \sin(angle)$;
+    }
+}
+
+def coherence(phase: &Tensor<Double, 256>, n: Int): Double {
+    S, C = moments(&phase, n);
+    return $\sqrt{S^2 + C^2}$;
+}
+
+def simulate(n: Int, K: Double): Double
+    requires 1 <= n and n <= 256
+{
+    var phase = new Tensor<Double, 256>();
+    var omega = new Tensor<Double, 256>();
+    var mid = new Tensor<Double, 256>();
+    var field = new Tensor<Double, 256>();
+    var reference = new Tensor<Double, 256>();
+    for (i <- 0 until n) {
+        phase[i] = 2.399963229728653 * i;
+        omega[i] = (2.0 * i + 1.0) / n - 1.0;
+    }
+    val dt = 0.05;
+    for (stepIndex <- 0 until 240) {
+        coupling(&phase, &mut field, n);
+        if (stepIndex % 60 == 0) {
+            direct(&phase, &mut reference, n);
+            for (i <- 0 until n) {
+                assert(abs(field[i] - reference[i]) < 1.0e-10);
+            }
+            println("N=" + n + " K=" + K + " t=" + dt * stepIndex + " R=" + coherence(&phase, n));
+        }
+        for (i <- 0 until n) {
+            mid[i] = phase[i] + 0.5 * dt * velocity(omega[i], K, field[i]);
+        }
+        coupling(&mid, &mut field, n);
+        for (i <- 0 until n) {
+            phase[i] = phase[i] + dt * velocity(omega[i], K, field[i]);
+        }
+    }
+    val R = coherence(&phase, n);
+    println("N=" + n + " K=" + K + " t=12 R=" + R);
+    return R;
+}
+
+def main(): Int {
+    val small = simulate(16, 3.0);
+    val free = simulate(256, 0.0);
+    val locked = simulate(256, 3.0);
+    assert(small > 0.95 and free < 0.1 and locked > 0.95);
+    return 0;
+}

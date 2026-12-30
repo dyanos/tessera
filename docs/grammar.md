@@ -518,6 +518,8 @@ LaTeX accepts juxtaposition (`A B`), transpose (`A^{\top}`), tensor product
 (`A \otimes B`), elementwise product (`A \odot B`), named gradient calls
 (`\nabla_{w} loss(w, ids)`), `x[i,j]`, `\operatorname{f}(&x, y)` and ordered
 `\forall_{i<m,j<n}{z[i,j] = x[i,j] + y[i,j]}` statements.
+The body accepts one or more indexed assignments separated by `;` and an
+optional trailing `;`. All assignments run in order for each index tuple.
 See [tensor expressions](../LANGUAGE_SPEC.md#tensor-expressions-in-latex).
 Standalone `$xn = x - mu$;` assigns to a variable, with row or column
 broadcasting for compatible tensor operands. Indexed targets also work.

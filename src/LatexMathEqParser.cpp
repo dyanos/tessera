@@ -486,19 +486,22 @@ std::unique_ptr<ASTNode> LatexMathEqParser::parseIndexedAssignment() {
 	} while (match(TokenType::OPERATOR, ","));
 	expect("}");
 	expect("{");
-	auto target = parsePostfix();
-	if (!dynamic_cast<ArrayAccessNode*>(target.get())) throw std::runtime_error("Expected indexed target in \\forall.");
-	expect("=");
-	std::unique_ptr<ASTNode> step = std::make_unique<AssignmentExpressionNode>(std::move(target), parseExpr());
+	auto body = std::make_unique<BlockNode>();
+	do {
+		auto target = parsePostfix();
+		if (!dynamic_cast<ArrayAccessNode*>(target.get())) throw std::runtime_error("Expected indexed target in \\forall.");
+		expect("=");
+		body->statements.push_back(std::make_unique<AssignmentExpressionNode>(std::move(target), parseExpr()));
+	} while (match(TokenType::OPERATOR, ";") && !check(TokenType::OPERATOR, "}"));
 	expect("}");
-	while (!axes.empty()) {
-		auto block = std::make_unique<BlockNode>();
-		block->statements.push_back(std::move(step));
-		axes.back()->body = std::move(block);
-		step = std::move(axes.back());
+	while (axes.size() > 1) {
+		axes.back()->body = std::move(body);
+		body = std::make_unique<BlockNode>();
+		body->statements.push_back(std::move(axes.back()));
 		axes.pop_back();
 	}
-	return step;
+	axes.front()->body = std::move(body);
+	return std::move(axes.front());
 }
 
 std::unique_ptr<ASTNode> LatexMathEqParser::parseTerminal() {

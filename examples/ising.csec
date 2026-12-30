@@ -1,0 +1,83 @@
+import std.random
+
+def flipEnergy(s: Double, neighbors: Double): Double =
+    $2.0 \cdot s \cdot neighbors$;
+
+def boltzmann(delta: Double, T: Double): Double =
+    $\exp(\frac{0.0 - delta}{T})$;
+
+def localDelta(spins: &Tensor<Double, :_l, :_l>, L: Int, x: Int, y: Int): Double {
+    val horizontal = spins[x, (y + L - 1) % L] + spins[x, (y + 1) % L];
+    val vertical = spins[(x + L - 1) % L, y] + spins[(x + 1) % L, y];
+    return flipEnergy(spins[x, y], horizontal + vertical);
+}
+
+[@Dispatch]
+def simulate(L: Int, T: Double, sweeps: Int): Double {
+    val spins = new Tensor<Double, L, L>(1.0);
+    var step = 0;
+    while (step < sweeps) {
+        var x = 0;
+        while (x < L) {
+            var y = 0;
+            while (y < L) {
+                val d = localDelta(&spins, L, x, y);
+                if (d <= 0.0 or random() < boltzmann(d, T)) {
+                    spins[x, y] = 0.0 - spins[x, y];
+                }
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        step = step + 1;
+    }
+    return abs(mean(spins));
+}
+
+[@Specialize(simulate, 100)]
+def checkerboard(L: Int, T: Double, sweeps: Int): Double
+    requires L >= 32 and L % 2 == 0
+{
+    val spins = new Tensor<Double, L, L>(1.0);
+    val p4 = boltzmann(4.0, T);
+    val p8 = boltzmann(8.0, T);
+    var step = 0;
+    while (step < sweeps) {
+        var color = 0;
+        while (color < 2) {
+            var x = 0;
+            while (x < L) {
+                var y = (x + color) % 2;
+                while (y < L) {
+                    val d = localDelta(&spins, L, x, y);
+                    val p = if (d == 4.0) { p4 } else { p8 };
+                    if (d <= 0.0 or random() < p) {
+                        spins[x, y] = 0.0 - spins[x, y];
+                    }
+                    y = y + 2;
+                }
+                x = x + 1;
+            }
+            color = color + 1;
+        }
+        step = step + 1;
+    }
+    return abs(mean(spins));
+}
+
+def main(): Int {
+    setRandomSeed(42);
+    val small = simulate(9, 1.5, 80);
+    val cold = simulate(64, 1.5, 80);
+    val hot = simulate(64, 4.0, 80);
+    println("Absolute magnetization after 80 sweeps");
+    println("L=9 T=1.5");
+    println(small);
+    println("L=64 T=1.5");
+    println(cold);
+    println("L=64 T=4.0");
+    println(hot);
+    if (!(0.0 <= small and small <= 1.0)) { return 1; }
+    if (!(0.0 <= hot and hot < cold and cold <= 1.0)) { return 2; }
+    return 0;
+}

@@ -1567,6 +1567,20 @@ over `t` (`x` when the lower limit names no variable), and `\lim_{x=a}` evaluate
 numerically on both sides of `a`. The body of each is the product term that follows it. Other large
 operators (`\oint`, `\bigcup`, `\liminf`, ...) are rejected for now.
 
+Use one `\forall` to run several indexed assignments in order at each index.
+Here `y[i]` uses the updated value of `x[i]`.
+
+```csec
+$\forall_{i<n}{
+    x[i] = x[i] + 1.0;
+    y[i] = x[i] * 2.0
+}$;
+```
+
+Keep separate loops when a later operation needs the entire previous pass to
+finish. For example, [the DFT](../examples/fft_denoise.csec) computes all
+frequency bins before copying the results over its input.
+
 ## Syntax Sugar
 
 These forms are shorthand for code you could write with the constructs above. The direct compiler
